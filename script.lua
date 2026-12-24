@@ -10,7 +10,7 @@
 	  3. Fast way: paste this one line in the Xeno editor and execute it:
 	       loadstring(readfile("XTRAA.lua"))()
 	     Or load this .lua file with the editor file button. Do not paste this whole
-	     file by hand: it is about 268 KB and a big paste can fail or close the game.
+	     file by hand: it is about 285 KB and a big paste can fail or close the game.
 	  4. The loading screen shows first while the window is built, then the window opens.
 	  5. The GUI goes to gethui() so it stays hidden and out of PlayerGui.
 	     Settings save to XTRAA.cfg through writefile/readfile.
@@ -23,10 +23,10 @@
 	  Square button ...... maximize to fill the screen, or restore the window
 	  x .................. close XTRAA, stop every visual and restore lighting
 
-	Nine tabs: Overview, Games, Aimbot & ESP, Tracers, Visuals, Players, World,
+	Ten tabs: Overview, Games, Aimbot & ESP, Tracers, Visuals, Players, World, Misc,
 	Interface, Settings. Aimbot and ESP share one page with two panels. Everything
-	is client-side: ESP, tracers, highlights, name tags, aimbot, player inspector
-	and world tweaks run only on your screen.
+	is client-side: ESP, tracers, highlights, name tags, aimbot, player inspector,
+	infinite ammo and world tweaks run only on your screen.
 
 	Console API: getgenv().XTRAA (or _G.XTRAA)
 	  :IsLoaded() :Show() :Hide() :ToggleVisible() :SelectTab("aimbotesp")
@@ -320,6 +320,8 @@ local function defaultState()
 		worldFogEnabled = false,
 		worldFogStart = 100,          -- studs
 		worldFogEnd = 1000,           -- studs
+		-- Misc
+		infAmmo = false,              -- refill ammo counters on the local player's tools
 		-- Interface
 		uiScale = 100,                -- percent 70..130
 		animations = true,
@@ -340,6 +342,7 @@ local SAVE_KEYS = {
 	"nameTagsEnabled", "nameTagDistance", "nameTagScale",
 	"worldFullbright", "worldClockEnabled", "worldClockTime", "worldFovEnabled", "worldFov",
 	"worldFogEnabled", "worldFogStart", "worldFogEnd",
+	"infAmmo",
 	"uiScale", "animations", "theme", "startMinimized", "welcomeToast",
 }
 
@@ -349,7 +352,7 @@ for _, key in ipairs({
 	"aimbotEnabled", "aimPlayers", "aimBots", "aimToggle", "aimTeamCheck", "aimWallCheck", "aimShowFov", "aimHighlight",
 	"tracersEnabled", "tracerMaxRangeOnly", "tracerFade",
 	"highlightsEnabled", "highlightOutline", "nameTagsEnabled", "nameTagDistance", "animations",
-	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "startMinimized", "welcomeToast",
+	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "infAmmo", "startMinimized", "welcomeToast",
 }) do
 	BOOL_KEYS[key] = true
 end
@@ -2457,6 +2460,7 @@ local NAV_DEFS = {
 	{ id = "visuals", labelText = "Visuals", icon = "eye" },
 	{ id = "players", labelText = "Players", icon = "users" },
 	{ id = "world", labelText = "World", icon = "globe" },
+	{ id = "misc", labelText = "Misc", icon = "gift" },
 	{ heading = "OTHER" },
 	{ id = "interface", labelText = "Interface", icon = "window" },
 	{ id = "settings", labelText = "Settings", icon = "sliders" },
@@ -2464,16 +2468,16 @@ local NAV_DEFS = {
 local navItems = {}
 
 do
-	-- Grouped sidebar: items are 36 px high with 4 px gaps and each category heading
-	-- takes 19 px, so all nine tabs fit above the brand card.
+	-- Grouped sidebar: items are 34 px high with 3 px gaps and each category heading
+	-- takes 17 px, so all ten tabs fit above the brand card.
 	local navY = 10
 	for _, def in ipairs(NAV_DEFS) do
 		if def.heading then
 			-- Subtle category label with a thin divider line on each side.
-			label(sidebar, "NavHeading_" .. def.heading, def.heading, 64, navY + 2, 82, 15, 9, P.Faint, true, CENTER)
-			frame(sidebar, "NavHeadingLineL_" .. def.heading, 20, navY + 10, 40, 1, P.Border, 0, 0.9)
-			frame(sidebar, "NavHeadingLineR_" .. def.heading, 150, navY + 10, 40, 1, P.Border, 0, 0.9)
-			navY = navY + 19
+			label(sidebar, "NavHeading_" .. def.heading, def.heading, 64, navY + 1, 82, 14, 9, P.Faint, true, CENTER)
+			frame(sidebar, "NavHeadingLineL_" .. def.heading, 20, navY + 8, 40, 1, P.Border, 0, 0.9)
+			frame(sidebar, "NavHeadingLineR_" .. def.heading, 150, navY + 8, 40, 1, P.Border, 0, 0.9)
+			navY = navY + 17
 		else
 			local ny = navY
 			local button = new("TextButton", sidebar, {
@@ -2486,7 +2490,7 @@ do
 				BackgroundColor3 = P.White,
 				BackgroundTransparency = 1,
 				Position = UDim2.fromOffset(12, ny),
-				Size = UDim2.fromOffset(186, 36),
+				Size = UDim2.fromOffset(186, 34),
 			})
 			addCorner(button, 11)
 			local gradient = new("UIGradient", button, {
@@ -2494,9 +2498,9 @@ do
 				Rotation = 0,
 			})
 			table.insert(accentGradients, { gradient = gradient, kind = "dark" })
-			local _, iconParts = makeIcon(button, def.icon, 13, 8, 20, P.Icon)
-			local textLabel = label(button, "Label", def.labelText, 44, 0, 118, 36, 13, P.Subtext, true)
-			local _, flakeParts = makeIcon(button, "snowflake", 161, 12, 12, P.Muted, "Flake")
+			local _, iconParts = makeIcon(button, def.icon, 13, 7, 20, P.Icon)
+			local textLabel = label(button, "Label", def.labelText, 44, 0, 118, 34, 13, P.Subtext, true)
+			local _, flakeParts = makeIcon(button, "snowflake", 161, 11, 12, P.Muted, "Flake")
 			local item = {
 				id = def.id,
 				button = button,
@@ -2538,7 +2542,7 @@ do
 					setIconColor(item.flakeParts, P.Muted)
 				end
 			end)
-			navY = navY + 36 + 4
+			navY = navY + 34 + 3
 		end
 	end
 end
@@ -2566,7 +2570,7 @@ refreshNav = function()
 	if not activeItem then
 		return
 	end
-	local target = UDim2.fromOffset(4, activeItem.y + 7)
+	local target = UDim2.fromOffset(4, activeItem.y + 6)
 	if state.animations then
 		animate(navMarker, 0.22, { Position = target }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 	else
@@ -2680,6 +2684,8 @@ V2.reg = {
 V2.inspector = { fields = {} }
 V2.inspectRows = {}
 V2.worldUi = {}
+V2.ammoUi = {}
+V2.ammoDefault = 999
 V2.sessionValues = {}
 
 local function createPage(id)
@@ -4130,6 +4136,62 @@ do
 end
 
 -- ============================================================================
+-- Misc page (extra player tools that run on this client)
+-- ============================================================================
+do
+	local _, body = createStandardPage("misc", "Misc", "Extra player tools like infinite ammo. Only your client changes.")
+
+	local ammoCard = makeCard(body, "Card_Ammo", 0, 0, 516, 486, "Infinite Ammo", "crosshair")
+	addToggleRow(ammoCard, "infAmmo", 42, "Infinite Ammo", "Refill ammo on your guns every frame", 516)
+	divider(ammoCard, "Div1", 16, 80, 484, 0.93)
+	label(ammoCard, "RefillTag", "WHAT IT REFILLS", 16, 92, 240, 14, 9, P.Muted, true)
+	local refillDefs = {
+		{ titleText = "Tool values", text = "IntValue and NumberValue objects inside your equipped tool and your backpack tools, such as Ammo, Clip, Mag, Magazine, Bullets or ReserveAmmo." },
+		{ titleText = "Tool attributes", text = "Number attributes on your tools, such as Ammo, AmmoCount, AmmoInMag, Clip or Reserve." },
+		{ titleText = "Player values and attributes", text = "Number attributes on your player, your character and its Humanoid, plus values in your player and leaderstats." },
+		{ titleText = "Caps", text = "MaxAmmo, AmmoMax, ClipSize, MaxClip, MagSize, MagCapacity, MaxReserve and more. A counter with no cap fills to " .. tostring(V2.ammoDefault) .. "." },
+	}
+	for index, def in ipairs(refillDefs) do
+		local ry = 112 + (index - 1) * 48
+		local title = label(ammoCard, "RefillTitle_" .. index, def.titleText, 16, ry, 484, 14, 11, P.Subtext, true)
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+		local text = label(ammoCard, "RefillText_" .. index, def.text, 16, ry + 14, 484, 28, 10, P.Muted, false)
+		text.TextWrapped = true
+		text.TextTruncate = Enum.TextTruncate.AtEnd
+	end
+	divider(ammoCard, "Div2", 16, 312, 484, 0.93)
+	label(ammoCard, "KnowTag", "GOOD TO KNOW", 16, 324, 240, 14, 9, P.Muted, true)
+	local knowText = label(ammoCard, "KnowText", "When an ammo counter drops below its cap, XTRAA sets it back on the same frame. This works on games that keep ammo on your side. If the server owns the ammo, the server still counts your shots and the server ammo does not change. Text ammo such as 30/90 is not changed.", 16, 340, 484, 44, 10, P.Muted, false)
+	knowText.TextWrapped = true
+	local tipText = label(ammoCard, "TipText", "Tip: the Ammo Status card shows the tool XTRAA found and how many counters it refills. A counter stays at the value the game or XTRAA set last when you turn the switch off.", 16, 392, 484, 28, 10, P.Muted, false)
+	tipText.TextWrapped = true
+	label(ammoCard, "Hint", "Nothing is written to your game files or to the server.", 16, 444, 484, 16, 10, P.Faint, false, CENTER)
+
+	local statusCard = makeCard(body, "Card_AmmoStatus", 528, 0, 380, 486, "Ammo Status", "stats")
+	label(statusCard, "Sub", "Live values on your client", 16, 33, 340, 14, 10, P.Muted, false)
+	local rowDefs = {
+		{ key = "status", titleText = "Infinite Ammo" },
+		{ key = "tool", titleText = "Equipped Tool" },
+		{ key = "counters", titleText = "Ammo Counters" },
+		{ key = "refills", titleText = "Refills" },
+	}
+	for index, def in ipairs(rowDefs) do
+		local ry = 56 + (index - 1) * 46
+		local tile = frame(statusCard, "AmmoRow_" .. def.key, 16, ry, 348, 40, P.Row, 9)
+		addStroke(tile, P.Border, 0.94)
+		label(tile, "Title", def.titleText, 12, 11, 140, 18, 11, P.Subtext, false)
+		local value = label(tile, "Value", "Off", 146, 11, 190, 18, 11, P.Text, true, RIGHT)
+		value.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.ammoUi[def.key] = { value = value }
+	end
+	divider(statusCard, "Div1", 16, 248, 348, 0.93)
+	label(statusCard, "HowTag", "HOW IT WORKS", 16, 260, 200, 14, 9, P.Muted, true)
+	local howText = label(statusCard, "HowText", "While Infinite Ammo is on, XTRAA checks your equipped tool, your backpack tools and your player every frame. When an ammo counter drops below its cap, it is set back to the cap. Refills counts how many times a counter was put back.", 16, 278, 348, 84, 10, P.Muted, false)
+	howText.TextWrapped = true
+	label(statusCard, "Hint", "Ammo with no cap fills to " .. tostring(V2.ammoDefault) .. ".", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+-- ============================================================================
 -- Interface page (scale, motion, themes and window preferences)
 -- ============================================================================
 do
@@ -4913,6 +4975,353 @@ V2.refreshWorldUi = function()
 end
 
 -- ============================================================================
+-- Infinite Ammo: refill ammo counters on the local player's tools
+-- ============================================================================
+-- Games keep ammo in different places. XTRAA looks at the counters on your side:
+--   * number attributes on your equipped tool, your backpack tools, your player,
+--     your character and its Humanoid (for example Ammo, AmmoCount, AmmoInMag);
+--   * IntValue and NumberValue objects inside your tools, your player and your
+--     leaderstats (for example Clip, Magazine, Mag, Bullets, ReserveAmmo).
+-- A matching cap (MaxAmmo, ClipSize, MagCapacity, ReserveMax and so on) sets the
+-- refill target. Without a cap the counter fills up to V2.ammoDefault.
+do
+	-- Cap names per ammo family. An entry with "word" is tried first when the counter
+	-- name holds that word, so ReserveAmmo finds MaxReserve before the generic MaxAmmo
+	-- that belongs to the magazine. The last entry has no word.
+	local AMMO_CAPS = {
+		{ word = "reserve", names = { "maxreserve", "reservemax", "reservesize", "reservecapacity", "maxreserveammo", "reserveammomax" } },
+		{ word = "clip", names = { "maxclip", "clipmax", "clipsize", "clipcapacity", "maxclipsize" } },
+		{ word = "mag", names = { "maxmagazine", "magazinemax", "magazinesize", "magazinecapacity", "maxmag", "magmax", "magsize", "magcapacity" } },
+		{ word = "bullet", names = { "maxbullets", "bulletsmax" } },
+		{ word = "round", names = { "maxrounds", "roundsmax" } },
+		{ word = "shell", names = { "maxshells", "shellsmax" } },
+		{ names = { "maxammo", "ammomax", "ammocapacity", "maxammocapacity", "ammomaxcount", "maxammocount", "ammosize", "maxammosize", "capacity", "maxcapacity" } },
+	}
+	-- Words that mark a name as something other than an ammo counter.
+	local AMMO_BLOCKED = {
+		"damage", "recoil", "spread", "delay", "time", "speed", "rate", "sound", "drop", "pickup",
+		"price", "cost", "type", "index", "mode", "infinite", "unlimited", "enable", "toggle", "per",
+		"reload", "icon", "image", "decal", "anim", "texture", "frame", "color", "volume", "pitch", "font",
+	}
+
+	local function ammoNameKind(name)
+		-- "max" = a cap name, "count" = an ammo counter, nil = not ammo
+		local lower = string.lower(name)
+		local looksAmmo = string.find(lower, "ammo", 1, true) ~= nil or string.find(lower, "clip", 1, true) ~= nil
+			or string.find(lower, "magazine", 1, true) ~= nil or string.find(lower, "bullet", 1, true) ~= nil
+			or string.find(lower, "reserve", 1, true) ~= nil or string.find(lower, "shell", 1, true) ~= nil
+		if not looksAmmo then
+			-- "mag" and "round" are short words that can sit inside other words.
+			if lower == "mag" or lower == "mags" or string.sub(lower, -3) == "mag" then
+				looksAmmo = true
+			elseif string.sub(lower, 1, 3) == "mag"
+				and (string.find(lower, "value", 1, true) or string.find(lower, "count", 1, true)
+					or string.find(lower, "left", 1, true) or string.find(lower, "current", 1, true)
+					or string.find(lower, "amount", 1, true) or string.find(lower, "total", 1, true)
+					or string.find(lower, "max", 1, true) or string.find(lower, "size", 1, true)
+					or string.find(lower, "capacit", 1, true)) then
+				looksAmmo = true
+			elseif string.sub(lower, 1, 5) == "round" or string.sub(lower, -6) == "rounds" then
+				looksAmmo = true
+			end
+		end
+		if not looksAmmo then
+			return nil
+		end
+		-- Names about how the gun shoots or looks, not about how much ammo is left.
+		for _, word in ipairs(AMMO_BLOCKED) do
+			if string.find(lower, word, 1, true) then
+				return nil
+			end
+		end
+		if string.sub(lower, -2) == "id" then
+			return nil
+		end
+		if string.find(lower, "max", 1, true) or string.find(lower, "size", 1, true) or string.find(lower, "capacit", 1, true)
+			or string.find(lower, "limit", 1, true) or string.find(lower, "cap", 1, true) then
+			return "max"
+		end
+		return "count"
+	end
+
+	local function ammoMaxCandidates(lower)
+		local list = {}
+		local seen = {}
+		local function add(name)
+			if #name > 0 and not seen[name] then
+				seen[name] = true
+				table.insert(list, name)
+			end
+		end
+		local function addNames(names)
+			for _, name in ipairs(names) do
+				add(name)
+			end
+		end
+		-- Caps of the counter's own family come first.
+		for _, entry in ipairs(AMMO_CAPS) do
+			if entry.word and string.find(lower, entry.word, 1, true) then
+				addNames(entry.names)
+			end
+		end
+		-- Caps built from the counter's own name.
+		add("max" .. lower)
+		add(lower .. "max")
+		add(lower .. "size")
+		add(lower .. "capacity")
+		for _, suffix in ipairs({ "value", "count", "amount", "current", "left", "inmag", "inclip" }) do
+			if string.sub(lower, -#suffix) == suffix then
+				local stem = string.sub(lower, 1, #lower - #suffix)
+				if #stem >= 3 then
+					add("max" .. stem)
+					add(stem .. "max")
+					add(stem .. "size")
+					add(stem .. "capacity")
+				end
+			end
+		end
+		-- Any other known cap as a last resort: generic caps first, then family caps.
+		for _, entry in ipairs(AMMO_CAPS) do
+			if not entry.word then
+				addNames(entry.names)
+			end
+		end
+		for _, entry in ipairs(AMMO_CAPS) do
+			if entry.word then
+				addNames(entry.names)
+			end
+		end
+		return list
+	end
+
+	local function ammoTargetFor(lower, attrByLower, valueByLower)
+		for _, candidate in ipairs(ammoMaxCandidates(lower)) do
+			local number = attrByLower[candidate]
+			if type(number) ~= "number" and valueByLower then
+				local item = valueByLower[candidate]
+				if item then
+					local ok, value = pcall(function()
+						return item.Value
+					end)
+					if ok then
+						number = value
+					end
+				end
+			end
+			if type(number) == "number" and number > 0 then
+				return math.floor(number)
+			end
+		end
+		return V2.ammoDefault
+	end
+
+	local function addCounterEntries(entries, container, attrs, items)
+		local attrByLower, valueByLower = {}, {}
+		if attrs then
+			for name, value in pairs(attrs) do
+				if type(value) == "number" then
+					attrByLower[string.lower(name)] = value
+				end
+			end
+		end
+		if items then
+			for _, item in ipairs(items) do
+				local lower = string.lower(item.Name)
+				if ammoNameKind(item.Name) == "max" and valueByLower[lower] == nil then
+					valueByLower[lower] = item
+				end
+			end
+		end
+		if attrs then
+			for name, value in pairs(attrs) do
+				if type(value) == "number" and ammoNameKind(name) == "count" then
+					table.insert(entries, {
+						kind = "attr",
+						object = container,
+						name = name,
+						target = ammoTargetFor(string.lower(name), attrByLower, valueByLower),
+					})
+				end
+			end
+		end
+		if items then
+			for _, item in ipairs(items) do
+				if ammoNameKind(item.Name) == "count" then
+					table.insert(entries, {
+						kind = "value",
+						object = item,
+						target = ammoTargetFor(string.lower(item.Name), attrByLower, valueByLower),
+					})
+				end
+			end
+		end
+	end
+
+	local ammo = {
+		entries = {},
+		found = 0,
+		refills = 0,
+		equippedName = "None",
+		equippedTool = nil,
+		backpack = nil,
+		backpackCount = 0,
+		scanAccumulator = 1,
+		warned = false,
+	}
+
+	V2.ammoScan = function()
+		local entries = {}
+		ammo.equippedName = "None"
+		ammo.equippedTool = nil
+		ammo.backpack = nil
+		ammo.backpackCount = 0
+		local player = Players.LocalPlayer
+		if player then
+			local ok, problem = pcall(function()
+				local character = player.Character
+				local equipped = nil
+				if character then
+					equipped = character:FindFirstChildOfClass("Tool")
+				end
+				ammo.equippedTool = equipped
+				local tools = {}
+				if equipped then
+					table.insert(tools, equipped)
+					ammo.equippedName = equipped.Name
+				end
+				local backpack = player:FindFirstChildOfClass("Backpack")
+				if backpack then
+					local kids = backpack:GetChildren()
+					ammo.backpack = backpack
+					ammo.backpackCount = #kids
+					for _, item in ipairs(kids) do
+						if item:IsA("Tool") then
+							table.insert(tools, item)
+						end
+					end
+				end
+				local function attrsOf(container)
+					local okAttrs, attrs = pcall(function()
+						return container:GetAttributes()
+					end)
+					if okAttrs and type(attrs) == "table" then
+						return attrs
+					end
+					return nil
+				end
+				local function valueItems(container, deep)
+					local list = {}
+					local source = deep and container:GetDescendants() or container:GetChildren()
+					for _, item in ipairs(source) do
+						if item:IsA("IntValue") or item:IsA("NumberValue") then
+							table.insert(list, item)
+						end
+					end
+					return list
+				end
+				for _, tool in ipairs(tools) do
+					addCounterEntries(entries, tool, attrsOf(tool), valueItems(tool, true))
+				end
+				local playerItems = valueItems(player, false)
+				local leaderstats = player:FindFirstChild("leaderstats")
+				if leaderstats then
+					for _, item in ipairs(valueItems(leaderstats, false)) do
+						table.insert(playerItems, item)
+					end
+				end
+				addCounterEntries(entries, player, attrsOf(player), playerItems)
+				if character then
+					addCounterEntries(entries, character, attrsOf(character), nil)
+					local humanoid = character:FindFirstChildOfClass("Humanoid")
+					if humanoid then
+						addCounterEntries(entries, humanoid, attrsOf(humanoid), nil)
+					end
+				end
+			end)
+			if not ok then
+				entries = {}
+				if not ammo.warned then
+					ammo.warned = true
+					pcall(warn, "[XTRAA] Ammo scan error: " .. tostring(problem))
+				end
+			end
+		end
+		ammo.entries = entries
+		ammo.found = #entries
+	end
+
+	V2.updateAmmo = function(dt)
+		local player = Players.LocalPlayer
+		local character = player and player.Character
+		local equipped = nil
+		if character then
+			equipped = character:FindFirstChildOfClass("Tool")
+		end
+		local backpack = nil
+		local backpackCount = 0
+		if player then
+			backpack = player:FindFirstChildOfClass("Backpack")
+			if backpack then
+				backpackCount = #backpack:GetChildren()
+			end
+		end
+		ammo.scanAccumulator = ammo.scanAccumulator + (dt or 0)
+		if ammo.scanAccumulator >= 0.5 or equipped ~= ammo.equippedTool or backpack ~= ammo.backpack or backpackCount ~= ammo.backpackCount then
+			ammo.scanAccumulator = 0
+			V2.ammoScan()
+		end
+		for _, entry in ipairs(ammo.entries) do
+			local current
+			if entry.kind == "attr" then
+				current = entry.object:GetAttribute(entry.name)
+			else
+				current = entry.object.Value
+			end
+			if type(current) == "number" and current < entry.target then
+				if entry.kind == "attr" then
+					entry.object:SetAttribute(entry.name, entry.target)
+				else
+					entry.object.Value = entry.target
+				end
+				ammo.refills = ammo.refills + 1
+			end
+		end
+	end
+
+	V2.refreshAmmoUi = function()
+		if not V2.ammoUi.status then
+			return
+		end
+		local function setRow(entry, value, on)
+			entry.value.Text = value
+			entry.value.TextColor3 = on and theme.AccentSoft or P.Subtext
+		end
+		local on = state.infAmmo == true
+		setRow(V2.ammoUi.status, on and "On" or "Off", on)
+		setRow(V2.ammoUi.tool, on and ammo.equippedName or "None", on and ammo.equippedTool ~= nil)
+		setRow(V2.ammoUi.counters, on and (tostring(ammo.found) .. " found") or "0 found", on and ammo.found > 0)
+		setRow(V2.ammoUi.refills, on and tostring(ammo.refills) or "0", on and ammo.refills > 0)
+	end
+
+	V2.syncAmmo = function()
+		if state.infAmmo then
+			ammo.refills = 0
+			ammo.scanAccumulator = 1
+			V2.updateAmmo(0)
+		else
+			ammo.entries = {}
+			ammo.found = 0
+			ammo.refills = 0
+			ammo.equippedName = "None"
+			ammo.equippedTool = nil
+			ammo.backpack = nil
+			ammo.backpackCount = 0
+		end
+		V2.refreshAmmoUi()
+	end
+end
+
+-- ============================================================================
 -- UI refresh functions: status, theme buttons, previews, save status, FPS
 -- ============================================================================
 refreshStatusUi = function()
@@ -4925,7 +5334,7 @@ refreshStatusUi = function()
 
 	local visualsOn = state.highlightsEnabled or state.nameTagsEnabled
 	local worldOn = V2.worldActive()
-	local anyOn = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled
+	local anyOn = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled or state.infAmmo
 
 	if SHELL.status then
 		SHELL.status.Text = anyOn and "Status: Active" or "Status: Ready"
@@ -5045,6 +5454,7 @@ V2.activityText = function(key, value)
 		worldFogEnabled = "World fog",
 		worldFogStart = "World fog start",
 		worldFogEnd = "World fog end",
+		infAmmo = "Infinite ammo",
 		uiScale = "UI scale",
 		animations = "Animations",
 		theme = "Theme",
@@ -5288,6 +5698,7 @@ end
 table.insert(themeRefreshers, function()
 	refreshStatusUi()
 	V2.refreshWorldUi()
+	V2.refreshAmmoUi()
 end)
 
 -- ============================================================================
@@ -7755,6 +8166,8 @@ setState = function(key, value, options)
 		or key == "worldFogStart" or key == "worldFogEnd" then
 		V2.applyWorld()
 		V2.refreshWorldUi()
+	elseif key == "infAmmo" then
+		V2.syncAmmo()
 	elseif key == "animations" or key == "startMinimized" or key == "welcomeToast" then
 		-- Preferences only: animate(), startup and finishLoading read these when needed.
 	end
@@ -7799,6 +8212,7 @@ applyStateToUi = function()
 	updateLayout()
 	V2.applyWorld()
 	V2.refreshWorldUi()
+	V2.syncAmmo()
 	refreshStatusUi()
 	refreshPreview()
 	refreshTracerPreview()
@@ -8151,7 +8565,7 @@ local fpsFrames = 0
 local fpsElapsed = 0
 local uptimeAccumulator = 0
 local listAccumulator = 0
-V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0 }
+V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0, ammoUi = 0 }
 
 local renderErrorShown = false
 local renderErrorSeen = {}
@@ -8239,6 +8653,23 @@ local function onRender(dt)
 	if V2.acc.game >= 0.5 then
 		V2.acc.game = V2.acc.game - 0.5
 		V2.refreshGameUi()
+	end
+	V2.acc.ammoUi = V2.acc.ammoUi + dt
+	if V2.acc.ammoUi >= 0.25 then
+		V2.acc.ammoUi = V2.acc.ammoUi - 0.25
+		V2.refreshAmmoUi()
+	end
+	if state.infAmmo then
+		-- An ammo error must never stop ESP, the aimbot or anything else.
+		local ammoOk, ammoProblem = pcall(V2.updateAmmo, dt)
+		if not ammoOk then
+			local message = "Ammo: " .. tostring(ammoProblem)
+			if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+				renderErrorSeen[message] = true
+				renderErrorCount = renderErrorCount + 1
+				pcall(warn, "[XTRAA] Render loop error: " .. message)
+			end
+		end
 	end
 	V2.updateWatch()
 end
