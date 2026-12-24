@@ -1,1 +1,8307 @@
+--[[
+	XTRAA V2 - Christmas Edition (single Lua script, built for Xeno)
+	=========================================================================
+
+	How to use in Xeno:
+	  1. Put this file in the Xeno workspace folder, named XTRAA.lua. That is the
+	     folder named "workspace" next to the Xeno program file. If you saved
+	     settings before, XTRAA.cfg is in that folder.
+	  2. Attach Xeno to Roblox and join a game.
+	  3. Fast way: paste this one line in the Xeno editor and execute it:
+	       loadstring(readfile("XTRAA.lua"))()
+	     Or load this .lua file with the editor file button. Do not paste this whole
+	     file by hand: it is about 268 KB and a big paste can fail or close the game.
+	  4. The loading screen shows first while the window is built, then the window opens.
+	  5. The GUI goes to gethui() so it stays hidden and out of PlayerGui.
+	     Settings save to XTRAA.cfg through writefile/readfile.
+
+	Controls:
+	  Drag the header .... move the window
+	  Right Shift ........ show or hide the XTRAA window (visuals keep running)
+	  - .................. collapse the window into the small floating bar
+	  Click the floating bar ... restore the full window (drag it to move)
+	  Square button ...... maximize to fill the screen, or restore the window
+	  x .................. close XTRAA, stop every visual and restore lighting
+
+	Nine tabs: Overview, Games, Aimbot & ESP, Tracers, Visuals, Players, World,
+	Interface, Settings. Aimbot and ESP share one page with two panels. Everything
+	is client-side: ESP, tracers, highlights, name tags, aimbot, player inspector
+	and world tweaks run only on your screen.
+
+	Console API: getgenv().XTRAA (or _G.XTRAA)
+	  :IsLoaded() :Show() :Hide() :ToggleVisible() :SelectTab("aimbotesp")
+	  :IsEnabled() :SetEnabled(true) :Toggle()      -- ESP master toggle (legacy)
+	  :SetFeature("worldFullbright", true) :GetState() :Notify("Message")
+	  :IsMaximized() :SetMaximized(true)
+	  :SelectPlayer("Name") :WatchPlayer("Name") :StopWatching()
+	  :CopyConfig() :Save() :Reset() :Destroy()
+]]
+
+-- ============================================================================
+-- Error guard: if anything fails, show the reason on screen and in the console
+-- instead of stopping without a message.
+-- ============================================================================
+local function xtraaErrorScreen(message)
+	local text = tostring(message or "Unknown error")
+	pcall(function()
+		warn("[XTRAA] " .. text)
+	end)
+	pcall(function()
+		-- PlayerGui first: it is the most reliable place to show a report when the hidden
+		-- executor container (gethui) or the protected GUI is the problem.
+		local candidates = {}
+		pcall(function()
+			local players = game:GetService("Players")
+			local localPlayer = players and players.LocalPlayer
+			local playerGui = localPlayer and localPlayer:FindFirstChild("PlayerGui")
+			if playerGui then
+				table.insert(candidates, playerGui)
+			end
+		end)
+		if type(gethui) == "function" then
+			local okHidden, hidden = pcall(gethui)
+			if okHidden and typeof(hidden) == "Instance" then
+				table.insert(candidates, hidden)
+			end
+		end
+		pcall(function()
+			local core = game:GetService("CoreGui")
+			if core then
+				table.insert(candidates, core)
+			end
+		end)
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "XTRAA_Error"
+		gui.ResetOnSpawn = false
+		gui.DisplayOrder = 10000
+		local box = Instance.new("Frame")
+		box.Name = "Box"
+		box.AnchorPoint = Vector2.new(0.5, 0.5)
+		box.Position = UDim2.fromScale(0.5, 0.5)
+		box.Size = UDim2.fromOffset(700, 240)
+		box.BackgroundColor3 = Color3.fromRGB(26, 15, 22)
+		box.BorderSizePixel = 0
+		box.Parent = gui
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 12)
+		corner.Parent = box
+		local title = Instance.new("TextLabel")
+		title.Name = "Title"
+		title.Text = "XTRAA V2 stopped because of an error"
+		title.Font = Enum.Font.GothamBold
+		title.TextSize = 16
+		title.TextColor3 = Color3.fromRGB(253, 164, 175)
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.BackgroundTransparency = 1
+		title.Position = UDim2.fromOffset(20, 14)
+		title.Size = UDim2.new(1, -40, 0, 24)
+		title.Parent = box
+		local body = Instance.new("TextLabel")
+		body.Name = "Body"
+		body.Text = text
+		body.Font = Enum.Font.Gotham
+		body.TextSize = 12
+		body.TextWrapped = true
+		body.TextColor3 = Color3.fromRGB(241, 245, 249)
+		body.TextXAlignment = Enum.TextXAlignment.Left
+		body.TextYAlignment = Enum.TextYAlignment.Top
+		body.BackgroundTransparency = 1
+		body.Position = UDim2.fromOffset(20, 46)
+		body.Size = UDim2.new(1, -40, 1, -62)
+		body.Parent = box
+		-- Clear old XTRAA GUIs from every candidate first, so a half-built window cannot
+		-- stay on screen behind the error report.
+		for _, candidate in ipairs(candidates) do
+			for _, child in ipairs(candidate:GetChildren()) do
+				if child.Name == "XTRAA_UI" or child.Name == "XTRAA_Error" then
+					child:Destroy()
+				end
+			end
+		end
+		for _, candidate in ipairs(candidates) do
+			local attachOk = pcall(function()
+				gui.Parent = candidate
+			end)
+			if attachOk and gui.Parent ~= nil then
+				break
+			end
+		end
+	end)
+end
+
+local ok, err = xpcall(function()
+	print("[XTRAA] Script started. Building the interface...")
+
+-- ============================================================================
+-- Configuration
+-- ============================================================================
+local CONFIG = {
+	Name = "XTRAA",
+	Tag = "V2",
+	Edition = "Christmas Edition",
+	Version = "2.0.0",
+	Subtitle = "The Ultimate Visualizing Client",
+	LoadingSeconds = 7,          -- 5 to 10 seconds. With animations off it runs 2 s shorter (minimum 5).
+	ConfigFile = "XTRAA.cfg",    -- Xeno workspace file for saved settings (writefile/readfile)
+	ToggleKey = Enum.KeyCode.RightShift,
+	FpsSamples = 26,             -- points on the live FPS graph
+	ScreenEdge = 10,             -- gap kept between the window and the screen edge
+}
+
+local SWATCHES = {
+	{ Name = "Crimson", Hex = "E23A4E" },
+	{ Name = "Ice", Hex = "7DD3FC" },
+	{ Name = "Evergreen", Hex = "2FB57C" },
+	{ Name = "Gold", Hex = "F2C464" },
+	{ Name = "Silver", Hex = "D7E3F0" },
+	{ Name = "Rose", Hex = "FB7185" },
+}
+
+local THEMES = {
+	Christmas = { Name = "Christmas", Desc = "Crimson + Icy Blue", Accent = "E23A4E", Accent2 = "7DD3FC" },
+	Evergreen = { Name = "Evergreen", Desc = "Pine + Gold", Accent = "2FB57C", Accent2 = "F2C464" },
+	Frost = { Name = "Frost", Desc = "Ice + Silver", Accent = "5BB8F2", Accent2 = "D7E3F0" },
+	Crimson = { Name = "Crimson", Desc = "Deep Red + Gold", Accent = "C8243A", Accent2 = "F2C464" },
+}
+local THEME_ORDER = { "Christmas", "Evergreen", "Frost", "Crimson" }
+
+-- ============================================================================
+-- Services, shared environment and old-copy cleanup
+-- ============================================================================
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+if not player then
+	-- Xeno can run the script a moment before the local player is ready; wait a few seconds for it.
+	for _ = 1, 100 do
+		if not pcall(task.wait, 0.1) then
+			break
+		end
+		player = Players.LocalPlayer
+		if player then
+			break
+		end
+	end
+end
+if not player then
+	error("[XTRAA] No LocalPlayer. Execute this script in Xeno while you are in a game.")
+end
+
+local sharedEnv = _G
+if type(getgenv) == "function" then
+	local ok, executorEnv = pcall(getgenv)
+	if ok and type(executorEnv) == "table" then
+		sharedEnv = executorEnv
+	end
+end
+
+-- Running the script again in Xeno replaces the old GUI instead of stacking copies.
+local previous = sharedEnv.XTRAA
+if type(previous) == "table" and type(previous.Destroy) == "function" then
+	pcall(previous.Destroy)
+end
+
+-- ============================================================================
+-- Constants and static palette
+-- ============================================================================
+local FONT_BOLD = Enum.Font.GothamBold
+local FONT_BLACK = Enum.Font.GothamBlack
+local FONT_REGULAR = Enum.Font.Gotham
+local LEFT = Enum.TextXAlignment.Left
+local CENTER = Enum.TextXAlignment.Center
+local RIGHT = Enum.TextXAlignment.Right
+
+local W, H = 1160, 680
+local HEADER_H = 78
+local MINI_W, MINI_H = 250, 46
+local FOOTER_H = 38
+local PAGE_W, PAGE_H = 908, 540
+local BODY_H = 486
+local MAX_DISTANCE_LIMIT = 3000
+
+local P = {
+	WindowTop = Color3.fromRGB(19, 22, 30),
+	WindowBottom = Color3.fromRGB(7, 9, 13),
+	Card = Color3.fromRGB(15, 18, 26),
+	CardTop = Color3.fromRGB(21, 25, 36),
+	CardBottom = Color3.fromRGB(11, 14, 21),
+	Tile = Color3.fromRGB(23, 27, 38),
+	TileHover = Color3.fromRGB(34, 40, 54),
+	Row = Color3.fromRGB(21, 25, 35),
+	RowHover = Color3.fromRGB(32, 38, 52),
+	Field = Color3.fromRGB(11, 14, 20),
+	Footer = Color3.fromRGB(6, 8, 12),
+	Text = Color3.fromRGB(238, 243, 249),
+	Subtext = Color3.fromRGB(170, 182, 200),
+	Muted = Color3.fromRGB(126, 139, 160),
+	Faint = Color3.fromRGB(88, 100, 122),
+	Border = Color3.fromRGB(206, 221, 238),
+	TrackOff = Color3.fromRGB(38, 46, 62),
+	Knob = Color3.fromRGB(246, 251, 255),
+	Icon = Color3.fromRGB(255, 92, 106),
+	Green = Color3.fromRGB(52, 211, 153),
+	Amber = Color3.fromRGB(245, 190, 90),
+	Red = Color3.fromRGB(244, 84, 96),
+	Rose = Color3.fromRGB(251, 113, 133),
+	RoseText = Color3.fromRGB(255, 178, 186),
+	Black = Color3.fromRGB(0, 0, 0),
+	Dark = Color3.fromRGB(7, 9, 13),
+	Toast = Color3.fromRGB(14, 17, 24),
+	White = Color3.fromRGB(255, 255, 255),
+	-- Christmas palette
+	Crimson = Color3.fromRGB(226, 58, 78),
+	CrimsonDeep = Color3.fromRGB(150, 24, 42),
+	Ice = Color3.fromRGB(125, 211, 252),
+	IceDeep = Color3.fromRGB(56, 189, 248),
+	Silver = Color3.fromRGB(203, 213, 225),
+	Gold = Color3.fromRGB(242, 196, 100),
+	Evergreen = Color3.fromRGB(34, 150, 104),
+	Snow = Color3.fromRGB(228, 242, 255),
+}
+
+-- ============================================================================
+-- State, defaults, saved configuration
+-- ============================================================================
+local function defaultState()
+	return {
+		-- Player ESP
+		espEnabled = false,
+		espPlayers = true,            -- include other players in ESP
+		espBots = true,               -- include NPC bots in ESP
+		boxStyle = "Full",            -- "Full" | "Corners" | "None"
+		showName = true,
+		showDistance = true,
+		showHealthBar = true,
+		showHealthPercent = true,
+		teamColors = false,
+		espColor = "7DD3FC",
+		maxDistance = 1000,
+		-- Aimbot
+		aimbotEnabled = false,
+		aimPlayers = true,            -- aim at other players
+		aimBots = true,               -- aim at NPC bots
+		aimKey = "Mouse2",            -- "Mouse2" | "E" | "Q" | "LeftAlt"
+		aimToggle = false,            -- false = hold the key, true = press once to switch
+		aimPart = "Head",             -- "Head" | "Torso"
+		aimPriority = "Crosshair",    -- "Crosshair" | "Distance" | "Health"
+		aimTeamCheck = true,
+		aimWallCheck = false,
+		aimShowFov = true,
+		aimHighlight = true,          -- box and glow on the player being aimed at
+		aimFov = 160,                 -- FOV circle radius from the screen center in pixels (40..600)
+		aimSmoothness = 50,           -- percent 0..95 (0 = instant)
+		aimMaxDistance = 500,         -- studs
+		-- Tracers
+		tracersEnabled = false,
+		tracerStart = "Bottom",       -- "Center" | "Bottom" | "BottomLeft"
+		tracerThickness = 2,
+		tracerMaxRangeOnly = true,
+		tracerFade = true,
+		tracerColor = "E23A4E",
+		tracersOff = {},              -- [userId] = true disables that player's tracer
+		-- Visuals
+		highlightsEnabled = false,
+		highlightColor = "F2C464",
+		highlightTransparency = 40,   -- percent 0..90
+		highlightOutline = true,
+		nameTagsEnabled = false,
+		nameTagDistance = true,
+		nameTagScale = 100,           -- percent 50..150
+		-- World (client-side environment overrides)
+		worldFullbright = false,
+		worldClockEnabled = false,
+		worldClockTime = 14,          -- 0..24 hours
+		worldFovEnabled = false,
+		worldFov = 70,                -- 60..120 degrees
+		worldFogEnabled = false,
+		worldFogStart = 100,          -- studs
+		worldFogEnd = 1000,           -- studs
+		-- Interface
+		uiScale = 100,                -- percent 70..130
+		animations = true,
+		theme = "Christmas",
+		startMinimized = false,
+		welcomeToast = true,
+	}
+end
+
+local SAVE_KEYS = {
+	"espEnabled", "espPlayers", "espBots", "boxStyle", "showName", "showDistance", "showHealthBar", "showHealthPercent",
+	"teamColors", "espColor", "maxDistance",
+	"aimbotEnabled", "aimPlayers", "aimBots", "aimKey", "aimToggle", "aimPart", "aimPriority", "aimTeamCheck", "aimWallCheck",
+	"aimShowFov", "aimHighlight", "aimFov", "aimSmoothness", "aimMaxDistance",
+	"tracersEnabled", "tracerStart", "tracerThickness", "tracerMaxRangeOnly", "tracerFade",
+	"tracerColor", "tracersOff",
+	"highlightsEnabled", "highlightColor", "highlightTransparency", "highlightOutline",
+	"nameTagsEnabled", "nameTagDistance", "nameTagScale",
+	"worldFullbright", "worldClockEnabled", "worldClockTime", "worldFovEnabled", "worldFov",
+	"worldFogEnabled", "worldFogStart", "worldFogEnd",
+	"uiScale", "animations", "theme", "startMinimized", "welcomeToast",
+}
+
+local BOOL_KEYS = {}
+for _, key in ipairs({
+	"espEnabled", "espPlayers", "espBots", "showName", "showDistance", "showHealthBar", "showHealthPercent", "teamColors",
+	"aimbotEnabled", "aimPlayers", "aimBots", "aimToggle", "aimTeamCheck", "aimWallCheck", "aimShowFov", "aimHighlight",
+	"tracersEnabled", "tracerMaxRangeOnly", "tracerFade",
+	"highlightsEnabled", "highlightOutline", "nameTagsEnabled", "nameTagDistance", "animations",
+	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "startMinimized", "welcomeToast",
+}) do
+	BOOL_KEYS[key] = true
+end
+
+local RANGE_KEYS = {
+	maxDistance = { 100, 3000 },
+	aimFov = { 40, 600 },
+	aimSmoothness = { 0, 95 },
+	aimMaxDistance = { 50, MAX_DISTANCE_LIMIT },
+	tracerThickness = { 1, 6 },
+	highlightTransparency = { 0, 90 },
+	nameTagScale = { 50, 150 },
+	uiScale = { 70, 130 },
+	worldClockTime = { 0, 24 },
+	worldFov = { 60, 120 },
+	worldFogStart = { 0, 1000 },
+	worldFogEnd = { 100, 5000 },
+}
+
+local COLOR_KEYS = { espColor = true, tracerColor = true, highlightColor = true }
+
+local ENUM_KEYS = {
+	boxStyle = { "Full", "Corners", "None" },
+	aimKey = { "Mouse2", "E", "Q", "LeftAlt" },
+	aimPart = { "Head", "Torso" },
+	aimPriority = { "Crosshair", "Distance", "Health" },
+	tracerStart = { "Center", "Bottom", "BottomLeft" },
+	theme = THEME_ORDER,
+}
+
+local state = defaultState()
+
+local function serializeState()
+	local lines = { "xtraa=" .. CONFIG.Version }
+	for _, key in ipairs(SAVE_KEYS) do
+		local value = state[key]
+		if type(value) == "table" then
+			local ids = {}
+			for id, off in pairs(value) do
+				if off then
+					table.insert(ids, tostring(id))
+				end
+			end
+			table.sort(ids)
+			table.insert(lines, key .. "=" .. table.concat(ids, ","))
+		else
+			table.insert(lines, key .. "=" .. tostring(value))
+		end
+	end
+	return table.concat(lines, "\n")
+end
+
+local function parseState(text)
+	local result = defaultState()
+	if type(text) ~= "string" then
+		return result
+	end
+
+	local swatchSet = {}
+	for _, swatch in ipairs(SWATCHES) do
+		swatchSet[swatch.Hex] = true
+	end
+	local enumSets = {}
+	for key, list in pairs(ENUM_KEYS) do
+		local set = {}
+		for _, option in ipairs(list) do
+			set[option] = true
+		end
+		enumSets[key] = set
+	end
+
+	for line in string.gmatch(text, "[^\r\n]+") do
+		local key, value = string.match(line, "^([%w_]+)=(.*)$")
+		if key then
+			if BOOL_KEYS[key] then
+				if value == "true" then
+					result[key] = true
+				elseif value == "false" then
+					result[key] = false
+				end
+			elseif RANGE_KEYS[key] then
+				local number = tonumber(value)
+				if number then
+					local bounds = RANGE_KEYS[key]
+					result[key] = math.clamp(math.floor(number + 0.5), bounds[1], bounds[2])
+				end
+			elseif COLOR_KEYS[key] then
+				local upper = string.upper(value)
+				if swatchSet[upper] then
+					result[key] = upper
+				end
+			elseif ENUM_KEYS[key] then
+				if enumSets[key][value] then
+					result[key] = value
+				end
+			elseif key == "tracersOff" then
+				local off = {}
+				for idText in string.gmatch(value, "%d+") do
+					off[tonumber(idText)] = true
+				end
+				result.tracersOff = off
+			end
+		end
+	end
+	return result
+end
+
+local function readSavedText()
+	if type(isfile) == "function" and type(readfile) == "function" then
+		local ok, exists = pcall(isfile, CONFIG.ConfigFile)
+		if ok and exists then
+			local readOk, data = pcall(readfile, CONFIG.ConfigFile)
+			if readOk and type(data) == "string" then
+				return data
+			end
+		end
+	end
+	if type(sharedEnv.XTRAA_Config) == "string" then
+		return sharedEnv.XTRAA_Config
+	end
+	if type(shared) == "table" and type(shared.XTRAA_Config) == "string" then
+		return shared.XTRAA_Config
+	end
+	return nil
+end
+
+local function writeSavedText(data)
+	sharedEnv.XTRAA_Config = data
+	if type(shared) == "table" then
+		shared.XTRAA_Config = data
+	end
+	if type(writefile) == "function" then
+		local ok = pcall(writefile, CONFIG.ConfigFile, data)
+		return ok and true or false
+	end
+	return false
+end
+
+do
+	local savedText = readSavedText()
+	if savedText then
+		state = parseState(savedText)
+	end
+end
+
+-- ============================================================================
+-- Connections, runtime flags and small helpers
+-- ============================================================================
+local connections = {}
+local destroyed = false
+local loaded = false
+local loadingActive = true
+local guiVisible = true
+local minimized = false
+local currentHeight = H
+local effectiveScale = 1
+local windowOffset = Vector2.new(0, 0)
+local currentTab = nil
+local dirty = false
+local lastSaveMessage = nil
+
+local api = {}
+
+local function track(connection)
+	table.insert(connections, connection)
+	return connection
+end
+
+local propertyWarnings = {}
+local buildCounter = 0
+local building = true
+local function new(className, parent, properties)
+	local object = Instance.new(className)
+	if properties then
+		for property, value in pairs(properties) do
+			local setOk, problem = pcall(function()
+				object[property] = value
+			end)
+			if not setOk then
+				-- Never let one unsupported property stop the whole interface from building.
+				local warnKey = className .. "." .. property
+				if not propertyWarnings[warnKey] then
+					propertyWarnings[warnKey] = true
+					pcall(warn, "[XTRAA] Skipped unsupported property " .. warnKey .. ": " .. tostring(problem))
+				end
+			end
+		end
+	end
+	if parent ~= nil then
+		object.Parent = parent
+	end
+	if building then
+		-- Spread the first interface build over several frames so the client stays responsive
+		-- and the loading screen can draw while the window is assembled. If this executor
+		-- does not allow a yield here, build the rest in one go instead of failing.
+		buildCounter = buildCounter + 1
+		if buildCounter >= 40 then
+			buildCounter = 0
+			if not pcall(task.wait) then
+				building = false
+			end
+		end
+	end
+	return object
+end
+
+local function addCorner(parent, radius)
+	return new("UICorner", parent, { CornerRadius = UDim.new(0, radius) })
+end
+
+local function addStroke(parent, color, transparency, thickness)
+	return new("UIStroke", parent, {
+		Color = color or P.Border,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0.9,
+	})
+end
+
+local function colorPair(colorA, colorB)
+	return ColorSequence.new(colorA, colorB)
+end
+
+local function animate(instance, duration, properties, style, direction)
+	if duration <= 0 or not state.animations then
+		for property, value in pairs(properties) do
+			pcall(function()
+				instance[property] = value
+			end)
+		end
+		return nil
+	end
+	local info = TweenInfo.new(
+		duration,
+		style or Enum.EasingStyle.Quad,
+		direction or Enum.EasingDirection.Out
+	)
+	local createOk, tween = pcall(function()
+		return TweenService:Create(instance, info, properties)
+	end)
+	if createOk and tween then
+		tween:Play()
+		return tween
+	end
+	-- If the tween cannot be created, snap to the end value instead of stopping.
+	for property, value in pairs(properties) do
+		pcall(function()
+			instance[property] = value
+		end)
+	end
+	return nil
+end
+
+local function hexColor(hex)
+	return Color3.fromRGB(
+		tonumber(string.sub(hex, 1, 2), 16) or 0,
+		tonumber(string.sub(hex, 3, 4), 16) or 0,
+		tonumber(string.sub(hex, 5, 6), 16) or 0
+	)
+end
+
+local function mixColor(a, b, t)
+	return Color3.fromRGB(
+		math.floor(a.R * 255 + (b.R - a.R) * 255 * t + 0.5),
+		math.floor(a.G * 255 + (b.G - a.G) * 255 * t + 0.5),
+		math.floor(a.B * 255 + (b.B - a.B) * 255 * t + 0.5)
+	)
+end
+
+local function formatDistance(distance)
+	if distance == math.huge or distance ~= distance then
+		return "-- studs"
+	end
+	return tostring(math.floor(distance + 0.5)) .. " studs"
+end
+
+local function formatUptime(seconds)
+	seconds = math.max(0, math.floor(seconds))
+	local hours = math.floor(seconds / 3600)
+	local minutes = math.floor((seconds % 3600) / 60)
+	local secs = seconds % 60
+	return string.format("%02d:%02d:%02d", hours, minutes, secs)
+end
+
+local function keyLabel(keyCode)
+	local ok, name = pcall(function()
+		return keyCode.Name
+	end)
+	if not ok or not name then
+		return "Right Shift"
+	end
+	return (string.gsub(tostring(name), "(%l)(%u)", "%1 %2"))
+end
+
+-- ============================================================================
+-- Forward declarations (filled in below; used by control callbacks)
+-- ============================================================================
+local setState
+local selectTab
+local markDirty
+local saveSettings
+local resetSettings
+local applyStateToUi
+local refreshStatusUi
+local refreshPreview
+local refreshTracerPreview
+local refreshThemeButtons
+local refreshNav
+local refreshSaveStatus
+local updateLayout
+local refreshPlayerLists
+local destroy
+local enableAllVisuals
+local applyTheme
+-- V2 runtime: window maximise, world tweaks, player inspector and session info live on this table
+local V2 = {}
+
+-- ============================================================================
+-- Theme system
+-- ============================================================================
+local accentBinds = {}
+local accent2Binds = {}
+local accentGradients = {}
+local themeRefreshers = {}
+local allToggles = {}
+local tracerRowToggles = {}
+
+local theme = {
+	Name = "Christmas",
+	Accent = Color3.fromRGB(226, 58, 78),
+	Accent2 = Color3.fromRGB(125, 211, 252),
+	AccentDark = Color3.fromRGB(112, 26, 40),
+	AccentSoft = Color3.fromRGB(255, 160, 172),
+	AccentHover = Color3.fromRGB(238, 92, 110),
+}
+
+local function bindAccent(instance, property)
+	table.insert(accentBinds, { instance = instance, property = property })
+	instance[property] = theme.Accent
+	return instance
+end
+
+local function bindAccent2(instance, property)
+	table.insert(accent2Binds, { instance = instance, property = property })
+	instance[property] = theme.Accent2
+	return instance
+end
+
+local function addGradient(instance, kind, rotation)
+	local gradient = new("UIGradient", instance, {
+		Color = colorPair(theme.Accent, theme.Accent2),
+		Rotation = rotation or 0,
+	})
+	table.insert(accentGradients, { gradient = gradient, kind = kind or "duo" })
+	return gradient
+end
+
+local function bindIcon(parts, two)
+	for _, part in ipairs(parts) do
+		if two then
+			bindAccent2(part.object, part.property)
+		else
+			bindAccent(part.object, part.property)
+		end
+	end
+end
+
+applyTheme = function()
+	local definition = THEMES[state.theme] or THEMES.Christmas
+	theme.Name = definition.Name
+	theme.Accent = hexColor(definition.Accent)
+	theme.Accent2 = hexColor(definition.Accent2)
+	theme.AccentDark = mixColor(theme.Accent, Color3.fromRGB(12, 12, 18), 0.45)
+	theme.AccentSoft = mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.35)
+	theme.AccentHover = mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.16)
+
+	for _, binding in ipairs(accentBinds) do
+		binding.instance[binding.property] = theme.Accent
+	end
+	for _, binding in ipairs(accent2Binds) do
+		binding.instance[binding.property] = theme.Accent2
+	end
+	for _, toggle in ipairs(allToggles) do
+		toggle.Track.BackgroundColor3 = toggle.Value and theme.Accent or P.TrackOff
+	end
+	for _, toggle in ipairs(tracerRowToggles) do
+		toggle.Track.BackgroundColor3 = toggle.Value and theme.Accent or P.TrackOff
+	end
+	for _, entry in ipairs(accentGradients) do
+		local gradient = entry.gradient
+		if entry.kind == "dark" then
+			gradient.Color = colorPair(theme.Accent, theme.AccentDark)
+		elseif entry.kind == "hero" then
+			gradient.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, mixColor(theme.Accent, Color3.fromRGB(10, 12, 18), 0.52)),
+				ColorSequenceKeypoint.new(0.55, Color3.fromRGB(11, 14, 20)),
+				ColorSequenceKeypoint.new(1, mixColor(theme.Accent2, Color3.fromRGB(10, 13, 20), 0.6)),
+			})
+		else
+			gradient.Color = colorPair(theme.Accent, theme.Accent2)
+		end
+	end
+	for _, refresher in ipairs(themeRefreshers) do
+		refresher()
+	end
+end
+
+-- ============================================================================
+-- ScreenGui and parent selection (gethui, then protectors, then CoreGui, then PlayerGui)
+-- ============================================================================
+local screenGui = new("ScreenGui", nil, {
+	Name = "XTRAA_UI",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 9999,
+	Enabled = true,
+})
+
+local function parentScreenGui(gui)
+	-- Xeno provides gethui(). Use it first so the GUI stays out of PlayerGui.
+	if type(gethui) == "function" then
+		local ok, hidden = pcall(gethui)
+		if ok and typeof(hidden) == "Instance" then
+			local parentOk = pcall(function()
+				gui.Parent = hidden
+			end)
+			if parentOk then
+				return hidden
+			end
+		end
+	end
+
+	-- Fallback for executors without gethui(): PlayerGui still keeps the GUI above the game UI.
+	if player then
+		local playerGuiOk, playerGui = pcall(function()
+			return player:WaitForChild("PlayerGui", 10)
+		end)
+		if playerGuiOk and playerGui then
+			local parentOk = pcall(function()
+				gui.Parent = playerGui
+			end)
+			if parentOk then
+				return playerGui
+			end
+		end
+	end
+
+	-- Older executors may provide a GUI protector instead.
+	if type(protectgui) == "function" then
+		pcall(protectgui, gui)
+	end
+	if type(syn) == "table" then
+		local protector = syn.protect_gui or syn.protectgui
+		if type(protector) == "function" then
+			pcall(protector, gui)
+		end
+	end
+	if gui.Parent ~= nil then
+		return gui.Parent
+	end
+
+	local coreOk, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if coreOk and coreGui then
+		local parentOk = pcall(function()
+			gui.Parent = coreGui
+		end)
+		if parentOk then
+			return coreGui
+		end
+	end
+
+	return nil
+end
+
+local guiParent = parentScreenGui(screenGui)
+if not guiParent then
+	screenGui:Destroy()
+	error("[XTRAA] Could not find a place to put the GUI.")
+end
+
+-- Remove stale XTRAA GUIs (and an old error report) left behind by an older or failed run.
+-- The error report may sit in PlayerGui while the window sits in the executor container.
+pcall(function()
+	local places = { guiParent }
+	pcall(function()
+		local playerGui = player and player:FindFirstChild("PlayerGui")
+		if playerGui and playerGui ~= guiParent then
+			table.insert(places, playerGui)
+		end
+	end)
+	for _, place in ipairs(places) do
+		for _, child in ipairs(place:GetChildren()) do
+			if child ~= screenGui and (child.Name == "XTRAA_UI" or child.Name == "XTRAA_Error") then
+				child:Destroy()
+			end
+		end
+	end
+end)
+
+-- ============================================================================
+-- Small visual helpers
+-- ============================================================================
+local function frame(parent, name, x, y, width, height, color, radius, transparency, zindex)
+	local object = new("Frame", parent, {
+		Name = name,
+		BackgroundColor3 = color or P.Card,
+		BackgroundTransparency = transparency or 0,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(width, height),
+		Active = false,
+	})
+	if radius and radius > 0 then
+		addCorner(object, radius)
+	end
+	if zindex then
+		object.ZIndex = zindex
+	end
+	return object
+end
+
+local function label(parent, name, value, x, y, width, height, textSize, color, bold, align)
+	return new("TextLabel", parent, {
+		Name = name,
+		Text = value,
+		Font = bold and FONT_BOLD or FONT_REGULAR,
+		TextSize = textSize,
+		TextColor3 = color or P.Text,
+		TextXAlignment = align or LEFT,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(width, height),
+		Active = false,
+	})
+end
+
+local function divider(parent, name, x, y, width, transparency)
+	return frame(parent, name, x, y, width, 1, P.Border, 0, transparency or 0.93)
+end
+-- ============================================================================
+-- Full-screen visualization layers (behind the window)
+-- ============================================================================
+local tracerLayer = new("Frame", screenGui, {
+	Name = "TracerLayer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
+local espLayer = new("Frame", screenGui, {
+	Name = "ESPLayer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
+-- Aimbot FOV circle: a ring centered on the viewport, drawn under the XTRAA window.
+V2.aimLayer = new("Frame", screenGui, {
+	Name = "AimLayer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
+V2.aimCircle = new("Frame", V2.aimLayer, {
+	Name = "AimFovCircle",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(1, 1),
+	Visible = false,
+	Active = false,
+})
+new("UICorner", V2.aimCircle, { CornerRadius = UDim.new(0.5, 0) })
+V2.aimCircleStroke = new("UIStroke", V2.aimCircle, {
+	Color = P.Ice,
+	Thickness = 1.5,
+	Transparency = 0.25,
+})
+bindAccent2(V2.aimCircleStroke, "Color")
+-- Aim target highlight: box, corner brackets and tag over the player the aimbot is locked on.
+V2.aimTargetBox = new("Frame", V2.aimLayer, {
+	Name = "AimTargetBox",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromOffset(1, 1),
+	Visible = false,
+	Active = false,
+})
+new("UICorner", V2.aimTargetBox, { CornerRadius = UDim.new(0, 5) })
+V2.aimTargetStroke = new("UIStroke", V2.aimTargetBox, {
+	Color = P.Ice,
+	Thickness = 2,
+	Transparency = 0.05,
+})
+bindAccent2(V2.aimTargetStroke, "Color")
+V2.aimTargetCorners = {}
+do
+	local cornerSize = 14
+	for index = 1, 4 do
+		local right = index == 2 or index == 4
+		local bottom = index == 3 or index == 4
+		local corner = new("Frame", V2.aimLayer, {
+			Name = "AimTargetCorner" .. index,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(cornerSize, cornerSize),
+			Visible = false,
+			Active = false,
+		})
+		local horizontal = new("Frame", corner, {
+			BackgroundColor3 = P.White,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, bottom and (cornerSize - 2) or 0),
+			Size = UDim2.fromOffset(cornerSize, 2),
+			Active = false,
+		})
+		local vertical = new("Frame", corner, {
+			BackgroundColor3 = P.White,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(right and (cornerSize - 2) or 0, 0),
+			Size = UDim2.fromOffset(2, cornerSize),
+			Active = false,
+		})
+		bindAccent2(horizontal, "BackgroundColor3")
+		bindAccent2(vertical, "BackgroundColor3")
+		V2.aimTargetCorners[index] = { frame = corner, right = right, bottom = bottom }
+	end
+end
+V2.aimTargetTag = new("TextLabel", V2.aimLayer, {
+	Name = "AimTargetTag",
+	Text = "TARGET",
+	Font = FONT_BOLD,
+	TextSize = 9,
+	TextColor3 = P.White,
+	TextXAlignment = CENTER,
+	BackgroundColor3 = P.Crimson,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromOffset(62, 16),
+	Visible = false,
+	Active = false,
+	ZIndex = 2,
+})
+addCorner(V2.aimTargetTag, 8)
+bindAccent(V2.aimTargetTag, "BackgroundColor3")
+
+-- ============================================================================
+-- Toast notification
+-- ============================================================================
+local toast = frame(screenGui, "Toast", 0, 0, 340, 44, P.Toast, 22)
+toast.AnchorPoint = Vector2.new(0.5, 1)
+toast.Position = UDim2.new(0.5, 0, 1, -22)
+toast.Visible = false
+toast.BackgroundTransparency = 1
+-- Sibling ZIndex behaviour draws later siblings on top, so the toast needs a higher ZIndex than appHolder.
+toast.ZIndex = 50
+local toastStroke = addStroke(toast, P.Border, 1)
+local toastDot = frame(toast, "Dot", 16, 18, 8, 8, theme.Accent2, 4, 1)
+local toastText = label(toast, "Text", "", 32, 0, 292, 44, 12, P.Text, true)
+toastText.TextTransparency = 1
+toastText.TextTruncate = Enum.TextTruncate.AtEnd
+
+local toastToken = 0
+local toastShown = false
+
+local function setToastVisual(visible, duration, direction)
+	local easing = direction or Enum.EasingDirection.Out
+	animate(toast, duration, {
+		Position = UDim2.new(0.5, 0, 1, visible and -24 or -10),
+		BackgroundTransparency = visible and 0.03 or 1,
+	}, Enum.EasingStyle.Quad, easing)
+	animate(toastStroke, duration, { Transparency = visible and 0.86 or 1 }, Enum.EasingStyle.Quad, easing)
+	animate(toastText, duration, { TextTransparency = visible and 0 or 1 }, Enum.EasingStyle.Quad, easing)
+	animate(toastDot, duration, { BackgroundTransparency = visible and 0 or 1 }, Enum.EasingStyle.Quad, easing)
+end
+
+local function notify(message, accentColor)
+	if destroyed then
+		return
+	end
+	toastToken = toastToken + 1
+	local token = toastToken
+	local text = message
+	if text == nil or text == "" then
+		text = CONFIG.Name
+	end
+	toastText.Text = tostring(text)
+	toastDot.BackgroundColor3 = typeof(accentColor) == "Color3" and accentColor or theme.Accent2
+
+	local wasShown = toastShown
+	toastShown = true
+	toast.Visible = true
+	if not wasShown then
+		setToastVisual(false, 0)
+	end
+	setToastVisual(true, 0.2)
+
+	task.delay(2.2, function()
+		if token ~= toastToken or destroyed then
+			return
+		end
+		setToastVisual(false, 0.22, Enum.EasingDirection.In)
+		task.delay(0.24, function()
+			if token ~= toastToken or destroyed then
+				return
+			end
+			toast.Visible = false
+			toastShown = false
+		end)
+	end)
+end
+
+-- ============================================================================
+-- Frame-built icons (no image assets)
+-- ============================================================================
+local function makeIcon(parent, kind, x, y, size, color, name)
+	color = color or P.Icon
+	local s = size
+	local root = new("Frame", parent, {
+		Name = name or ("Icon_" .. tostring(kind)),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(s, s),
+		Active = false,
+	})
+	local parts = {}
+
+	local function addPart(px, py, pw, ph, radius, tint)
+		local part = new("Frame", root, {
+			BackgroundColor3 = tint or color,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(px, py),
+			Size = UDim2.fromOffset(pw, ph),
+			Active = false,
+		})
+		if radius and radius > 0 then
+			addCorner(part, radius)
+		end
+		table.insert(parts, { object = part, property = "BackgroundColor3" })
+		return part
+	end
+
+	local function addRotated(cx, cy, pw, ph, rotation, radius, tint)
+		local part = new("Frame", root, {
+			BackgroundColor3 = tint or color,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(cx, cy),
+			Size = UDim2.fromOffset(pw, ph),
+			Rotation = rotation,
+			Active = false,
+		})
+		if radius and radius > 0 then
+			addCorner(part, radius)
+		end
+		table.insert(parts, { object = part, property = "BackgroundColor3" })
+		return part
+	end
+
+	local function addRing(px, py, pw, ph, radius, thickness, tint)
+		local part = new("Frame", root, {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(px, py),
+			Size = UDim2.fromOffset(pw, ph),
+			Active = false,
+		})
+		addCorner(part, radius)
+		local stroke = new("UIStroke", part, {
+			Color = tint or color,
+			Thickness = thickness or 1.8,
+			Transparency = 0,
+		})
+		table.insert(parts, { object = stroke, property = "Color" })
+		return part
+	end
+
+	if kind == "snowflake" then
+		local thick = math.max(1.4, s * 0.09)
+		for _, rotation in ipairs({ 0, 60, 120 }) do
+			addRotated(s * 0.5, s * 0.5, thick, s * 0.92, rotation, thick / 2)
+		end
+		addRotated(s * 0.5, s * 0.5, thick * 1.6, thick * 1.6, 45, thick * 0.3)
+	elseif kind == "gift" then
+		addPart(s * 0.14, s * 0.4, s * 0.72, s * 0.5, s * 0.06)
+		addPart(s * 0.08, s * 0.3, s * 0.84, s * 0.15, s * 0.05)
+		addPart(s * 0.44, s * 0.3, s * 0.12, s * 0.6, s * 0.03, mixColor(color, Color3.fromRGB(255, 255, 255), 0.62))
+		addRotated(s * 0.34, s * 0.21, s * 0.2, s * 0.12, 28, s * 0.05, mixColor(color, Color3.fromRGB(255, 255, 255), 0.5))
+		addRotated(s * 0.66, s * 0.21, s * 0.2, s * 0.12, -28, s * 0.05, mixColor(color, Color3.fromRGB(255, 255, 255), 0.5))
+	elseif kind == "tree" then
+		addPart(s * 0.43, s * 0.84, s * 0.14, s * 0.14, s * 0.03)
+		addRotated(s * 0.5, s * 0.62, s * 0.44, s * 0.44, 45, s * 0.06)
+		addRotated(s * 0.5, s * 0.38, s * 0.32, s * 0.32, 45, s * 0.05)
+		addRotated(s * 0.5, s * 0.1, s * 0.14, s * 0.14, 45, s * 0.02, mixColor(color, P.Gold, 0.75))
+	elseif kind == "star" then
+		addRotated(s * 0.5, s * 0.5, s * 0.74, s * 0.74, 45, s * 0.05)
+		addRotated(s * 0.5, s * 0.5, s * 0.24, s * 0.24, 45, s * 0.03, mixColor(color, Color3.fromRGB(255, 255, 255), 0.72))
+	elseif kind == "grid" then
+		local gap = s * 0.12
+		local q = (s - gap) / 2
+		addPart(0, 0, q, q, q * 0.28)
+		addPart(q + gap, 0, q, q, q * 0.28)
+		addPart(0, q + gap, q, q, q * 0.28)
+		addPart(q + gap, q + gap, q, q, q * 0.28)
+	elseif kind == "person" then
+		local d = s * 0.44
+		addPart((s - d) / 2, 0, d, d, d / 2)
+		local bw = s * 0.84
+		local bh = s * 0.4
+		addPart((s - bw) / 2, s * 0.55, bw, bh, bh / 2)
+	elseif kind == "target" then
+		addRing(0, 0, s, s, s / 2, 1.8)
+		local d = s * 0.26
+		addPart((s - d) / 2, (s - d) / 2, d, d, d / 2)
+	elseif kind == "crosshair" then
+		addRing(s * 0.1, s * 0.1, s * 0.8, s * 0.8, s * 0.4, 1.8)
+		local thick = math.max(1.4, s * 0.09)
+		local tick = s * 0.3
+		addPart(s * 0.5 - thick * 0.5, 0, thick, tick, thick * 0.5)
+		addPart(s * 0.5 - thick * 0.5, s - tick, thick, tick, thick * 0.5)
+		addPart(0, s * 0.5 - thick * 0.5, tick, thick, thick * 0.5)
+		addPart(s - tick, s * 0.5 - thick * 0.5, tick, thick, thick * 0.5)
+		local dot = s * 0.14
+		addPart((s - dot) / 2, (s - dot) / 2, dot, dot, dot / 2)
+	elseif kind == "gamepad" then
+		-- Controller body with two grips and dark cutouts for the D-pad and buttons.
+		addPart(s * 0.06, s * 0.24, s * 0.88, s * 0.46, s * 0.2)
+		addPart(s * 0.05, s * 0.44, s * 0.32, s * 0.46, s * 0.15)
+		addPart(s * 0.63, s * 0.44, s * 0.32, s * 0.46, s * 0.15)
+		local cut = Color3.fromRGB(10, 13, 20)
+		local function cutout(px, py, pw, ph, radius)
+			local piece = new("Frame", root, {
+				BackgroundColor3 = cut,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(px, py),
+				Size = UDim2.fromOffset(pw, ph),
+				Active = false,
+			})
+			if radius and radius > 0 then
+				addCorner(piece, radius)
+			end
+			return piece
+		end
+		cutout(s * 0.22, s * 0.445, s * 0.24, s * 0.055, s * 0.02)
+		cutout(s * 0.3125, s * 0.355, s * 0.055, s * 0.235, s * 0.02)
+		cutout(s * 0.64, s * 0.36, s * 0.085, s * 0.085, s * 0.04)
+		cutout(s * 0.73, s * 0.46, s * 0.085, s * 0.085, s * 0.04)
+	elseif kind == "eye" then
+		addRing(0, s * 0.17, s, s * 0.66, s * 0.33, 1.8)
+		local d = s * 0.3
+		addPart((s - d) / 2, (s - d) / 2, d, d, d / 2)
+	elseif kind == "users" then
+		local back = mixColor(color, Color3.fromRGB(0, 0, 0), 0.3)
+		local d = s * 0.34
+		addPart(s * 0.04, s * 0.14, d, d, d / 2, back)
+		addPart(0, s * 0.56, s * 0.58, s * 0.34, s * 0.17, back)
+		local d2 = s * 0.42
+		addPart(s * 0.5, s * 0.04, d2, d2, d2 / 2)
+		addPart(s * 0.42, s * 0.52, s * 0.58, s * 0.4, s * 0.2)
+	elseif kind == "globe" then
+		addRing(0, 0, s, s, s / 2, 1.8)
+		addPart((s - 1.6) / 2, s * 0.1, 1.6, s * 0.8, 0.8)
+		addRing(s * 0.22, 0, s * 0.56, s, s * 0.28, 1.6)
+	elseif kind == "window" then
+		addRing(0, s * 0.1, s, s * 0.8, s * 0.14, 1.8)
+		addPart(s * 0.16, s * 0.26, s * 0.68, 1.8, 0.9)
+		local wd = s * 0.11
+		addPart(s * 0.16, s * 0.44, wd, wd, wd / 2)
+		addPart(s * 0.34, s * 0.44, wd, wd, wd / 2)
+	elseif kind == "sliders" then
+		local bh = math.max(2, s * 0.11)
+		local rows = { 0.12, 0.45, 0.78 }
+		local knobs = { 0.66, 0.28, 0.5 }
+		for i = 1, 3 do
+			addPart(0, s * rows[i], s, bh, bh / 2)
+		end
+		local d = s * 0.3
+		for i = 1, 3 do
+			addPart(knobs[i] * s - d / 2, s * rows[i] + bh / 2 - d / 2, d, d, d / 2)
+		end
+	elseif kind == "info" then
+		addRing(0, 0, s, s, s / 2, 1.8)
+		local d = s * 0.16
+		addPart((s - d) / 2, s * 0.2, d, d, d / 2)
+		local bw = s * 0.14
+		addPart((s - bw) / 2, s * 0.44, bw, s * 0.3, bw / 2)
+	elseif kind == "stats" then
+		local bw = s * 0.2
+		local gap = (s - bw * 3) / 2
+		local heights = { 0.45, 0.95, 0.68 }
+		for i = 1, 3 do
+			local h = s * heights[i]
+			addPart((i - 1) * (bw + gap), s - h, bw, h, bw * 0.3)
+		end
+	elseif kind == "palette" then
+		local d = s * 0.54
+		addPart(0, s * 0.26, d, d, d / 2, color)
+		addPart(s * 0.23, s * 0.2, d, d, d / 2, mixColor(color, P.Ice, 0.6))
+		addPart(s * 0.46, s * 0.26, d, d, d / 2, mixColor(color, Color3.fromRGB(255, 255, 255), 0.5))
+	elseif kind == "tag" then
+		addRing(s * 0.04, s * 0.25, s * 0.92, s * 0.5, s * 0.16, 1.8)
+		local d = s * 0.18
+		addPart((s - d) / 2, (s - d) / 2, d, d, d / 2)
+	elseif kind == "save" then
+		addRing(s * 0.05, s * 0.05, s * 0.9, s * 0.9, s * 0.16, 1.8)
+		addPart(s * 0.3, s * 0.52, s * 0.4, s * 0.24, 1.5)
+	elseif kind == "crown" then
+		local bw = s * 0.15
+		addPart(s * 0.12, s * 0.68, s * 0.76, s * 0.2, s * 0.08)
+		addPart(s * 0.16, s * 0.36, bw, s * 0.36, bw / 2)
+		addPart(s * 0.425, s * 0.16, bw, s * 0.56, bw / 2)
+		addPart(s * 0.69, s * 0.36, bw, s * 0.36, bw / 2)
+		local td = s * 0.2
+		addRotated(s * 0.235, s * 0.3, td, td, 45, 2)
+		addRotated(s * 0.5, s * 0.1, td, td, 45, 2)
+		addRotated(s * 0.765, s * 0.3, td, td, 45, 2)
+	else
+		addRotated(s * 0.5, s * 0.5, s * 0.68, s * 0.68, 45, s * 0.08)
+	end
+
+	return root, parts
+end
+
+local function setIconColor(parts, color)
+	for _, part in ipairs(parts) do
+		part.object[part.property] = color
+	end
+end
+
+-- The XTRAA Christmas mark: a sharp angular X with a metallic rim, an icy arm, a crimson arm and a chrome core.
+local function makeLogoX(parent, size, x, y, name)
+	local root = new("Frame", parent, {
+		Name = name or "XtraaLogo",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x or 0, y or 0),
+		Size = UDim2.fromOffset(size, size),
+		Active = false,
+	})
+	local c = size * 0.5
+	local barW = math.max(3, math.floor(size * 0.235 + 0.5))
+	local barH = math.floor(size * 1.02 + 0.5)
+	local cornerSize = math.max(1, math.floor(size * 0.055 + 0.5))
+
+	for index, data in ipairs({
+		{ name = "GlowRed", color = P.Crimson, alpha = 0.86, px = 0.7, py = 0.7 },
+		{ name = "GlowIce", color = P.IceDeep, alpha = 0.88, px = 1.3, py = 0.7 },
+	}) do
+		local glow = new("Frame", root, {
+			Name = data.name,
+			BackgroundColor3 = data.color,
+			BackgroundTransparency = data.alpha,
+			BorderSizePixel = 0,
+			Active = false,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(c * data.px, c * data.py),
+			Size = UDim2.fromOffset(math.floor(size * 0.96 + 0.5), math.floor(size * 0.96 + 0.5)),
+		})
+		addCorner(glow, math.floor(size * 0.5 + 0.5))
+	end
+	for _, angle in ipairs({ 42, -42 }) do
+		local rim = new("Frame", root, {
+			Name = "Rim",
+			BackgroundColor3 = Color3.fromRGB(3, 5, 9),
+			BackgroundTransparency = 0.16,
+			BorderSizePixel = 0,
+			Active = false,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(c + math.max(1, size * 0.02), c + math.max(2, size * 0.04)),
+			Size = UDim2.fromOffset(barW + math.max(2, math.floor(size * 0.055 + 0.5)), barH + math.max(1, math.floor(size * 0.02 + 0.5))),
+			Rotation = angle,
+		})
+		addCorner(rim, cornerSize + 1)
+	end
+	for index, angle in ipairs({ 42, -42 }) do
+		local bar = new("Frame", root, {
+			Name = index == 1 and "ArmIce" or "ArmRed",
+			BackgroundColor3 = P.White,
+			BorderSizePixel = 0,
+			Active = false,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(c, c),
+			Size = UDim2.fromOffset(barW, barH),
+			Rotation = angle,
+		})
+		addCorner(bar, cornerSize)
+		if index == 1 then
+			new("UIGradient", bar, {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(242, 251, 255)),
+					ColorSequenceKeypoint.new(0.5, P.Ice),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(32, 108, 188)),
+				}),
+				Rotation = 0,
+			})
+		else
+			new("UIGradient", bar, {
+				Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 154, 164)),
+					ColorSequenceKeypoint.new(0.5, P.Crimson),
+					ColorSequenceKeypoint.new(1, Color3.fromRGB(122, 14, 32)),
+				}),
+				Rotation = 0,
+			})
+		end
+		local bevel = new("Frame", root, {
+			Name = "Bevel",
+			BackgroundColor3 = P.White,
+			BackgroundTransparency = 0.34,
+			BorderSizePixel = 0,
+			Active = false,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(c - barW * 0.26, c - math.max(1, size * 0.01)),
+			Size = UDim2.fromOffset(math.max(1, math.floor(barW * 0.17 + 0.5)), math.floor(barH * 0.84 + 0.5)),
+			Rotation = angle,
+		})
+		addCorner(bevel, math.max(1, math.floor(cornerSize * 0.5)))
+		local shade = new("Frame", root, {
+			Name = "Shade",
+			BackgroundColor3 = Color3.fromRGB(4, 6, 12),
+			BackgroundTransparency = 0.58,
+			BorderSizePixel = 0,
+			Active = false,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(c + barW * 0.36, c + math.max(1, size * 0.02)),
+			Size = UDim2.fromOffset(math.max(1, math.floor(barW * 0.17 + 0.5)), math.floor(barH * 0.8 + 0.5)),
+			Rotation = angle,
+		})
+		addCorner(shade, math.max(1, math.floor(cornerSize * 0.5)))
+	end
+	local core = new("Frame", root, {
+		Name = "Core",
+		BackgroundColor3 = P.White,
+		BorderSizePixel = 0,
+		Active = false,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(c, c),
+		Size = UDim2.fromOffset(math.max(2, math.floor(size * 0.2 + 0.5)), math.max(2, math.floor(size * 0.2 + 0.5))),
+		Rotation = 45,
+	})
+	addCorner(core, math.max(1, math.floor(size * 0.035 + 0.5)))
+	new("UIGradient", core, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, P.White),
+			ColorSequenceKeypoint.new(0.55, P.Silver),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(138, 156, 178)),
+		}),
+		Rotation = 45,
+	})
+	return root
+end
+
+-- The XTRAA V2 wordmark: metallic silver letters with a crimson-to-ice V2 tag and a thin glowing underline.
+local function makeWordmark(parent, x, y, scale, name)
+	scale = scale or 1
+	local root = new("Frame", parent, {
+		Name = name or "Wordmark",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(math.floor(150 * scale + 0.5), math.floor(46 * scale + 0.5)),
+		Active = false,
+	})
+	local word = label(root, "Word", CONFIG.Name, 0, 0, math.floor(112 * scale + 0.5), math.floor(38 * scale + 0.5), math.floor(27 * scale + 0.5), P.White, true)
+	word.Font = FONT_BLACK
+	local wordGradient = new("UIGradient", word, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.42, Color3.fromRGB(214, 226, 240)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.72, Color3.fromRGB(190, 206, 226)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(232, 240, 250)),
+		}),
+		Rotation = 0,
+	})
+	new("UIStroke", word, {
+		Color = Color3.fromRGB(6, 8, 13),
+		Thickness = math.max(1, scale * 1.3),
+		Transparency = 0.2,
+	})
+	local tag = label(root, "Tag", CONFIG.Tag, math.floor(97 * scale + 0.5), math.floor(5 * scale + 0.5), math.floor(52 * scale + 0.5), math.floor(30 * scale + 0.5), math.floor(21 * scale + 0.5), P.White, true)
+	tag.Font = FONT_BLACK
+	new("UIGradient", tag, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 140, 150)),
+			ColorSequenceKeypoint.new(0.45, Color3.fromRGB(226, 58, 78)),
+			ColorSequenceKeypoint.new(0.8, Color3.fromRGB(255, 122, 134)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(125, 211, 252)),
+		}),
+		Rotation = 0,
+	})
+	new("UIStroke", tag, {
+		Color = Color3.fromRGB(6, 8, 13),
+		Thickness = math.max(1, scale * 1.1),
+		Transparency = 0.25,
+	})
+	local underline = new("Frame", root, {
+		Name = "Underline",
+		BackgroundColor3 = P.White,
+		BorderSizePixel = 0,
+		Active = false,
+		Position = UDim2.fromOffset(math.floor(1 * scale + 0.5), math.floor(37 * scale + 0.5)),
+		Size = UDim2.fromOffset(math.floor(122 * scale + 0.5), math.max(1, math.floor(2 * scale + 0.5))),
+	})
+	new("UIGradient", underline, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(226, 58, 78)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(125, 211, 252)),
+		}),
+		Rotation = 0,
+	})
+	return { root = root, word = word, tag = tag, wordGradient = wordGradient }
+end
+
+-- ============================================================================
+-- Control builders
+-- ============================================================================
+local function makeToggle(parent, x, y, value, onChange, name, registry)
+	local button = new("TextButton", parent, {
+		Name = name or "Toggle",
+		Text = "",
+		AutoButtonColor = false,
+		Selectable = false,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = true,
+		Position = UDim2.fromOffset(x - 4, y - 4),
+		Size = UDim2.fromOffset(52, 32),
+	})
+	local track = frame(button, "Track", 4, 4, 44, 24, P.TrackOff, 12)
+	addStroke(track, P.Border, 0.88)
+	local knob = frame(track, "Knob", 3, 3, 18, 18, P.Knob, 9)
+	addStroke(knob, P.Silver, 0.45, 1)
+
+	local toggle = {
+		Value = value == true,
+		OnChanged = onChange,
+		Button = button,
+		Track = track,
+		Knob = knob,
+	}
+
+	function toggle:Refresh(withAnim)
+		local duration = (withAnim and state.animations) and 0.16 or 0
+		animate(track, duration, {
+			BackgroundColor3 = self.Value and theme.Accent or P.TrackOff,
+		})
+		animate(knob, duration, {
+			Position = self.Value and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
+		})
+	end
+
+	function toggle:Set(newValue, silent)
+		newValue = newValue == true
+		if self.Value == newValue then
+			return
+		end
+		self.Value = newValue
+		self:Refresh(true)
+		if not silent and self.OnChanged then
+			self.OnChanged(newValue)
+		end
+	end
+
+	button.Activated:Connect(function()
+		if destroyed then
+			return
+		end
+		toggle:Set(not toggle.Value)
+	end)
+
+	toggle:Refresh(false)
+	table.insert(registry or allToggles, toggle)
+	return toggle
+end
+
+local function makeSegmented(parent, x, y, width, height, options, value, onChange, textSize, name)
+	local holder = frame(parent, name or "Segmented", x, y, width, height, P.Field, 9)
+	addStroke(holder, P.Border, 0.9)
+	local count = #options
+	local gap = 3
+	local buttonWidth = (width - 8 - gap * (count - 1)) / count
+
+	local segmented = {
+		Value = value,
+		OnChanged = onChange,
+		Buttons = {},
+	}
+
+	for index, option in ipairs(options) do
+		local optionValue = type(option) == "table" and option.value or option
+		local optionLabel = type(option) == "table" and option.label or tostring(option)
+		local button = new("TextButton", holder, {
+			Name = "Option_" .. tostring(optionValue),
+			Text = optionLabel,
+			Font = FONT_BOLD,
+			TextSize = textSize or 10,
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			TextColor3 = P.Subtext,
+			Position = UDim2.fromOffset(4 + (index - 1) * (buttonWidth + gap), 4),
+			Size = UDim2.fromOffset(buttonWidth, height - 8),
+		})
+		addCorner(button, 6)
+		table.insert(segmented.Buttons, { value = optionValue, button = button })
+
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			segmented:Set(optionValue)
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed or segmented.Value == optionValue then
+				return
+			end
+			animate(button, 0.12, { BackgroundColor3 = P.TileHover })
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed or segmented.Value == optionValue then
+				return
+			end
+			animate(button, 0.12, { BackgroundColor3 = P.Tile })
+		end)
+	end
+
+	function segmented:Refresh()
+		for _, entry in ipairs(self.Buttons) do
+			local active = entry.value == self.Value
+			entry.button.BackgroundColor3 = active and theme.Accent or P.Tile
+			entry.button.TextColor3 = active and P.White or P.Subtext
+		end
+	end
+
+	function segmented:Set(newValue, silent)
+		if self.Value == newValue then
+			return
+		end
+		self.Value = newValue
+		self:Refresh()
+		if not silent and self.OnChanged then
+			self.OnChanged(newValue)
+		end
+	end
+
+	segmented:Refresh()
+	table.insert(themeRefreshers, function()
+		segmented:Refresh()
+	end)
+	return segmented
+end
+
+local function makeStepper(parent, x, y, width, height, options)
+	local holder = frame(parent, options.name or "Stepper", x, y, width, height, P.Field, 9)
+	addStroke(holder, P.Border, 0.9)
+	local buttonWidth = 30
+
+	local function arrowButton(buttonName, textValue, px)
+		local button = new("TextButton", holder, {
+			Name = buttonName,
+			Text = textValue,
+			Font = FONT_BOLD,
+			TextSize = 16,
+			TextColor3 = P.Subtext,
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.TileHover,
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(px, 2),
+			Size = UDim2.fromOffset(buttonWidth, height - 4),
+		})
+		addCorner(button, 7)
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			animate(button, 0.1, { BackgroundTransparency = 0 })
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			animate(button, 0.1, { BackgroundTransparency = 1 })
+		end)
+		return button
+	end
+
+	local minus = arrowButton("Down", "-", 2)
+	local plus = arrowButton("Up", "+", width - buttonWidth - 2)
+	local valueLabel = label(holder, "Value", "", buttonWidth, 0, width - buttonWidth * 2, height, 11, P.Text, true, CENTER)
+
+	local stepper = {
+		Value = options.value,
+		Min = options.min,
+		Max = options.max,
+		Step = options.step,
+		Format = options.format or tostring,
+		OnChanged = options.onChange,
+		Minus = minus,
+		Plus = plus,
+		Label = valueLabel,
+	}
+
+	function stepper:Refresh()
+		self.Label.Text = self.Format(self.Value)
+		self.Minus.TextColor3 = self.Value <= self.Min and P.Faint or P.Subtext
+		self.Plus.TextColor3 = self.Value >= self.Max and P.Faint or P.Subtext
+	end
+
+	function stepper:Set(newValue, silent)
+		local steps = math.floor((newValue - self.Min) / self.Step + 0.5)
+		local snapped = math.clamp(self.Min + steps * self.Step, self.Min, self.Max)
+		if self.Value == snapped then
+			return
+		end
+		self.Value = snapped
+		self:Refresh()
+		if not silent and self.OnChanged then
+			self.OnChanged(snapped)
+		end
+	end
+
+	local function bump(direction)
+		if destroyed then
+			return
+		end
+		stepper:Set(stepper.Value + direction * stepper.Step)
+	end
+
+	minus.Activated:Connect(function()
+		bump(-1)
+	end)
+	plus.Activated:Connect(function()
+		bump(1)
+	end)
+
+	stepper:Refresh()
+	return stepper
+end
+
+local function makeSwatches(parent, x, y, value, onChange, name)
+	local swatchSize, gap = 26, 8
+	local count = #SWATCHES
+	local width = count * swatchSize + (count - 1) * gap
+	local holder = frame(parent, name or "Swatches", x, y, width, swatchSize, P.Field, 0, 1)
+
+	local swatches = {
+		Value = value,
+		OnChanged = onChange,
+		Buttons = {},
+	}
+
+	for index, swatch in ipairs(SWATCHES) do
+		local button = new("TextButton", holder, {
+			Name = "Swatch_" .. swatch.Name,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = hexColor(swatch.Hex),
+			Position = UDim2.fromOffset((index - 1) * (swatchSize + gap), 0),
+			Size = UDim2.fromOffset(swatchSize, swatchSize),
+		})
+		addCorner(button, 8)
+		local stroke = addStroke(button, P.Border, 0.85)
+		table.insert(swatches.Buttons, { hex = swatch.Hex, button = button, stroke = stroke })
+
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			swatches:Set(swatch.Hex)
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			if swatches.Value ~= swatch.Hex then
+				stroke.Transparency = 0.45
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			if swatches.Value ~= swatch.Hex then
+				stroke.Transparency = 0.85
+			end
+		end)
+	end
+
+	function swatches:Refresh()
+		for _, entry in ipairs(self.Buttons) do
+			local selected = entry.hex == self.Value
+			entry.stroke.Transparency = selected and 0 or 0.85
+			entry.stroke.Thickness = selected and 2 or 1
+		end
+	end
+
+	function swatches:Set(newValue, silent)
+		if self.Value == newValue then
+			return
+		end
+		self.Value = newValue
+		self:Refresh()
+		if not silent and self.OnChanged then
+			self.OnChanged(newValue)
+		end
+	end
+
+	swatches:Refresh()
+	return swatches
+end
+
+local function makeButton(parent, x, y, width, height, textValue, style, onClick, name)
+	local primary = style == "primary"
+	local danger = style == "danger"
+	local button = new("TextButton", parent, {
+		Name = name or ("Button_" .. textValue),
+		Text = textValue,
+		Font = FONT_BOLD,
+		TextSize = 12,
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		TextColor3 = primary and P.White or (danger and P.RoseText or P.Text),
+		BackgroundColor3 = primary and theme.Accent or P.Tile,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(width, height),
+	})
+	addCorner(button, 10)
+	local stroke = addStroke(
+		button,
+		primary and mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.45) or (danger and P.Rose or P.Border),
+		primary and 0.55 or (danger and 0.65 or 0.9)
+	)
+
+	local info = { button = button, primary = primary, danger = danger, stroke = stroke, hovered = false }
+
+	function info:Refresh()
+		if not self.primary then
+			return
+		end
+		self.button.BackgroundColor3 = self.hovered and theme.AccentHover or theme.Accent
+		self.stroke.Color = mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.45)
+	end
+
+	button.MouseEnter:Connect(function()
+		if destroyed then
+			return
+		end
+		info.hovered = true
+		if primary then
+			info:Refresh()
+		elseif danger then
+			animate(button, 0.12, { BackgroundColor3 = Color3.fromRGB(58, 28, 40) })
+		else
+			animate(button, 0.12, { BackgroundColor3 = P.TileHover })
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		if destroyed then
+			return
+		end
+		info.hovered = false
+		if primary then
+			info:Refresh()
+		else
+			animate(button, 0.12, { BackgroundColor3 = P.Tile })
+		end
+	end)
+	button.Activated:Connect(function()
+		if destroyed then
+			return
+		end
+		if onClick then
+			onClick()
+		end
+	end)
+
+	if primary then
+		table.insert(themeRefreshers, function()
+			info:Refresh()
+		end)
+	end
+	return button
+end
+
+local function makeCard(parent, name, x, y, width, height, titleValue, iconKind)
+	local card = frame(parent, name, x, y, width, height, P.Card, 16)
+	new("UIGradient", card, {
+		Color = colorPair(P.CardTop, P.CardBottom),
+		Rotation = 90,
+	})
+	addStroke(card, P.Border, 0.9)
+	if titleValue then
+		local _, titleParts = makeIcon(card, iconKind or "spark", 16, 12, 17, P.Icon)
+		bindIcon(titleParts, false)
+		label(card, "Title", titleValue, 39, 9, width - 110, 23, 13, P.Text, true)
+	end
+	return card
+end
+
+-- ============================================================================
+-- Loading screen (own closure: keeps the main chunk under the 200-local limit)
+-- ============================================================================
+local revealApp
+local finishLoading
+
+local LOADING = (function()
+local currentDefinition = THEMES[state.theme] or THEMES.Christmas
+local loadAccent = hexColor(currentDefinition.Accent)
+local loadAccent2 = hexColor(currentDefinition.Accent2)
+
+local loadingDuration = CONFIG.LoadingSeconds
+if not state.animations then
+	loadingDuration = math.max(5, CONFIG.LoadingSeconds - 2)
+end
+
+local loadingScreen = new("Frame", screenGui, {
+	Name = "LoadingScreen",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = true,
+	ZIndex = 100,
+})
+local loadingBg = new("Frame", loadingScreen, {
+	Name = "Backdrop",
+	BackgroundColor3 = Color3.fromRGB(6, 8, 12),
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
+loadingBg.ClipsDescendants = true
+new("UIGradient", loadingBg, {
+	Color = colorPair(Color3.fromRGB(24, 12, 18), Color3.fromRGB(5, 7, 11)),
+	Rotation = 90,
+})
+
+local loadingGlows = {}
+local loadingGlowSpecs = {
+	{ x = 0.08, y = 0.18, size = 520, two = false, phase = 0.0 },
+	{ x = 0.92, y = 0.82, size = 560, two = true, phase = 1.7 },
+	{ x = 0.8, y = 0.1, size = 300, two = false, phase = 3.1 },
+	{ x = 0.16, y = 0.9, size = 320, two = true, phase = 4.4 },
+}
+for index, spec in ipairs(loadingGlowSpecs) do
+	local blob = frame(loadingBg, "Glow" .. index, 0, 0, spec.size, spec.size, loadAccent, spec.size / 2, 0.88)
+	blob.AnchorPoint = Vector2.new(0.5, 0.5)
+	blob.Position = UDim2.fromScale(spec.x, spec.y)
+	if spec.two then
+		bindAccent2(blob, "BackgroundColor3")
+	else
+		bindAccent(blob, "BackgroundColor3")
+	end
+	table.insert(loadingGlows, { frame = blob, phase = spec.phase })
+end
+
+-- Falling snow: small icy dots plus slow snowflake decorations.
+local loadingParticles = {}
+for index = 1, 24 do
+	local size = 2 + math.floor(math.random() * 4)
+	local roll = math.random()
+	local color = P.Snow
+	if roll > 0.55 and roll <= 0.85 then
+		color = P.Ice
+	elseif roll > 0.85 then
+		color = P.White
+	end
+	local particle = frame(
+		loadingBg, "SnowDot" .. index, 0, 0, size, size, color,
+		math.floor(size / 2), 0.4 + math.random() * 0.35
+	)
+	particle.AnchorPoint = Vector2.new(0.5, 0.5)
+	table.insert(loadingParticles, {
+		frame = particle,
+		x = math.random(),
+		y = math.random(),
+		vx = (math.random() - 0.5) * 0.022,
+		vy = 0.035 + math.random() * 0.06,
+		sway = 0.5 + math.random() * 0.8,
+		baseTransparency = 0.35 + math.random() * 0.35,
+		phase = math.random() * 6.283,
+	})
+end
+local loadingSnowIcons = {}
+for index = 1, 12 do
+	local flakeSize = 9 + (index % 4) * 3
+	local flake = makeIcon(
+		loadingBg, "snowflake", 0, 0, flakeSize,
+		(index % 2 == 0) and Color3.fromRGB(150, 192, 226) or Color3.fromRGB(108, 142, 176),
+		"Snowflake" .. index
+	)
+	flake.AnchorPoint = Vector2.new(0.5, 0.5)
+	flake.ZIndex = 2
+	table.insert(loadingSnowIcons, {
+		frame = flake,
+		x = math.random(),
+		y = math.random(),
+		vx = (math.random() - 0.5) * 0.016,
+		vy = 0.026 + math.random() * 0.034,
+		spin = (math.random() < 0.5 and -1 or 1) * (8 + math.random() * 16),
+		sway = 0.5 + math.random() * 0.7,
+		phase = math.random() * 6.283,
+	})
+end
+
+-- Dark cover for the short fade from the loading screen into the main window.
+local loadCover = new("Frame", loadingScreen, {
+	Name = "FadeCover",
+	BackgroundColor3 = Color3.fromRGB(5, 7, 11),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+	ZIndex = 300,
+})
+local function fadeOutLoading()
+	if not state.animations then
+		return
+	end
+	animate(loadCover, 0.24, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+end
+
+local loadHolder = new("Frame", loadingScreen, {
+	Name = "LoadingHolder",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(640, 380),
+	Active = false,
+})
+local loadScale = new("UIScale", loadHolder, { Scale = 1 })
+
+local loadCard = frame(loadHolder, "Card", 0, 0, 640, 380, Color3.fromRGB(14, 12, 18), 24)
+loadCard.BackgroundTransparency = 0.03
+loadCard.ClipsDescendants = true
+new("UIGradient", loadCard, {
+	Color = colorPair(Color3.fromRGB(26, 15, 20), Color3.fromRGB(8, 10, 15)),
+	Rotation = 90,
+})
+new("UIStroke", loadCard, { Thickness = 1.5, Transparency = 0.42, Color = P.Ice })
+local loadTopStrip = frame(loadCard, "TopStrip", 26, 0, 588, 2, loadAccent, 1)
+addGradient(loadTopStrip, "duo", 0)
+local loadBottomStrip = frame(loadCard, "BottomStrip", 190, 378, 260, 2, loadAccent, 1)
+addGradient(loadBottomStrip, "duo", 180)
+
+-- Frosted corner flakes inside the card.
+local loadDecoFlakes = {}
+for index, spec in ipairs({
+	{ cx = 48, cy = 46, size = 22, phase = 0.0 },
+	{ cx = 592, cy = 46, size = 16, phase = 1.4 },
+	{ cx = 590, cy = 310, size = 20, phase = 2.6 },
+	{ cx = 48, cy = 318, size = 14, phase = 3.8 },
+}) do
+	local flake = makeIcon(loadCard, "snowflake", 0, 0, spec.size, Color3.fromRGB(96, 126, 160), "CardFlake" .. index)
+	flake.AnchorPoint = Vector2.new(0.5, 0.5)
+	flake.Position = UDim2.fromOffset(spec.cx, spec.cy)
+	table.insert(loadDecoFlakes, { frame = flake, phase = spec.phase })
+end
+
+local loadLogoGlow = frame(loadCard, "LogoGlow", 250, 0, 140, 140, loadAccent, 70, 0.84)
+bindAccent(loadLogoGlow, "BackgroundColor3")
+local loadLogoGlowIce = frame(loadCard, "LogoGlowIce", 300, 14, 120, 120, loadAccent2, 60, 0.88)
+bindAccent2(loadLogoGlowIce, "BackgroundColor3")
+local loadLogoHolder = new("Frame", loadCard, {
+	Name = "Logo",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(264, 14),
+	Size = UDim2.fromOffset(112, 112),
+	Active = false,
+})
+local loadLogoScale = new("UIScale", loadLogoHolder, { Scale = 1 })
+makeLogoX(loadLogoHolder, 112, 0, 0, "LoadLogoMark")
+
+local loadWord = makeWordmark(loadCard, 201, 120, 1.92, "LoadWordmark")
+label(loadCard, "Edition", CONFIG.Edition, 0, 200, 640, 16, 10, P.Gold, true, CENTER)
+label(loadCard, "Tagline", CONFIG.Subtitle, 0, 216, 640, 18, 12, P.Subtext, false, CENTER)
+
+label(loadCard, "Status", "Loading XTRAA...", 0, 242, 640, 22, 14, P.Text, true, CENTER)
+
+local loadBar = frame(loadCard, "ProgressBar", 74, 276, 444, 12, Color3.fromRGB(28, 34, 48), 6)
+addStroke(loadBar, P.Ice, 0.72)
+local loadFill = frame(loadBar, "ProgressFill", 0, 0, 0, 12, P.White, 6, 0, 0)
+addGradient(loadFill, "duo", 0)
+
+local loadPercentLabel = label(loadCard, "Percent", "0%", 530, 270, 60, 24, 13, P.Text, true, LEFT)
+local loadMessageLabel = label(loadCard, "Message", 0, 302, 640, 18, 11, P.Subtext, false, CENTER)
+label(loadCard, "FinePrint", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2022}  " .. CONFIG.Edition .. "  \u{2022}  Built for Xeno", 0, 348, 640, 16, 10, P.Faint, false, CENTER)
+
+local LOAD_THRESHOLDS = { 0.0, 0.14, 0.28, 0.42, 0.56, 0.70, 0.84 }
+local LOAD_MESSAGES = {
+	"Warming up the " .. CONFIG.Name .. " " .. CONFIG.Tag .. " engine...",
+	"Gathering snow and starlight...",
+	"Preparing ESP overlay...",
+	"Linking tracer engine...",
+	"Wrapping highlight and label tools...",
+	"Applying the Christmas theme...",
+	"Finalizing interface...",
+}
+local loadingElapsed = 0
+local loadingPercentShown = -1
+local loadingMessageIndex = -1
+local function updateLoading(dt)
+	loadingElapsed = loadingElapsed + dt
+	local progress = math.clamp(loadingElapsed / loadingDuration, 0, 1)
+	local eased = progress * progress * (3 - 2 * progress)
+	loadFill.Size = UDim2.new(eased, 0, 1, 0)
+
+	local percent = math.floor(eased * 100 + 0.0001)
+	if percent ~= loadingPercentShown then
+		loadingPercentShown = percent
+		loadPercentLabel.Text = tostring(percent) .. "%"
+	end
+
+	local messageIndex = 1
+	for index = 1, #LOAD_THRESHOLDS do
+		if progress >= LOAD_THRESHOLDS[index] then
+			messageIndex = index
+		end
+	end
+	if messageIndex ~= loadingMessageIndex then
+		loadingMessageIndex = messageIndex
+		loadMessageLabel.Text = LOAD_MESSAGES[messageIndex]
+		if state.animations then
+			loadMessageLabel.TextTransparency = 0.25
+			animate(loadMessageLabel, 0.28, { TextTransparency = 0 })
+		else
+			loadMessageLabel.TextTransparency = 0
+		end
+	end
+
+	-- With animations off the loading screen stays still: only the progress bar moves.
+	if state.animations then
+		local t = loadingElapsed
+		loadLogoHolder.Rotation = math.sin(t * 1.7) * 3
+		loadLogoScale.Scale = 1 + math.sin(t * 3.4) * 0.045
+		loadLogoGlow.BackgroundTransparency = 0.82 + math.sin(t * 2.6) * 0.06
+		loadLogoGlowIce.BackgroundTransparency = 0.86 + math.cos(t * 2.2) * 0.06
+		loadWord.wordGradient.Offset = Vector2.new(0.1 * math.sin(t * 1.4), 0)
+
+		for _, entry in ipairs(loadingGlows) do
+			entry.frame.BackgroundTransparency = 0.86 + math.sin(t * 1.2 + entry.phase) * 0.05
+		end
+		for _, entry in ipairs(loadDecoFlakes) do
+			entry.frame.Rotation = math.sin(t * 0.7 + entry.phase) * 22
+		end
+
+		local viewport = screenGui.AbsoluteSize
+		local vx = viewport.X > 0 and viewport.X or 1280
+		local vy = viewport.Y > 0 and viewport.Y or 720
+		for _, particle in ipairs(loadingParticles) do
+			particle.x = (particle.x + (particle.vx + math.sin(t * particle.sway + particle.phase) * 0.012) * dt) % 1
+			if particle.x < 0 then
+				particle.x = particle.x + 1
+			end
+			particle.y = (particle.y + particle.vy * dt) % 1
+			if particle.y < 0 then
+				particle.y = particle.y + 1
+			end
+			local particleFrame = particle.frame
+			particleFrame.Position = UDim2.fromOffset(particle.x * vx, particle.y * vy)
+			particleFrame.BackgroundTransparency = math.clamp(
+				particle.baseTransparency + 0.16 * math.sin(t * 2 + particle.phase), 0, 0.95
+			)
+		end
+		for _, flake in ipairs(loadingSnowIcons) do
+			flake.x = (flake.x + (flake.vx + math.sin(t * flake.sway + flake.phase) * 0.012) * dt) % 1
+			if flake.x < 0 then
+				flake.x = flake.x + 1
+			end
+			flake.y = (flake.y + flake.vy * dt) % 1
+			if flake.y < 0 then
+				flake.y = flake.y + 1
+			end
+			local flakeFrame = flake.frame
+			flakeFrame.Position = UDim2.fromOffset(flake.x * vx, flake.y * vy)
+			flakeFrame.Rotation = (flakeFrame.Rotation + flake.spin * dt) % 360
+		end
+	end
+
+	if progress >= 1 then
+		finishLoading()
+	end
+end
+return {
+	screen = loadingScreen,
+	scale = loadScale,
+	duration = loadingDuration,
+	update = updateLoading,
+	fadeOut = fadeOutLoading,
+}
+end)()
+
+print("[XTRAA] Loading screen is up. Building the window...")
+
+-- ============================================================================
+-- Main window shell (own closure: keeps the main chunk under the 200-local limit)
+-- ============================================================================
+local SHELL = (function()
+local appHolder = new("Frame", screenGui, {
+	Name = "AppHolder",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(W, H),
+	Active = false,
+	Visible = false,
+})
+local uiScale = new("UIScale", appHolder, { Scale = 1 })
+
+local appShadow = new("Frame", appHolder, {
+	Name = "Shadow",
+	BackgroundColor3 = P.Black,
+	BackgroundTransparency = 0.5,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(-8, 6),
+	Size = UDim2.new(1, 16, 1, 12),
+	Active = false,
+})
+addCorner(appShadow, 24)
+
+local appRoot = new("Frame", appHolder, {
+	Name = "App",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
+
+local window = new("Frame", appRoot, {
+	Name = "Window",
+	BackgroundColor3 = P.WindowBottom,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	ClipsDescendants = true,
+	Active = true,
+})
+V2.windowCorner = addCorner(window, 20)
+new("UIGradient", window, {
+	Color = colorPair(P.WindowTop, P.WindowBottom),
+	Rotation = 90,
+})
+addStroke(window, P.Border, 0.78, 1.2)
+
+-- Soft Christmas lighting behind the panels (dark red on the left, icy blue on the right).
+frame(window, "GlowWarm", -160, -190, 460, 460, P.Crimson, 230, 0.93)
+frame(window, "GlowIcy", 760, -210, 500, 500, P.IceDeep, 250, 0.94)
+frame(window, "GlowEvergreen", -140, 470, 380, 380, P.Evergreen, 190, 0.96)
+
+-- Window snow: subtle falling dots and a few snowflakes above the panels (never blocks clicks).
+local snowLayer = new("Frame", window, {
+	Name = "SnowLayer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+	ZIndex = 40,
+})
+snowLayer.ClipsDescendants = true
+local snowParts = {}
+for index = 1, 24 do
+	local size = 2 + math.floor(math.random() * 4)
+	local dot = frame(
+		snowLayer, "SnowDot" .. index, 0, 0, size, size,
+		(index % 3 == 0) and P.White or P.Snow, math.floor(size / 2),
+		0.35 + math.random() * 0.32, 41
+	)
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	table.insert(snowParts, {
+		frame = dot,
+		x = math.random(),
+		y = math.random(),
+		vx = (math.random() - 0.5) * 0.014,
+		vy = 0.03 + math.random() * 0.05,
+		sway = 0.5 + math.random() * 0.8,
+		phase = math.random() * 6.283,
+		base = 0.4 + math.random() * 0.28,
+	})
+end
+for index = 1, 4 do
+	local flake = makeIcon(
+		snowLayer, "snowflake", 0, 0, 9 + index * 2,
+		(index % 2 == 0) and Color3.fromRGB(150, 190, 224) or Color3.fromRGB(104, 138, 172),
+		"WindowSnowflake" .. index
+	)
+	flake.AnchorPoint = Vector2.new(0.5, 0.5)
+	flake.ZIndex = 41
+	table.insert(snowParts, {
+		frame = flake,
+		x = 0.12 + index * 0.21,
+		y = (index * 0.27) % 1,
+		vx = 0.006,
+		vy = 0.026 + index * 0.005,
+		sway = 0.6 + index * 0.1,
+		phase = index * 1.3,
+		shift = 0,
+		base = 0.7,
+		spin = 10 + index * 4,
+		icon = true,
+	})
+end
+V2.snowTick = function(dt, t)
+	if not appHolder.Visible or not state.animations or V2.minimized then
+		return
+	end
+	local snowW = V2.snowW or W
+	local snowH = V2.snowH or H
+	for _, p in ipairs(snowParts) do
+		p.y = p.y + p.vy * dt
+		if p.y > 1.03 then
+			p.y = -0.03
+		end
+		p.x = (p.x + (p.vx + math.sin(t * p.sway + p.phase) * 0.006) * dt) % 1
+		if p.x < 0 then
+			p.x = p.x + 1
+		end
+		local f = p.frame
+		f.Position = UDim2.fromOffset(p.x * snowW, p.y * snowH)
+		if p.icon then
+			f.Rotation = (f.Rotation + p.spin * dt) % 360
+		else
+			f.BackgroundTransparency = math.clamp(p.base + 0.14 * math.sin(t * 1.5 + p.phase), 0.08, 0.9)
+		end
+	end
+end
+
+-- Header ---------------------------------------------------------------------
+local header = new("Frame", window, {
+	Name = "Header",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.new(1, 0, 0, HEADER_H),
+	Active = false,
+})
+
+local topStrip = frame(header, "TopStrip", 20, 0, W - 40, 2, P.White, 1)
+topStrip.Size = UDim2.new(1, -40, 0, 2)
+addGradient(topStrip, "duo", 0)
+
+makeLogoX(header, 46, 16, 16, "HeaderLogo")
+makeWordmark(header, 72, 10, 1.1, "HeaderWordmark")
+label(header, "Subtitle", CONFIG.Subtitle .. "  \u{2022}  " .. CONFIG.Edition, 73, 53, 370, 14, 10, P.Subtext, false)
+
+local headerDrag = new("Frame", header, {
+	Name = "DragArea",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.new(1, -388, 0, 70),
+	Active = true,
+})
+
+local statusPill = frame(header, "StatusPill", 0, 18, 248, 42, P.Tile, 12, 0.25)
+statusPill.AnchorPoint = Vector2.new(1, 0)
+statusPill.Position = UDim2.new(1, -140, 0, 18)
+addStroke(statusPill, P.Border, 0.84)
+frame(statusPill, "DotHalo", 12, 14, 14, 14, P.Green, 7, 0.84)
+frame(statusPill, "Dot", 15, 17, 8, 8, P.Green, 4)
+label(statusPill, "StatusLabel", "Client Status", 35, 5, 100, 14, 10, P.Muted, false)
+label(statusPill, "StatusValue", "Ready", 35, 19, 100, 18, 12, P.Green, true)
+frame(statusPill, "VDiv", 138, 9, 1, 24, P.Border, 0, 0.9)
+label(statusPill, "VersionLabel", "Version", 152, 5, 84, 14, 10, P.Muted, false)
+label(statusPill, "VersionValue", "v" .. CONFIG.Version, 152, 19, 84, 18, 12, P.Text, true)
+
+local maximizeButton = new("TextButton", header, {
+	Name = "Maximize",
+	Text = "\u{25A1}",
+	Font = FONT_BOLD,
+	TextSize = 17,
+	TextColor3 = P.Subtext,
+	AutoButtonColor = false,
+	Selectable = false,
+	Active = true,
+	BorderSizePixel = 0,
+	BackgroundColor3 = P.TileHover,
+	BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -96, 0, 23),
+	Size = UDim2.fromOffset(32, 32),
+})
+addCorner(maximizeButton, 9)
+addStroke(maximizeButton, P.Border, 0.84)
+
+local minimizeButton = new("TextButton", header, {
+	Name = "Minimize",
+	Text = "-",
+	Font = FONT_BOLD,
+	TextSize = 18,
+	TextColor3 = P.Subtext,
+	AutoButtonColor = false,
+	Selectable = false,
+	Active = true,
+	BorderSizePixel = 0,
+	BackgroundColor3 = P.TileHover,
+	BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -56, 0, 23),
+	Size = UDim2.fromOffset(32, 32),
+})
+addCorner(minimizeButton, 9)
+addStroke(minimizeButton, P.Border, 0.84)
+
+local closeButton = new("TextButton", header, {
+	Name = "Close",
+	Text = "\u{00D7}",
+	Font = FONT_BOLD,
+	TextSize = 20,
+	TextColor3 = P.Subtext,
+	AutoButtonColor = false,
+	Selectable = false,
+	Active = true,
+	BorderSizePixel = 0,
+	BackgroundColor3 = Color3.fromRGB(126, 26, 44),
+	BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -16, 0, 23),
+	Size = UDim2.fromOffset(32, 32),
+})
+addCorner(closeButton, 9)
+addStroke(closeButton, P.Border, 0.84)
+
+local headerLine = divider(header, "HeaderLine", 0, HEADER_H - 1, W, 0.93)
+headerLine.Size = UDim2.new(1, 0, 0, 1)
+
+-- Body area (sidebar, content, footer) ----------------------------------------
+local bodyArea = new("Frame", window, {
+	Name = "BodyArea",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, HEADER_H),
+	Size = UDim2.new(1, 0, 1, -HEADER_H),
+	Active = false,
+})
+
+-- Footer ----------------------------------------------------------------------
+local footer = new("Frame", bodyArea, {
+	Name = "Footer",
+	BackgroundColor3 = P.Footer,
+	BackgroundTransparency = 0.35,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 1, -FOOTER_H),
+	Size = UDim2.new(1, 0, 0, FOOTER_H),
+	Active = false,
+})
+local footerLine = divider(footer, "FooterLine", 0, 0, W, 0.93)
+footerLine.Size = UDim2.new(1, 0, 0, 1)
+makeLogoX(footer, 18, 16, 10, "FooterLogo")
+label(footer, "FooterName", CONFIG.Name .. " " .. CONFIG.Tag, 40, 9, 80, 20, 11, P.Text, true)
+frame(footer, "FooterSep", 112, 11, 1, 16, P.Border, 0, 0.82)
+label(footer, "FooterNote", "Premium Client  \u{2022}  " .. CONFIG.Edition, 124, 9, 320, 20, 11, P.Muted, false)
+local footerRight = label(footer, "FooterRight", "Visualize  \u{2022}  Dominate  \u{2022}  " .. CONFIG.Name, 0, 9, 260, 20, 11, P.Subtext, false, RIGHT)
+footerRight.AnchorPoint = Vector2.new(1, 0)
+footerRight.Position = UDim2.new(1, -18, 0, 9)
+bindAccent2(footerRight, "TextColor3")
+
+-- Sidebar ---------------------------------------------------------------------
+local sidebar = frame(bodyArea, "Sidebar", 14, 10, 210, 540, Color3.fromRGB(14, 17, 25), 18)
+addStroke(sidebar, P.Border, 0.84)
+new("UIGradient", sidebar, {
+	Color = colorPair(Color3.fromRGB(21, 25, 36), Color3.fromRGB(9, 11, 17)),
+	Rotation = 90,
+})
+local sideStrip = frame(sidebar, "TopStrip", 18, 0, 174, 2, P.White, 1)
+addGradient(sideStrip, "duo", 0)
+local navMarker = frame(sidebar, "NavMarker", 4, 17, 3, 22, P.White, 1.5, 0, 5)
+addGradient(navMarker, "duo", 90)
+
+local NAV_DEFS = {
+	{ id = "overview", labelText = "Overview", icon = "grid" },
+	{ id = "games", labelText = "Games", icon = "gamepad" },
+	{ heading = "FEATURES" },
+	{ id = "aimbotesp", labelText = "Aimbot & ESP", icon = "crosshair" },
+	{ id = "tracers", labelText = "Tracers", icon = "target" },
+	{ id = "visuals", labelText = "Visuals", icon = "eye" },
+	{ id = "players", labelText = "Players", icon = "users" },
+	{ id = "world", labelText = "World", icon = "globe" },
+	{ heading = "OTHER" },
+	{ id = "interface", labelText = "Interface", icon = "window" },
+	{ id = "settings", labelText = "Settings", icon = "sliders" },
+}
+local navItems = {}
+
+do
+	-- Grouped sidebar: items are 36 px high with 4 px gaps and each category heading
+	-- takes 19 px, so all nine tabs fit above the brand card.
+	local navY = 10
+	for _, def in ipairs(NAV_DEFS) do
+		if def.heading then
+			-- Subtle category label with a thin divider line on each side.
+			label(sidebar, "NavHeading_" .. def.heading, def.heading, 64, navY + 2, 82, 15, 9, P.Faint, true, CENTER)
+			frame(sidebar, "NavHeadingLineL_" .. def.heading, 20, navY + 10, 40, 1, P.Border, 0, 0.9)
+			frame(sidebar, "NavHeadingLineR_" .. def.heading, 150, navY + 10, 40, 1, P.Border, 0, 0.9)
+			navY = navY + 19
+		else
+			local ny = navY
+			local button = new("TextButton", sidebar, {
+				Name = "Nav_" .. def.id,
+				Text = "",
+				AutoButtonColor = false,
+				Selectable = false,
+				Active = true,
+				BorderSizePixel = 0,
+				BackgroundColor3 = P.White,
+				BackgroundTransparency = 1,
+				Position = UDim2.fromOffset(12, ny),
+				Size = UDim2.fromOffset(186, 36),
+			})
+			addCorner(button, 11)
+			local gradient = new("UIGradient", button, {
+				Color = colorPair(theme.Accent, theme.AccentDark),
+				Rotation = 0,
+			})
+			table.insert(accentGradients, { gradient = gradient, kind = "dark" })
+			local _, iconParts = makeIcon(button, def.icon, 13, 8, 20, P.Icon)
+			local textLabel = label(button, "Label", def.labelText, 44, 0, 118, 36, 13, P.Subtext, true)
+			local _, flakeParts = makeIcon(button, "snowflake", 161, 12, 12, P.Muted, "Flake")
+			local item = {
+				id = def.id,
+				button = button,
+				iconParts = iconParts,
+				flakeParts = flakeParts,
+				label = textLabel,
+				hovered = false,
+				y = ny,
+			}
+			navItems[def.id] = item
+
+			button.Activated:Connect(function()
+				if destroyed then
+					return
+				end
+				selectTab(def.id)
+			end)
+			button.MouseEnter:Connect(function()
+				if destroyed then
+					return
+				end
+				item.hovered = true
+				if currentTab ~= def.id then
+					animate(button, 0.14, { BackgroundTransparency = 0.88 })
+					item.label.TextColor3 = P.Text
+					setIconColor(item.iconParts, P.Text)
+					setIconColor(item.flakeParts, P.Snow)
+				end
+			end)
+			button.MouseLeave:Connect(function()
+				if destroyed then
+					return
+				end
+				item.hovered = false
+				if currentTab ~= def.id then
+					animate(button, 0.14, { BackgroundTransparency = 1 })
+					item.label.TextColor3 = P.Subtext
+					setIconColor(item.iconParts, theme.AccentSoft)
+					setIconColor(item.flakeParts, P.Muted)
+				end
+			end)
+			navY = navY + 36 + 4
+		end
+	end
+end
+
+refreshNav = function()
+	local activeItem = nil
+	for _, def in ipairs(NAV_DEFS) do
+		if def.id then
+			local item = navItems[def.id]
+			local active = currentTab == def.id
+			if active then
+				activeItem = item
+				item.button.BackgroundTransparency = 0
+				item.label.TextColor3 = P.White
+				setIconColor(item.iconParts, P.White)
+				setIconColor(item.flakeParts, P.Snow)
+			else
+				item.button.BackgroundTransparency = item.hovered and 0.88 or 1
+				item.label.TextColor3 = item.hovered and P.Text or P.Subtext
+				setIconColor(item.iconParts, item.hovered and P.Text or theme.AccentSoft)
+				setIconColor(item.flakeParts, item.hovered and P.Snow or P.Muted)
+			end
+		end
+	end
+	if not activeItem then
+		return
+	end
+	local target = UDim2.fromOffset(4, activeItem.y + 7)
+	if state.animations then
+		animate(navMarker, 0.22, { Position = target }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	else
+		navMarker.Position = target
+	end
+end
+table.insert(themeRefreshers, function()
+	refreshNav()
+end)
+
+local brandCard = frame(sidebar, "BrandCard", 12, 430, 186, 98, P.Tile, 14, 0.15)
+addStroke(brandCard, P.Border, 0.84)
+new("UIGradient", brandCard, {
+	Color = colorPair(Color3.fromRGB(30, 22, 30), Color3.fromRGB(13, 18, 27)),
+	Rotation = 90,
+})
+makeLogoX(brandCard, 26, 11, 11, "BrandLogo")
+label(brandCard, "Name", CONFIG.Name .. " " .. CONFIG.Tag, 45, 8, 102, 20, 12, P.Text, true)
+label(brandCard, "Tagline", CONFIG.Edition, 45, 24, 106, 14, 9, P.Gold, true)
+makeIcon(brandCard, "snowflake", 162, 12, 13, Color3.fromRGB(116, 152, 190), "BrandFlake")
+frame(brandCard, "Div", 13, 50, 160, 1, P.Border, 0, 0.88)
+frame(brandCard, "StatusHalo", 12, 62, 14, 14, P.Green, 7, 0.84)
+frame(brandCard, "StatusDot", 15, 65, 8, 8, P.Green, 4)
+local sideStatusLabel = label(brandCard, "Status", "Status: Ready", 32, 60, 140, 18, 10, P.Subtext, true)
+
+-- Content container -----------------------------------------------------------
+local content = frame(bodyArea, "Content", 238, 10, PAGE_W, PAGE_H, P.Card, 0, 1)
+
+-- Minimized floating bar -------------------------------------------------------
+local miniBar = new("Frame", appHolder, {
+	Name = "MiniBar",
+	BackgroundColor3 = Color3.fromRGB(10, 13, 19),
+	BackgroundTransparency = 0.03,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromOffset(MINI_W, MINI_H),
+	Active = true,
+	Visible = false,
+})
+addCorner(miniBar, 23)
+new("UIGradient", miniBar, {
+	Color = colorPair(Color3.fromRGB(24, 30, 42), Color3.fromRGB(20, 12, 16)),
+	Rotation = 0,
+})
+new("UIStroke", miniBar, { Color = P.Ice, Thickness = 1.3, Transparency = 0.3 })
+local miniRing = new("Frame", miniBar, {
+	Name = "WarmRing",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Active = false,
+	Position = UDim2.fromOffset(2, 2),
+	Size = UDim2.new(1, -4, 1, -4),
+})
+addCorner(miniRing, 21)
+new("UIStroke", miniRing, { Color = P.Crimson, Thickness = 1, Transparency = 0.6 })
+makeLogoX(miniBar, 28, 9, 9, "MiniLogo")
+label(miniBar, "Name", CONFIG.Name, 43, 8, 52, 18, 13, P.Text, true)
+local miniTag = label(miniBar, "Tag", CONFIG.Tag, 92, 8, 26, 18, 13, P.White, true)
+addGradient(miniTag, "duo", 0)
+frame(miniBar, "Divider", 120, 13, 1, 20, P.Border, 0, 0.82)
+local miniHalo = frame(miniBar, "DotHalo", 130, 12, 14, 14, P.Green, 7, 0.82)
+local miniDot = frame(miniBar, "Dot", 133, 15, 8, 8, P.Green, 4)
+local miniStatus = label(miniBar, "Status", "Ready", 148, 13, 46, 20, 10, P.Green, true)
+makeIcon(miniBar, "snowflake", 222, 16, 14, Color3.fromRGB(112, 148, 186), "MiniFlake")
+local miniUIScale = new("UIScale", miniBar, { Scale = 1 })
+
+return {
+	holder = appHolder,
+	scale = uiScale,
+	shadow = appShadow,
+	root = appRoot,
+	drag = headerDrag,
+	maximize = maximizeButton,
+	minimize = minimizeButton,
+	close = closeButton,
+	body = bodyArea,
+	status = sideStatusLabel,
+	content = content,
+	mini = miniBar,
+	miniScale = miniUIScale,
+	miniStatus = miniStatus,
+	miniDot = miniDot,
+	miniHalo = miniHalo,
+	navMarker = navMarker,
+}
+end)()
+
+-- ============================================================================
+-- UI registries filled by the page builders (kept on V2 to stay under the local limit)
+-- ============================================================================
+-- Widget handles that start empty (uptimeLabel, fpsLabel, tracerCountLabel,
+-- emptyTracers, emptyTracersHint, tracerListFrame, fpsMarker, saveStatusLabel,
+-- themeNameLabel, tracerPreviewLine, tracerPreviewDot, recentLabel,
+-- lastListSignature) are added by the page builders.
+V2.reg = {
+	pages = {},
+	togglesByKey = {},
+	segmentsByKey = {},
+	steppersByKey = {},
+	swatchesByKey = {},
+	extraControls = {},
+	themeButtons = {},
+	statLabels = {},
+	featurePills = {},
+	aboutValues = {},
+	fpsSegments = {},
+	preview = { parts = {}, summaryLabels = {} },
+	espRows = {},
+	tracerRows = {},
+}
+V2.inspector = { fields = {} }
+V2.inspectRows = {}
+V2.worldUi = {}
+V2.sessionValues = {}
+
+local function createPage(id)
+	local page = new("Frame", SHELL.content, {
+		Name = "Page_" .. id,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(PAGE_W, PAGE_H),
+		Visible = false,
+		Active = false,
+	})
+	V2.reg.pages[id] = page
+	return page
+end
+
+local function createStandardPage(id, titleValue, subtitleValue)
+	local page = createPage(id)
+	local pill = frame(page, "PagePill", PAGE_W - 150, 5, 148, 26, P.Tile, 13, 0.2)
+	addStroke(pill, P.Gold, 0.55, 1)
+	label(pill, "Label", CONFIG.Edition, 0, 0, 148, 26, 9, P.Gold, true, CENTER)
+	label(page, "PageTitle", titleValue, 2, 0, 600, 28, 21, P.Text, true)
+	label(page, "PageSubtitle", subtitleValue, 2, 29, 720, 16, 11, P.Subtext, false)
+	local body = frame(page, "Body", 0, 54, PAGE_W, BODY_H, P.Card, 0, 1)
+	return page, body
+end
+
+local function addToggleRow(card, key, rowY, titleText, descText, cardWidth)
+	-- Text boxes stop before the toggle so narrow cards (380 px) do not overflow.
+	local titleWidth = math.max(120, cardWidth - 96)
+	local descWidth = math.max(120, cardWidth - 116)
+	label(card, "Label_" .. key, titleText, 16, rowY, titleWidth, 15, 12, P.Text, true)
+	label(card, "Desc_" .. key, descText, 16, rowY + 15, descWidth, 14, 10, P.Muted, false)
+	local toggle = makeToggle(card, cardWidth - 60, rowY + 2, state[key], function(value)
+		setState(key, value)
+	end, "Toggle_" .. key)
+	V2.reg.togglesByKey[key] = toggle
+	return toggle
+end
+-- ============================================================================
+-- Overview page
+-- ============================================================================
+do
+	local page = createPage("overview")
+
+	-- Hero banner (Christmas dashboard header)
+	local hero = frame(page, "Hero", 0, 0, PAGE_W, 112, Color3.fromRGB(22, 15, 24), 18)
+	hero.ClipsDescendants = true
+	local heroGradient = new("UIGradient", hero, {
+		Color = colorPair(theme.Accent, theme.Accent2),
+		Rotation = 20,
+	})
+	table.insert(accentGradients, { gradient = heroGradient, kind = "hero" })
+	new("UIStroke", hero, { Thickness = 1.5, Transparency = 0.5, Color = P.Ice })
+	local heroGlow1 = frame(hero, "Glow1", -70, -110, 250, 250, P.White, 125, 0.86)
+	bindAccent(heroGlow1, "BackgroundColor3")
+	local heroGlow2 = frame(hero, "Glow2", 660, -90, 240, 240, P.White, 120, 0.88)
+	bindAccent2(heroGlow2, "BackgroundColor3")
+
+	-- Christmas artwork: snowflakes and the XTRAA mark on the right side of the banner.
+	makeIcon(hero, "snowflake", 632, 20, 24, Color3.fromRGB(120, 162, 200), "HeroFlakeA")
+	makeIcon(hero, "snowflake", 782, 64, 15, Color3.fromRGB(150, 132, 100), "HeroFlakeB")
+	makeIcon(hero, "snowflake", 560, 72, 12, Color3.fromRGB(96, 128, 160), "HeroFlakeC")
+	local spark1 = frame(hero, "Spark1", 608, 80, 6, 6, P.Snow, 2, 0.15)
+	spark1.Rotation = 45
+	local spark2 = frame(hero, "Spark2", 800, 22, 5, 5, P.Gold, 2, 0.25)
+	spark2.Rotation = 45
+	local spark3 = frame(hero, "Spark3", 752, 16, 4, 4, P.Snow, 2, 0.25)
+	spark3.Rotation = 45
+	makeLogoX(hero, 76, 690, 18, "HeroLogo")
+
+	local editionPill = frame(hero, "EditionPill", 22, 16, 136, 20, P.Tile, 10, 0.25)
+	addStroke(editionPill, P.Gold, 0.55)
+	label(editionPill, "Text", CONFIG.Edition, 0, 0, 136, 20, 9, P.Gold, true, CENTER)
+
+	label(hero, "Welcome", "Welcome to", 22, 42, 140, 36, 25, P.Text, true)
+	local welcomeBrand = label(hero, "WelcomeBrand", CONFIG.Name .. " " .. CONFIG.Tag, 166, 42, 230, 36, 25, P.White, true)
+	welcomeBrand.Font = FONT_BLACK
+	addGradient(welcomeBrand, "duo", 0)
+	label(hero, "WelcomeSub", "The ultimate client for your Roblox experience.", 22, 80, 520, 18, 12, P.Subtext, false)
+
+	-- Client Information
+	local clientCard = makeCard(page, "ClientInfo", 0, 124, 444, 154, "Client Information", "info")
+	local logoTile = frame(clientCard, "LogoTile", 16, 42, 120, 96, P.Tile, 14)
+	addStroke(logoTile, P.Border, 0.86)
+	local tileGradient = new("UIGradient", logoTile, {
+		Color = colorPair(theme.Accent, theme.Accent2),
+		Rotation = 35,
+	})
+	table.insert(accentGradients, { gradient = tileGradient, kind = "hero" })
+	makeLogoX(logoTile, 76, 22, 10, "LogoTileMark")
+
+	local infoRows = {
+		{ labelText = "Version", valueText = "v" .. CONFIG.Version },
+		{ labelText = "Status", valueText = "Ready", status = true },
+		{ labelText = "Uptime", valueText = "00:00:00", key = "uptime" },
+		{ labelText = "Last Activity", valueText = "Client started", key = "recent" },
+	}
+	for index, rowDef in ipairs(infoRows) do
+		local ry = 42 + (index - 1) * 26
+		label(clientCard, "Label_" .. index, rowDef.labelText, 152, ry, 118, 20, 10, P.Muted, false)
+		if rowDef.status then
+			frame(clientCard, "ReadyDot", 318, ry + 6, 8, 8, P.Green, 4)
+			label(clientCard, "Value_" .. index, rowDef.valueText, 332, ry, 96, 20, 11, P.Green, true, RIGHT)
+		else
+			local value = label(clientCard, "Value_" .. index, rowDef.valueText, 268, ry, 160, 20, 10, P.Text, true, RIGHT)
+			value.TextTruncate = Enum.TextTruncate.AtEnd
+			if rowDef.key == "uptime" then
+				V2.reg.uptimeLabel = value
+			elseif rowDef.key == "recent" then
+				V2.reg.recentLabel = value
+			end
+		end
+		if index < #infoRows then
+			divider(clientCard, "Line_" .. index, 152, ry + 23, 276, 0.94)
+		end
+	end
+
+	-- Quick Stats
+	local statsCard = makeCard(page, "QuickStats", 456, 124, 452, 154, "Quick Stats", "stats")
+	local statDefs = {
+		{ key = "players", labelText = "Players Detected", icon = "person" },
+		{ key = "esp", labelText = "ESP Active", icon = "eye" },
+		{ key = "tracers", labelText = "Tracers Active", icon = "target" },
+		{ key = "visuals", labelText = "Visuals Active", icon = "spark" },
+	}
+	for index, def in ipairs(statDefs) do
+		local tile = frame(statsCard, "Stat_" .. def.key, 14 + (index - 1) * 109, 44, 101, 96, P.Tile, 12)
+		new("UIGradient", tile, {
+			Color = colorPair(P.CardTop, P.Tile),
+			Rotation = 90,
+		})
+		addStroke(tile, P.Border, 0.88)
+		local _, iconParts = makeIcon(tile, def.icon, 41, 10, 18, P.Icon)
+		bindIcon(iconParts, def.key == "tracers")
+		label(tile, "Label", def.labelText, 2, 34, 97, 14, 10, P.Muted, false, CENTER)
+		V2.reg.statLabels[def.key] = label(tile, "Value", "0", 2, 52, 97, 30, 20, P.Muted, true, CENTER)
+	end
+
+	-- Performance
+	local perfCard = makeCard(page, "Performance", 0, 290, 444, 250, "Performance", "spark")
+	local fpsPill = frame(perfCard, "FpsPill", 344, 11, 84, 24, P.Tile, 12)
+	addStroke(fpsPill, P.Border, 0.9)
+	V2.reg.fpsLabel = label(fpsPill, "FpsLabel", "FPS: 60", 0, 0, 84, 24, 10, P.Text, true, CENTER)
+
+	local CX, CY, CW, CH = 46, 64, 382, 154
+	for _, level in ipairs({ 240, 180, 120, 60 }) do
+		local gy = CY + CH - (level / 240) * CH
+		label(perfCard, "Axis_" .. level, tostring(level), 8, gy - 8, 32, 16, 10, P.Muted, false, RIGHT)
+		frame(perfCard, "Grid_" .. level, CX, gy, CW, 1, P.Border, 0, 0.94)
+	end
+	frame(perfCard, "GridBase", CX, CY + CH, CW, 1, P.Border, 0, 0.9)
+	for index = 1, CONFIG.FpsSamples - 1 do
+		local segment = frame(perfCard, "FpsLine_" .. index, CX, CY, 1, 2, P.White, 0, 0, 0)
+		segment.AnchorPoint = Vector2.new(0.5, 0.5)
+		bindAccent(segment, "BackgroundColor3")
+		V2.reg.fpsSegments[index] = segment
+	end
+	V2.reg.fpsMarker = frame(perfCard, "FpsMarker", CX, CY, 6, 6, P.White, 3, 0, 0)
+	V2.reg.fpsMarker.AnchorPoint = Vector2.new(0.5, 0.5)
+	bindAccent2(V2.reg.fpsMarker, "BackgroundColor3")
+
+	-- Features Overview
+	local featuresCard = makeCard(page, "FeaturesOverview", 456, 290, 452, 250, "Features Overview", "gift")
+	local featureDefs = {
+		{ key = "esp", titleText = "Aimbot & ESP", descText = "Aim assist, boxes, health and names", icon = "crosshair", tab = "aimbotesp" },
+		{ key = "tracers", titleText = "Tracers", descText = "Lines from your start point to players", icon = "target", tab = "tracers" },
+		{ key = "visuals", titleText = "Visuals", descText = "Highlights, name tags and colors", icon = "eye", tab = "visuals" },
+		{ key = "world", titleText = "World Tweaks", descText = "Fullbright, clock, FOV and fog", icon = "globe", tab = "world" },
+	}
+	for index, def in ipairs(featureDefs) do
+		local ry = 44 + (index - 1) * 48
+		local rowButton = new("TextButton", featuresCard, {
+			Name = "FeatureRow_" .. def.key,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			Position = UDim2.fromOffset(12, ry),
+			Size = UDim2.fromOffset(428, 44),
+		})
+		addCorner(rowButton, 11)
+		local _, rowIconParts = makeIcon(rowButton, def.icon, 14, 14, 16, P.Icon)
+		bindIcon(rowIconParts, def.key == "tracers" or def.key == "world")
+		label(rowButton, "Title", def.titleText, 40, 5, 200, 17, 12, P.Text, true)
+		label(rowButton, "Desc", def.descText, 40, 23, 300, 14, 10, P.Muted, false)
+		local pill = frame(rowButton, "Pill", 362, 11, 56, 22, P.Tile, 11)
+		local pillStroke = addStroke(pill, P.Border, 0.9)
+		local pillText = label(pill, "Text", "Ready", 0, 0, 56, 22, 10, P.Subtext, true, CENTER)
+		V2.reg.featurePills[def.key] = { pill = pill, text = pillText, stroke = pillStroke }
+		rowButton.MouseEnter:Connect(function()
+			if not destroyed then
+				animate(rowButton, 0.12, { BackgroundColor3 = P.RowHover })
+			end
+		end)
+		rowButton.MouseLeave:Connect(function()
+			if not destroyed then
+				animate(rowButton, 0.12, { BackgroundColor3 = P.Tile })
+			end
+		end)
+		rowButton.Activated:Connect(function()
+			if not destroyed then
+				selectTab(def.tab)
+			end
+		end)
+	end
+end
+
+-- ============================================================================
+-- Games page (current game info and saved games)
+-- ============================================================================
+do
+	local _, body = createStandardPage("games", "Games", "Your current game, this server's details and a quick list of games you save.")
+
+	local gameCard = makeCard(body, "Card_CurrentGame", 0, 0, 516, 270, "Current Game", "gamepad")
+	local banner = frame(gameCard, "GameBanner", 16, 42, 484, 64, P.Row, 12)
+	addStroke(banner, P.Border, 0.92)
+	local bannerIcon = frame(banner, "GameIcon", 12, 10, 44, 44, P.White, 11, 0.86)
+	bindAccent(bannerIcon, "BackgroundColor3")
+	makeIcon(bannerIcon, "gamepad", 10, 10, 24, P.White)
+	local livePill = frame(banner, "LivePill", 420, 21, 52, 22, P.Tile, 11, 0.2)
+	addStroke(livePill, P.Green, 0.72)
+	frame(livePill, "Dot", 9, 8, 6, 6, P.Green, 3)
+	label(livePill, "Text", "Live", 18, 0, 32, 22, 9, P.Green, true, CENTER)
+
+	V2.gamesUi = {}
+	V2.gamesUi.name = label(banner, "GameName", "Loading game...", 68, 9, 344, 24, 15, P.Text, true)
+	V2.gamesUi.name.TextTruncate = Enum.TextTruncate.AtEnd
+	V2.gamesUi.creator = label(banner, "Creator", "by Unknown", 68, 34, 344, 16, 10, P.Muted, false)
+	V2.gamesUi.creator.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local fieldDefs = {
+		{ key = "placeId", titleText = "Place ID", x = 16, y = 116, width = 220 },
+		{ key = "players", titleText = "Players in Server", x = 262, y = 116, width = 238 },
+	}
+	for _, def in ipairs(fieldDefs) do
+		label(gameCard, "FieldTitle_" .. def.key, def.titleText, def.x, def.y, def.width, 14, 10, P.Muted, false)
+		local valueLabel = label(gameCard, "FieldValue_" .. def.key, "--", def.x, def.y + 15, def.width, 18, 13, P.Text, true)
+		valueLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.gamesUi[def.key] = valueLabel
+	end
+	label(gameCard, "FieldTitle_jobId", "Job ID", 16, 160, 220, 14, 10, P.Muted, false)
+	V2.gamesUi.jobId = label(gameCard, "FieldValue_jobId", "--", 16, 175, 484, 18, 12, P.Text, true)
+	V2.gamesUi.jobId.TextTruncate = Enum.TextTruncate.AtEnd
+	divider(gameCard, "Div1", 16, 204, 484, 0.93)
+	makeButton(gameCard, 16, 216, 234, 38, "Copy Job ID", "primary", function()
+		V2.copyJobId()
+	end, "Button_copyJobId")
+	makeButton(gameCard, 266, 216, 234, 38, "Copy Place ID", "secondary", function()
+		V2.copyPlaceId()
+	end, "Button_copyPlaceId")
+
+	local savedCard = makeCard(body, "Card_SavedGames", 0, 280, 516, 206, "Saved Games", "save")
+	label(savedCard, "Hint", "Keep the places you play for quick copies", 16, 36, 300, 16, 10, P.Muted, false)
+	makeButton(savedCard, 344, 32, 156, 28, "Save Current Game", "secondary", function()
+		V2.saveCurrentGame()
+	end, "Button_saveCurrentGame")
+	V2.gamesUi.rows = {}
+	V2.gamesUi.listFrame = new("ScrollingFrame", savedCard, {
+		Name = "SavedGameList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 70),
+		Size = UDim2.fromOffset(492, 124),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.35,
+		Active = true,
+		ClipsDescendants = true,
+	})
+	V2.gamesUi.empty = label(savedCard, "EmptyTitle", "No saved games yet", 24, 104, 468, 20, 12, P.Subtext, true, CENTER)
+	V2.gamesUi.emptyHint = label(savedCard, "EmptyHint", "Press Save Current Game to keep this place here.", 24, 126, 468, 16, 10, P.Muted, false, CENTER)
+
+	local detailsCard = makeCard(body, "Card_ServerDetails", 528, 0, 380, 486, "Server Details", "info")
+	label(detailsCard, "Sub", "This server, live on your client", 16, 33, 340, 14, 10, P.Muted, false)
+	local rowDefs = {
+		{ key = "player", titleText = "Your Player" },
+		{ key = "team", titleText = "Your Team" },
+		{ key = "uptime", titleText = "Server Uptime" },
+		{ key = "maxPlayers", titleText = "Max Players" },
+	}
+	for index, def in ipairs(rowDefs) do
+		local ry = 56 + (index - 1) * 46
+		local tile = frame(detailsCard, "GameRow_" .. def.key, 16, ry, 348, 40, P.Row, 9)
+		addStroke(tile, P.Border, 0.94)
+		label(tile, "Title", def.titleText, 12, 11, 140, 18, 11, P.Subtext, false)
+		local valueLabel = label(tile, "Value", "--", 140, 11, 196, 18, 11, P.Text, true, RIGHT)
+		valueLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.gamesUi[def.key] = valueLabel
+	end
+	divider(detailsCard, "Div1", 16, 246, 348, 0.93)
+	label(detailsCard, "HowTag", "HOW IT WORKS", 16, 258, 200, 14, 9, P.Muted, true)
+	local howText = label(detailsCard, "HowText", "This tab shows the game you are in and keeps a short list of places you save. It only reads game details on your client. Game details refresh while XTRAA is open.", 16, 276, 348, 96, 10, P.Muted, false)
+	howText.TextWrapped = true
+	makeButton(detailsCard, 16, 390, 348, 42, "Copy Server Info", "secondary", function()
+		V2.copyServerInfo()
+	end, "Button_copyServerInfo")
+	label(detailsCard, "FootHint", "Saved games are stored in XTRAA_Games.cfg when file access is on.", 16, 446, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+-- ============================================================================
+-- Aimbot & ESP page: keyed on "aimbotesp", two equal panels side by side.
+-- Left panel: Aimbot controls. Right panel: ESP controls.
+-- ============================================================================
+do
+	local page = createPage("aimbotesp")
+	local menuOwners = {}
+	local activeSlider = nil
+	local dragInput = nil
+	local ROW_X, ROW_Y0, ROW_W, ROW_H, ROW_PITCH = 12, 50, 424, 33, 35
+	local SLIDER_W, SLIDER_PAD, SLIDER_TRAVEL = 134, 7, 120
+
+	local function closeOtherMenus(current)
+		for _, owner in ipairs(menuOwners) do
+			if owner ~= current and owner.IsOpen then
+				owner:CloseMenu()
+			end
+		end
+	end
+
+	local function rowY(index)
+		return ROW_Y0 + (index - 1) * ROW_PITCH
+	end
+
+	-- Transparent click catcher behind the open menus: a click anywhere on the page closes them.
+	local backdrop = new("TextButton", page, {
+		Name = "MenuBackdrop",
+		Text = "",
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(PAGE_W, PAGE_H),
+		Visible = false,
+		ZIndex = 39,
+	})
+	local function refreshBackdrop()
+		local anyOpen = false
+		for _, owner in ipairs(menuOwners) do
+			if owner.IsOpen then
+				anyOpen = true
+				break
+			end
+		end
+		if backdrop.Visible ~= anyOpen then
+			backdrop.Visible = anyOpen
+		end
+	end
+	local function closeAllMenus()
+		for _, owner in ipairs(menuOwners) do
+			owner:CloseMenu()
+		end
+		refreshBackdrop()
+	end
+	backdrop.Activated:Connect(function()
+		if not destroyed then
+			closeAllMenus()
+		end
+	end)
+	-- selectTab closes open menus through this hook when another tab opens.
+	V2.closeMenus = closeAllMenus
+
+	-- Pointer X on a slider holder -> value. The 7 px end caps hold the knob.
+	local function sliderFromPointer(slider, pointerX)
+		local absX = slider.Holder.AbsolutePosition.X
+		local sizeX = slider.Holder.AbsoluteSize.X
+		if sizeX <= 0 then
+			return
+		end
+		local designX = ((pointerX - absX) / sizeX) * SLIDER_W
+		local fraction = math.clamp((designX - SLIDER_PAD) / SLIDER_TRAVEL, 0, 1)
+		slider:Set(slider.Min + fraction * (slider.Max - slider.Min))
+	end
+
+	-- ========================================================================
+	-- Hero banner: emblem, title, subtitle and Christmas artwork
+	-- ========================================================================
+	local hero = frame(page, "Hero", 0, 0, PAGE_W, 92, Color3.fromRGB(22, 15, 24), 18)
+	hero.ClipsDescendants = true
+	local heroGradient = new("UIGradient", hero, {
+		Color = colorPair(theme.Accent, theme.Accent2),
+		Rotation = 20,
+	})
+	table.insert(accentGradients, { gradient = heroGradient, kind = "hero" })
+	local heroStroke = new("UIStroke", hero, { Thickness = 1.5, Transparency = 0.5, Color = P.Ice })
+	bindAccent2(heroStroke, "Color")
+	local heroGlow1 = frame(hero, "Glow1", -70, -110, 250, 250, P.White, 125, 0.86)
+	bindAccent(heroGlow1, "BackgroundColor3")
+	local heroGlow2 = frame(hero, "Glow2", 660, -90, 240, 240, P.White, 120, 0.88)
+	bindAccent2(heroGlow2, "BackgroundColor3")
+
+	local emblem = frame(hero, "Emblem", 22, 18, 56, 56, P.Tile, 28, 0.25)
+	local emblemStroke = addStroke(emblem, P.Ice, 0.35, 1.6)
+	bindAccent(emblemStroke, "Color")
+	local _, emblemParts = makeIcon(emblem, "crosshair", 12, 12, 32, P.Icon, "EmblemIcon")
+	bindIcon(emblemParts, false)
+	label(hero, "Title", "Aimbot & ESP", 92, 14, 380, 38, 27, P.Text, true)
+	label(hero, "Subtitle", "Enhance your aim and visibility with powerful features.", 93, 53, 430, 18, 12, P.Subtext, false)
+
+	-- Christmas artwork on the right of the banner: snowflakes, gifts and trees.
+	makeIcon(hero, "snowflake", 604, 14, 26, Color3.fromRGB(120, 162, 200), "HeroFlakeA")
+	makeIcon(hero, "snowflake", 748, 58, 15, Color3.fromRGB(150, 170, 200), "HeroFlakeB")
+	makeIcon(hero, "snowflake", 526, 56, 12, Color3.fromRGB(96, 128, 160), "HeroFlakeC")
+	makeIcon(hero, "tree", 846, 22, 46, Color3.fromRGB(46, 122, 96), "HeroTreeA")
+	makeIcon(hero, "tree", 824, 44, 34, Color3.fromRGB(64, 148, 118), "HeroTreeB")
+	makeIcon(hero, "gift", 742, 46, 36, Color3.fromRGB(190, 40, 58), "HeroGiftA")
+	makeIcon(hero, "gift", 786, 58, 26, Color3.fromRGB(228, 72, 90), "HeroGiftB")
+	local spark1 = frame(hero, "Spark1", 590, 70, 6, 6, P.Snow, 2, 0.2)
+	spark1.Rotation = 45
+	local spark2 = frame(hero, "Spark2", 800, 22, 5, 5, P.Gold, 2, 0.25)
+	spark2.Rotation = 45
+	local spark3 = frame(hero, "Spark3", 566, 30, 4, 4, P.Snow, 2, 0.25)
+	spark3.Rotation = 45
+
+	-- ========================================================================
+	-- Controls: neon enable pill, dropdown, color picker and slider
+	-- ========================================================================
+	local function makeEnablePill(panel, x, y, value, onChange, name)
+		local button = new("TextButton", panel, {
+			Name = name,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			BackgroundTransparency = 0.15,
+			Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(88, 26),
+		})
+		addCorner(button, 13)
+		local stroke = addStroke(button, P.Border, 0.9)
+		local dot = frame(button, "Dot", 12, 9, 8, 8, P.Muted, 4)
+		local text = label(button, "Text", "Disabled", 26, 0, 58, 26, 10, P.Subtext, true)
+
+		local pill = {
+			Value = value == true,
+			OnChanged = onChange,
+			Button = button,
+			Stroke = stroke,
+			Dot = dot,
+			Text = text,
+		}
+
+		function pill:Refresh()
+			local on = self.Value
+			self.Button.BackgroundColor3 = on and P.Green or P.Tile
+			self.Button.BackgroundTransparency = on and 0.8 or 0.15
+			self.Stroke.Color = on and P.Green or P.Border
+			self.Stroke.Transparency = on and 0.4 or 0.9
+			self.Dot.BackgroundColor3 = on and P.Green or P.Muted
+			self.Text.Text = on and "Enabled" or "Disabled"
+			self.Text.TextColor3 = on and P.Green or P.Subtext
+		end
+
+		function pill:Set(newValue, silent)
+			newValue = newValue == true
+			if self.Value == newValue then
+				return
+			end
+			self.Value = newValue
+			self:Refresh()
+			if not silent and self.OnChanged then
+				self.OnChanged(newValue)
+			end
+		end
+
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			pill:Set(not pill.Value)
+		end)
+		pill:Refresh()
+		return pill
+	end
+
+	local function makeDropdown(parent, x, y, width, height, options, value, onChange, name, menuX, menuY, menuWidth)
+		local button = new("TextButton", parent, {
+			Name = name,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Field,
+			Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(width, height),
+		})
+		addCorner(button, 8)
+		local stroke = addStroke(button, P.Border, 0.86)
+		local valueLabel = label(button, "Value", "", 10, 0, width - 26, height, 11, P.Text, true)
+		label(button, "Chevron", "\u{25BE}", width - 22, 0, 16, height, 10, P.Subtext, true, CENTER)
+
+		local itemHeight = 26
+		local menu = frame(page, name .. "_Menu", menuX, menuY, menuWidth, #options * itemHeight + 8, P.Field, 10, 0, 40)
+		local menuStroke = addStroke(menu, P.Ice, 0.5, 1.1)
+		bindAccent2(menuStroke, "Color")
+		menu.Visible = false
+
+		local dropdown = {
+			Value = value,
+			OnChanged = onChange,
+			Menu = menu,
+			Button = button,
+			Stroke = stroke,
+			Label = valueLabel,
+			IsOpen = false,
+			Entries = {},
+		}
+		for index, option in ipairs(options) do
+			local optionButton = new("TextButton", menu, {
+				Name = "Choice_" .. tostring(option.value),
+				Text = "",
+				AutoButtonColor = false,
+				Selectable = false,
+				Active = true,
+				BorderSizePixel = 0,
+				BackgroundColor3 = P.TileHover,
+				BackgroundTransparency = 1,
+				Position = UDim2.fromOffset(4, 4 + (index - 1) * itemHeight),
+				Size = UDim2.fromOffset(menuWidth - 8, itemHeight - 2),
+			})
+			addCorner(optionButton, 7)
+			local optionLabel = label(optionButton, "Text", option.label, 8, 0, menuWidth - 24, itemHeight - 2, 11, P.Subtext, true)
+			table.insert(dropdown.Entries, { value = option.value, button = optionButton, label = optionLabel })
+			optionButton.Activated:Connect(function()
+				if destroyed then
+					return
+				end
+				dropdown:CloseMenu()
+				dropdown:Set(option.value)
+			end)
+			optionButton.MouseEnter:Connect(function()
+				if destroyed or dropdown.Value == option.value then
+					return
+				end
+				optionButton.BackgroundTransparency = 0
+				optionLabel.TextColor3 = P.Text
+			end)
+			optionButton.MouseLeave:Connect(function()
+				if destroyed then
+					return
+				end
+				dropdown:Refresh()
+			end)
+		end
+
+		function dropdown:Refresh()
+			local currentText = tostring(self.Value)
+			for _, entry in ipairs(self.Entries) do
+				local active = entry.value == self.Value
+				entry.button.BackgroundTransparency = active and 0.15 or 1
+				entry.label.TextColor3 = active and P.White or P.Subtext
+				if active then
+					currentText = entry.label.Text
+				end
+			end
+			self.Label.Text = currentText
+		end
+
+		function dropdown:CloseMenu()
+			if self.IsOpen then
+				self.IsOpen = false
+				self.Menu.Visible = false
+				self.Stroke.Transparency = 0.86
+			end
+			refreshBackdrop()
+		end
+
+		function dropdown:OpenMenu()
+			closeOtherMenus(self)
+			self.IsOpen = true
+			self.Menu.Visible = true
+			self.Stroke.Transparency = 0.25
+			refreshBackdrop()
+		end
+
+		function dropdown:Set(newValue, silent)
+			if self.Value == newValue then
+				return
+			end
+			self.Value = newValue
+			self:Refresh()
+			if not silent and self.OnChanged then
+				self.OnChanged(newValue)
+			end
+		end
+
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			if dropdown.IsOpen then
+				dropdown:CloseMenu()
+			else
+				dropdown:OpenMenu()
+			end
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed or dropdown.IsOpen then
+				return
+			end
+			stroke.Transparency = 0.5
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed or dropdown.IsOpen then
+				return
+			end
+			stroke.Transparency = 0.86
+		end)
+
+		dropdown:Refresh()
+		table.insert(menuOwners, dropdown)
+		return dropdown
+	end
+
+	local function makeColorPicker(parent, x, y, value, onChange, name, menuX, menuY, menuWidth)
+		local button = new("TextButton", parent, {
+			Name = name,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Field,
+			Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(46, 28),
+		})
+		addCorner(button, 8)
+		local stroke = addStroke(button, P.Border, 0.86)
+		local chip = frame(button, "Chip", 8, 4, 30, 20, hexColor(value), 6)
+		addStroke(chip, P.White, 0.45, 1)
+
+		local swatchSize = 24
+		local menu = frame(page, name .. "_Menu", menuX, menuY, menuWidth, swatchSize + 16, P.Field, 10, 0, 40)
+		local menuStroke = addStroke(menu, P.Ice, 0.5, 1.1)
+		bindAccent2(menuStroke, "Color")
+		menu.Visible = false
+
+		local picker = {
+			Value = value,
+			OnChanged = onChange,
+			Menu = menu,
+			Button = button,
+			Stroke = stroke,
+			Chip = chip,
+			IsOpen = false,
+			Entries = {},
+		}
+		for index, swatch in ipairs(SWATCHES) do
+			local swatchButton = new("TextButton", menu, {
+				Name = "Choice_" .. swatch.Hex,
+				Text = "",
+				AutoButtonColor = false,
+				Selectable = false,
+				Active = true,
+				BorderSizePixel = 0,
+				BackgroundColor3 = hexColor(swatch.Hex),
+				Position = UDim2.fromOffset(8 + (index - 1) * (swatchSize + 6), 8),
+				Size = UDim2.fromOffset(swatchSize, swatchSize),
+			})
+			addCorner(swatchButton, 7)
+			local swatchStroke = addStroke(swatchButton, P.Border, 0.75, 1)
+			table.insert(picker.Entries, { hex = swatch.Hex, button = swatchButton, stroke = swatchStroke })
+			swatchButton.Activated:Connect(function()
+				if destroyed then
+					return
+				end
+				picker:CloseMenu()
+				picker:Set(swatch.Hex)
+			end)
+			swatchButton.MouseEnter:Connect(function()
+				if destroyed or picker.Value == swatch.Hex then
+					return
+				end
+				swatchStroke.Color = P.White
+				swatchStroke.Transparency = 0.15
+			end)
+			swatchButton.MouseLeave:Connect(function()
+				if destroyed then
+					return
+				end
+				picker:Refresh()
+			end)
+		end
+
+		function picker:Refresh()
+			self.Chip.BackgroundColor3 = hexColor(self.Value)
+			for _, entry in ipairs(self.Entries) do
+				local active = entry.hex == self.Value
+				entry.stroke.Color = active and P.White or P.Border
+				entry.stroke.Transparency = active and 0 or 0.75
+				entry.stroke.Thickness = active and 2 or 1
+			end
+		end
+
+		function picker:CloseMenu()
+			if self.IsOpen then
+				self.IsOpen = false
+				self.Menu.Visible = false
+				self.Stroke.Transparency = 0.86
+			end
+			refreshBackdrop()
+		end
+
+		function picker:OpenMenu()
+			closeOtherMenus(self)
+			self.IsOpen = true
+			self.Menu.Visible = true
+			self.Stroke.Transparency = 0.25
+			refreshBackdrop()
+		end
+
+		function picker:Set(newValue, silent)
+			if self.Value == newValue then
+				return
+			end
+			self.Value = newValue
+			self:Refresh()
+			if not silent and self.OnChanged then
+				self.OnChanged(newValue)
+			end
+		end
+
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			if picker.IsOpen then
+				picker:CloseMenu()
+			else
+				picker:OpenMenu()
+			end
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed or picker.IsOpen then
+				return
+			end
+			stroke.Transparency = 0.5
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed or picker.IsOpen then
+				return
+			end
+			stroke.Transparency = 0.86
+		end)
+
+		picker:Refresh()
+		table.insert(menuOwners, picker)
+		return picker
+	end
+
+	local function makeSlider(parent, x, y, valueLabel, opts, value, onChange, name)
+		local holder = frame(parent, name, x, y, SLIDER_W, 30, P.Field, 0, 1)
+		holder.Active = true
+		local track = frame(holder, "Track", SLIDER_PAD, 13, SLIDER_TRAVEL, 4, P.TrackOff, 2)
+		addStroke(track, P.Border, 0.94)
+		local fill = frame(holder, "Fill", SLIDER_PAD, 13, 0, 4, P.White, 2)
+		bindAccent(fill, "BackgroundColor3")
+		local knob = frame(holder, "Knob", SLIDER_PAD, 8, 14, 14, P.Knob, 7)
+		addStroke(knob, P.Silver, 0.3, 1)
+
+		local slider = {
+			Value = value,
+			Min = opts.min,
+			Max = opts.max,
+			Step = opts.step,
+			Format = opts.format or tostring,
+			OnChanged = onChange,
+			Holder = holder,
+			Fill = fill,
+			Knob = knob,
+			Label = valueLabel,
+		}
+
+		function slider:Refresh()
+			local fraction = (self.Value - self.Min) / (self.Max - self.Min)
+			fraction = math.clamp(fraction, 0, 1)
+			self.Fill.Size = UDim2.fromOffset(fraction * SLIDER_TRAVEL, 4)
+			self.Knob.Position = UDim2.fromOffset(SLIDER_PAD + fraction * SLIDER_TRAVEL - 7, 8)
+			if self.Label then
+				self.Label.Text = self.Format(self.Value)
+			end
+		end
+
+		function slider:Set(newValue, silent)
+			local steps = math.floor((newValue - self.Min) / self.Step + 0.5)
+			local snapped = math.clamp(self.Min + steps * self.Step, self.Min, self.Max)
+			if self.Value == snapped then
+				return
+			end
+			self.Value = snapped
+			self:Refresh()
+			if not silent and self.OnChanged then
+				self.OnChanged(snapped)
+			end
+		end
+
+		holder.InputBegan:Connect(function(input)
+			if destroyed then
+				return
+			end
+			local inputType = input.UserInputType
+			if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+				return
+			end
+			activeSlider = slider
+			dragInput = input
+			sliderFromPointer(slider, input.Position.X)
+		end)
+
+		slider:Refresh()
+		return slider
+	end
+
+	-- ========================================================================
+	-- Panel header: icon tile, title, snowflake, subtitle and Enabled pill
+	-- ========================================================================
+	local function makePanel(name, x, iconKind, titleText, subText, toggleKey, flakeX)
+		local panel = frame(page, name, x, 100, 448, 440, P.Card, 18)
+		new("UIGradient", panel, {
+			Color = colorPair(Color3.fromRGB(19, 23, 34), Color3.fromRGB(9, 12, 18)),
+			Rotation = 90,
+		})
+		local stroke = addStroke(panel, P.Ice, 0.55, 1.3)
+		bindAccent2(stroke, "Color")
+
+		local tile = frame(panel, "IconTile", 14, 11, 36, 36, P.Tile, 12, 0.1)
+		local tileStroke = addStroke(tile, P.Ice, 0.55, 1)
+		bindAccent(tileStroke, "Color")
+		local _, iconParts = makeIcon(tile, iconKind, 8, 8, 20, P.Icon, "PanelIcon")
+		bindIcon(iconParts, false)
+
+		label(panel, "Title", titleText, 60, 10, 170, 22, 16, P.Text, true)
+		makeIcon(panel, "snowflake", flakeX, 15, 14, Color3.fromRGB(140, 190, 235), "TitleFlake")
+		label(panel, "Sub", subText, 60, 32, 260, 14, 10, P.Muted, false)
+
+		local pill = makeEnablePill(panel, 448 - 30 - 88, 15, state[toggleKey], function(value)
+			setState(toggleKey, value)
+		end, "Toggle_" .. toggleKey)
+		V2.reg.togglesByKey[toggleKey] = pill
+
+		local chevronLeft = frame(panel, "ChevronL", 423, 22, 8, 2, P.Subtext, 1, 0.2)
+		chevronLeft.Rotation = -45
+		local chevronRight = frame(panel, "ChevronR", 427, 22, 8, 2, P.Subtext, 1, 0.2)
+		chevronRight.Rotation = 45
+		return panel
+	end
+
+	-- ========================================================================
+	-- Settings row: icon badge, title, short description and the control
+	-- ========================================================================
+	local function makeRow(panel, index, key, titleText, descText, iconKind)
+		local row = frame(panel, "Row_" .. key, ROW_X, rowY(index), ROW_W, ROW_H, P.Row, 10)
+		addStroke(row, P.Border, 0.95)
+		local badge = frame(row, "IconBadge", 8, 5, 24, 24, P.Tile, 12, 0.1)
+		addStroke(badge, P.Border, 0.9)
+		local _, iconParts = makeIcon(badge, iconKind, 6, 6, 12, P.Icon)
+		bindIcon(iconParts, false)
+		label(row, "Label_" .. key, titleText, 40, 2, 158, 16, 12, P.Text, true)
+		label(row, "Desc_" .. key, descText, 40, 16, 158, 14, 10, P.Muted, false)
+		return row
+	end
+
+	local function addRowToggle(panel, index, key, titleText, descText, iconKind)
+		local row = makeRow(panel, index, key, titleText, descText, iconKind)
+		V2.reg.togglesByKey[key] = makeToggle(row, ROW_W - 56, 4, state[key], function(value)
+			setState(key, value)
+		end, "Toggle_" .. key)
+	end
+
+	local function addRowDropdown(panel, panelX, index, key, titleText, descText, iconKind, options)
+		local row = makeRow(panel, index, key, titleText, descText, iconKind)
+		local buttonX, buttonY, buttonW, buttonH = ROW_W - 110, 2, 100, 28
+		local menuWidth = 112
+		local menuX = panelX + ROW_X + buttonX + buttonW - menuWidth
+		local menuY = 100 + rowY(index) + buttonY + buttonH + 3
+		V2.reg.segmentsByKey[key] = makeDropdown(row, buttonX, buttonY, buttonW, buttonH, options, state[key], function(value)
+			setState(key, value)
+		end, "Dropdown_" .. key, menuX, menuY, menuWidth)
+	end
+
+	local function addRowColor(panel, panelX, index, key, titleText, descText, iconKind, secondary)
+		local row = makeRow(panel, index, key, titleText, descText, iconKind)
+		local buttonX, buttonY = ROW_W - 56, 2
+		local menuWidth = 16 + #SWATCHES * 24 + (#SWATCHES - 1) * 6
+		local menuX = panelX + ROW_X + buttonX + 46 - menuWidth
+		local menuY = 100 + rowY(index) + buttonY + 28 + 3
+		local picker = makeColorPicker(row, buttonX, buttonY, state[key], function(value)
+			setState(key, value)
+		end, "Color_" .. key, menuX, menuY, menuWidth)
+		if secondary then
+			-- The Visuals page keeps the main swatch row for this key; this picker follows it.
+			table.insert(V2.reg.extraControls, { key = key, control = picker })
+		else
+			V2.reg.swatchesByKey[key] = picker
+		end
+	end
+
+	local function addRowSlider(panel, index, key, titleText, descText, iconKind, options, secondary)
+		local row = makeRow(panel, index, key, titleText, descText, iconKind)
+		local boxW, boxH = 68, 24
+		local boxX = ROW_W - boxW - 10
+		local box = frame(row, "SliderBox_" .. key, boxX, 4, boxW, boxH, P.Field, 8)
+		addStroke(box, P.Border, 0.88)
+		local valueLabel = label(box, "Value_" .. key, options.format(state[key]), 0, 0, boxW, boxH, 10, P.Text, true, CENTER)
+		local slider = makeSlider(row, 200, 1, valueLabel, options, state[key], function(value)
+			setState(key, value)
+		end, "Slider_" .. key)
+		if secondary then
+			table.insert(V2.reg.extraControls, { key = key, control = slider })
+		else
+			V2.reg.steppersByKey[key] = slider
+		end
+		return slider
+	end
+
+	-- ========================================================================
+	-- Left panel: Aimbot
+	-- ========================================================================
+	local aimPanel = makePanel("Panel_Aimbot", 0, "crosshair", "Aimbot", "Aim assist with smooth targeting.", "aimbotEnabled", 124)
+	addRowDropdown(aimPanel, 0, 1, "aimKey", "Aim Key", "Hold this key to aim", "target", {
+		{ value = "Mouse2", label = "RMB" },
+		{ value = "E", label = "E" },
+		{ value = "Q", label = "Q" },
+		{ value = "LeftAlt", label = "L Alt" },
+	})
+	addRowDropdown(aimPanel, 0, 2, "aimPart", "Target Part", "Body part to aim at", "person", {
+		{ value = "Head", label = "Head" },
+		{ value = "Torso", label = "Torso" },
+	})
+	addRowDropdown(aimPanel, 0, 3, "aimToggle", "Toggle Mode", "Choose how to toggle", "sliders", {
+		{ value = false, label = "Hold" },
+		{ value = true, label = "Toggle" },
+	})
+	addRowToggle(aimPanel, 4, "aimPlayers", "Target Players", "Aim at other players", "users")
+	addRowToggle(aimPanel, 5, "aimBots", "Target Bots", "Aim at NPCs and bots", "gamepad")
+	addRowToggle(aimPanel, 6, "aimTeamCheck", "Team Check", "Don't aim at teammates", "users")
+	addRowToggle(aimPanel, 7, "aimWallCheck", "Wall Check", "Only aim if visible", "eye")
+	addRowSlider(aimPanel, 8, "aimFov", "Field of View", "Adjust aim range", "crosshair", {
+		min = 40,
+		max = 600,
+		step = 10,
+		format = function(v)
+			return tostring(v) .. "\u{00B0}"
+		end,
+	})
+	addRowSlider(aimPanel, 9, "aimSmoothness", "Smoothness", "Smooth aim movement", "stats", {
+		min = 0,
+		max = 95,
+		step = 5,
+		format = function(v)
+			return tostring(v) .. "%"
+		end,
+	})
+	addRowSlider(aimPanel, 10, "aimMaxDistance", "Max Distance", "Maximum aim distance", "globe", {
+		min = 50,
+		max = MAX_DISTANCE_LIMIT,
+		step = 50,
+		format = function(v)
+			return tostring(v) .. " studs"
+		end,
+	})
+	addRowToggle(aimPanel, 11, "aimShowFov", "Draw FOV Circle", "Show aim range circle", "target")
+
+	-- ========================================================================
+	-- Right panel: ESP
+	-- ========================================================================
+	local espPanel = makePanel("Panel_ESP", 460, "eye", "ESP", "See players, bots and important info.", "espEnabled", 100)
+	addRowDropdown(espPanel, 460, 1, "boxStyle", "Box Style", "Choose box style", "grid", {
+		{ value = "Full", label = "2D Box" },
+		{ value = "Corners", label = "Corners" },
+		{ value = "None", label = "None" },
+	})
+	addRowColor(espPanel, 460, 2, "espColor", "Box Color", "Select the look", "palette", false)
+	addRowToggle(espPanel, 3, "espPlayers", "Show Players", "Draw ESP on other players", "users")
+	addRowToggle(espPanel, 4, "espBots", "Show Bots", "Draw ESP on NPCs and bots", "gamepad")
+	addRowToggle(espPanel, 5, "showName", "Show Names", "Display player names", "tag")
+	addRowToggle(espPanel, 6, "showDistance", "Show Distance", "Show distance to players", "target")
+	addRowToggle(espPanel, 7, "showHealthBar", "Show Health", "Display player health", "stats")
+	addRowToggle(espPanel, 8, "teamColors", "Show Team", "Color by team", "users")
+	addRowColor(espPanel, 460, 9, "highlightColor", "Highlight Color", "Player highlight color", "palette", true)
+	addRowSlider(espPanel, 10, "highlightTransparency", "Transparency", "Adjust visibility", "eye", {
+		min = 0,
+		max = 90,
+		step = 10,
+		format = function(v)
+			return tostring(v) .. "%"
+		end,
+	}, true)
+	addRowSlider(espPanel, 11, "maxDistance", "Max Display Distance", "Maximum distance to show ESP", "globe", {
+		min = 100,
+		max = MAX_DISTANCE_LIMIT,
+		step = 100,
+		format = function(v)
+			return tostring(v) .. " studs"
+		end,
+	}, false)
+
+	-- Slider dragging: a press jumps to that value, then the knob follows the pointer.
+	track(UserInputService.InputChanged:Connect(function(input)
+		if destroyed or not activeSlider or not dragInput then
+			return
+		end
+		local sameInput = input == dragInput
+		local mouseDrag = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+			and input.UserInputType == Enum.UserInputType.MouseMovement
+		if sameInput or mouseDrag then
+			sliderFromPointer(activeSlider, input.Position.X)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if not activeSlider or not dragInput then
+			return
+		end
+		local endsDrag = input == dragInput
+		if not endsDrag and dragInput.UserInputType == Enum.UserInputType.MouseButton1 then
+			endsDrag = input.UserInputType == Enum.UserInputType.MouseButton1
+		end
+		if endsDrag then
+			activeSlider = nil
+			dragInput = nil
+		end
+	end))
+end
+
+-- ============================================================================
+-- Tracers page
+-- ============================================================================
+do
+	local _, body = createStandardPage("tracers", "Tracers", "Draw lines from a fixed point on your screen toward highlighted players.")
+
+	local controls = makeCard(body, "Card_TracerControls", 0, 0, 516, 262, "Tracer Controls", "target")
+	addToggleRow(controls, "tracersEnabled", 42, "Enable Tracers", "Draw lines from a fixed start point to each player", 516)
+	divider(controls, "Div1", 16, 82, 484, 0.93)
+	label(controls, "StartLabel", "Start Position", 16, 90, 180, 17, 12, P.Text, true)
+	label(controls, "StartDesc", "Where the lines begin on your screen", 16, 107, 250, 14, 10, P.Muted, false)
+	V2.reg.segmentsByKey.tracerStart = makeSegmented(controls, 266, 92, 234, 30, {
+		{ value = "Center", label = "Center" },
+		{ value = "Bottom", label = "Bottom" },
+		{ value = "BottomLeft", label = "Bottom Left" },
+	}, state.tracerStart, function(value)
+		setState("tracerStart", value)
+	end, 10, "Segmented_tracerStart")
+	divider(controls, "Div2", 16, 130, 484, 0.93)
+	label(controls, "ThickLabel", "Line Thickness", 16, 138, 180, 17, 12, P.Text, true)
+	label(controls, "ThickDesc", "Width of every tracer line in pixels", 16, 155, 250, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.tracerThickness = makeStepper(controls, 324, 140, 176, 30, {
+		min = 1,
+		max = 6,
+		step = 1,
+		value = state.tracerThickness,
+		format = function(v)
+			return tostring(v) .. " px"
+		end,
+		onChange = function(value)
+			setState("tracerThickness", value)
+		end,
+		name = "Stepper_tracerThickness",
+	})
+	addToggleRow(controls, "tracerMaxRangeOnly", 178, "Max Range Only", "Respect the max display distance for tracers", 516)
+	addToggleRow(controls, "tracerFade", 212, "Fade With Distance", "Lines become fainter for far players", 516)
+
+	local colorCard = makeCard(body, "Card_TracerColor", 0, 272, 516, 214, "Tracer Color", "palette")
+	label(colorCard, "ColorLabel", "Line Color", 16, 43, 180, 17, 12, P.Text, true)
+	label(colorCard, "ColorDesc", "Applies to every tracer line", 16, 60, 220, 14, 10, P.Muted, false)
+	V2.reg.swatchesByKey.tracerColor = makeSwatches(colorCard, 304, 44, state.tracerColor, function(value)
+		setState("tracerColor", value)
+	end, "Swatches_tracerColor")
+
+	local previewFrame = frame(colorCard, "Preview", 16, 88, 484, 104, P.Dark, 10)
+	addStroke(previewFrame, P.Border, 0.9)
+	previewFrame.ClipsDescendants = true
+	label(previewFrame, "PreviewTag", "PREVIEW", 12, 8, 80, 12, 9, P.Faint, true)
+	frame(previewFrame, "GridH", 0, 52, 484, 1, P.Border, 0, 0.95)
+	frame(previewFrame, "GridV", 242, 0, 1, 104, P.Border, 0, 0.95)
+	V2.reg.tracerPreviewLine = frame(previewFrame, "Line", 0, 0, 10, state.tracerThickness, P.White, 0, 0, 0)
+	V2.reg.tracerPreviewLine.AnchorPoint = Vector2.new(0.5, 0.5)
+	V2.reg.tracerPreviewDot = frame(previewFrame, "EndDot", 0, 0, 7, 7, P.White, 3.5, 0, 0)
+	V2.reg.tracerPreviewDot.AnchorPoint = Vector2.new(0.5, 0.5)
+
+	local playersCard = makeCard(body, "Card_PlayerTracers", 528, 0, 380, 486, "Player Tracers", "target")
+	local countPill = frame(playersCard, "CountPill", 300, 10, 64, 22, P.White, 11, 0.84)
+	bindAccent(countPill, "BackgroundColor3")
+	V2.reg.tracerCountLabel = label(countPill, "Count", "0 / 0 on", 0, 0, 64, 22, 10, P.Text, true, CENTER)
+	label(playersCard, "Sub", "Turn tracers on or off for each player", 16, 33, 340, 14, 10, P.Muted, false)
+	V2.reg.tracerListFrame = new("ScrollingFrame", playersCard, {
+		Name = "TracerList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 54),
+		Size = UDim2.fromOffset(356, 420),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.35,
+		Active = true,
+		ClipsDescendants = true,
+	})
+	V2.reg.emptyTracers = label(playersCard, "EmptyTitle", "No other players found", 24, 224, 332, 20, 12, P.Subtext, true, CENTER)
+	V2.reg.emptyTracersHint = label(playersCard, "EmptyHint", "Each other player in the server gets a tracer switch here.", 24, 248, 332, 34, 10, P.Muted, false, CENTER)
+	V2.reg.emptyTracersHint.TextWrapped = true
+end
+
+-- ============================================================================
+-- Visuals page
+-- ============================================================================
+do
+	local _, body = createStandardPage("visuals", "Visuals", "Highlights, name tags and a live preview of your visual settings.")
+
+	local highlightCard = makeCard(body, "Card_Highlighting", 0, 0, 516, 214, "Player Highlighting", "palette")
+	addToggleRow(highlightCard, "highlightsEnabled", 42, "Enable Highlights", "Glowing Highlight object around each player", 516)
+	divider(highlightCard, "Div1", 16, 82, 484, 0.93)
+	label(highlightCard, "ColorLabel", "Highlight Color", 16, 90, 180, 17, 12, P.Text, true)
+	label(highlightCard, "ColorDesc", "Fill and outline color", 16, 107, 220, 14, 10, P.Muted, false)
+	V2.reg.swatchesByKey.highlightColor = makeSwatches(highlightCard, 304, 91, state.highlightColor, function(value)
+		setState("highlightColor", value)
+	end, "Swatches_highlightColor")
+	label(highlightCard, "TransLabel", "Fill Transparency", 16, 128, 180, 17, 12, P.Text, true)
+	label(highlightCard, "TransDesc", "0% solid fill, 90% nearly clear", 16, 145, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.highlightTransparency = makeStepper(highlightCard, 324, 130, 176, 30, {
+		min = 0,
+		max = 90,
+		step = 10,
+		value = state.highlightTransparency,
+		format = function(v)
+			return tostring(v) .. "%"
+		end,
+		onChange = function(value)
+			setState("highlightTransparency", value)
+		end,
+		name = "Stepper_highlightTransparency",
+	})
+	addToggleRow(highlightCard, "highlightOutline", 168, "Highlight Outline", "Bright edge around the highlight fill", 516)
+
+	local labelsCard = makeCard(body, "Card_WorldLabels", 0, 224, 516, 158, "World Labels", "tag")
+	addToggleRow(labelsCard, "nameTagsEnabled", 42, "Player Name Tags", "Show a name tag above each character", 516)
+	addToggleRow(labelsCard, "nameTagDistance", 76, "Distance Labels", "Add distance in studs under name tags", 516)
+	label(labelsCard, "ScaleLabel", "Label Scale", 16, 110, 180, 17, 12, P.Text, true)
+	label(labelsCard, "ScaleDesc", "Size of name tags in the world", 16, 127, 250, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.nameTagScale = makeStepper(labelsCard, 324, 112, 176, 30, {
+		min = 50,
+		max = 150,
+		step = 10,
+		value = state.nameTagScale,
+		format = function(v)
+			return tostring(v) .. "%"
+		end,
+		onChange = function(value)
+			setState("nameTagScale", value)
+		end,
+		name = "Stepper_nameTagScale",
+	})
+
+	local actionsCard = frame(body, "Card_QuickActions", 0, 392, 516, 94, P.Card, 14)
+	addStroke(actionsCard, P.Border, 0.92)
+	label(actionsCard, "SectionTag", "QUICK ACTIONS", 16, 11, 200, 14, 9, P.Muted, true)
+	makeButton(actionsCard, 16, 32, 234, 42, "Enable All Visuals", "primary", function()
+		enableAllVisuals(true)
+	end, "Button_enableAll")
+	makeButton(actionsCard, 266, 32, 234, 42, "Disable All Visuals", "secondary", function()
+		enableAllVisuals(false)
+	end, "Button_disableAll")
+
+	-- Live preview
+	local previewCard = makeCard(body, "Card_LivePreview", 528, 0, 380, 486, "Live Preview", "eye")
+	label(previewCard, "LiveTag", "Updates live", 380 - 16 - 96, 13, 96, 16, 10, P.Muted, false, RIGHT)
+
+	local view = frame(previewCard, "Viewport", 14, 44, 352, 286, P.Dark, 12)
+	addStroke(view, P.Border, 0.9)
+	view.ClipsDescendants = true
+	new("UIGradient", view, {
+		Color = colorPair(Color3.fromRGB(16, 22, 40), Color3.fromRGB(8, 10, 19)),
+		Rotation = 90,
+	})
+	for i = 1, 4 do
+		frame(view, "GridV_" .. i, i * 70, 0, 1, 286, P.Border, 0, 0.95)
+		frame(view, "GridH_" .. i, 0, i * 57, 352, 1, P.Border, 0, 0.95)
+	end
+
+	local glow = frame(view, "HighlightGlow", 100, 36, 152, 236, P.White, 20, 0.6)
+	local glowStroke = addStroke(glow, P.White, 0.2, 2)
+
+	local bodyColor = Color3.fromRGB(70, 84, 116)
+	V2.reg.preview.baseColor = bodyColor
+	V2.reg.preview.parts = {
+		frame(view, "Head", 156, 56, 40, 40, bodyColor, 12),
+		frame(view, "Torso", 144, 102, 64, 76, bodyColor, 9),
+		frame(view, "ArmL", 120, 104, 20, 72, bodyColor, 7),
+		frame(view, "ArmR", 212, 104, 20, 72, bodyColor, 7),
+		frame(view, "LegL", 146, 182, 28, 70, bodyColor, 8),
+		frame(view, "LegR", 178, 182, 28, 70, bodyColor, 8),
+	}
+	V2.reg.preview.glow = glow
+	V2.reg.preview.glowStroke = glowStroke
+
+	local boxFull = frame(view, "BoxFull", 108, 44, 136, 220, P.White, 0, 1)
+	V2.reg.preview.boxStroke = addStroke(boxFull, P.White, 0.05, 2)
+	V2.reg.preview.boxFull = boxFull
+	V2.reg.preview.corners = {}
+	for index = 1, 4 do
+		local right = index == 2 or index == 4
+		local bottom = index == 3 or index == 4
+		local cx = right and 228 or 108
+		local cy = bottom and 248 or 44
+		local corner = frame(view, "Corner_" .. index, cx, cy, 16, 16, P.White, 0, 1)
+		local hbar = frame(corner, "H", right and 2 or 0, bottom and 14 or 0, 14, 2, P.White, 0, 0, 0)
+		local vbar = frame(corner, "V", right and 14 or 0, bottom and 2 or 0, 2, 14, P.White, 0, 0, 0)
+		V2.reg.preview.corners[index] = { frame = corner, bars = { hbar, vbar } }
+	end
+
+	V2.reg.preview.name = label(view, "SampleName", "Nova", 66, 19, 220, 18, 12, P.White, true, CENTER)
+	V2.reg.preview.name.TextStrokeTransparency = 0.4
+	V2.reg.preview.name.TextStrokeColor3 = P.Black
+	V2.reg.preview.dist = label(view, "SampleDistance", "125 studs", 116, 266, 120, 16, 10, P.Subtext, false, CENTER)
+	V2.reg.preview.dist.TextStrokeTransparency = 0.4
+	V2.reg.preview.dist.TextStrokeColor3 = P.Black
+
+	local healthBg = frame(view, "HealthBg", 96, 44, 6, 220, Color3.fromRGB(8, 10, 16), 3, 0.12)
+	addStroke(healthBg, P.Border, 0.8)
+	local healthFill = new("Frame", healthBg, {
+		Name = "HealthFill",
+		BackgroundColor3 = P.Green,
+		BorderSizePixel = 0,
+		Active = false,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 0, 1, 0),
+		Size = UDim2.new(1, 0, 0.78, 0),
+	})
+	addCorner(healthFill, 3)
+	V2.reg.preview.healthBg = healthBg
+	V2.reg.preview.healthText = label(view, "HealthText", "78%", 14, 242, 64, 16, 10, P.Text, true, RIGHT)
+	V2.reg.preview.healthText.TextStrokeTransparency = 0.4
+	V2.reg.preview.healthText.TextStrokeColor3 = P.Black
+
+	local summaryKeys = { "espEnabled", "highlightsEnabled", "nameTagsEnabled", "tracersEnabled" }
+	local summaryTitles = { "ESP Overlay", "Player Highlights", "Name Tags", "Tracer Lines" }
+	V2.reg.preview.summaryKeys = summaryKeys
+	for index = 1, 4 do
+		local sy = 346 + (index - 1) * 30
+		label(previewCard, "SummaryTitle_" .. index, summaryTitles[index], 18, sy, 190, 22, 11, P.Subtext, false)
+		V2.reg.preview.summaryLabels[index] = label(previewCard, "SummaryValue_" .. index, "Hidden", 222, sy, 140, 22, 11, P.Muted, true, RIGHT)
+	end
+end
+
+-- ============================================================================
+-- Players page (live inspector, clipboard copy and camera watch)
+-- ============================================================================
+do
+	local _, body = createStandardPage("players", "Players", "Live details for every other player, with clipboard copy and camera watch.")
+
+	local card = makeCard(body, "Card_Inspector", 0, 0, 516, 486, "Player Inspector", "users")
+	local avatar = frame(card, "Avatar", 16, 44, 64, 64, P.White, 14)
+	addGradient(avatar, "hero", 35)
+	V2.inspector.initial = label(avatar, "Initial", "?", 0, 0, 64, 64, 26, P.White, true, CENTER)
+	V2.inspector.name = label(card, "DisplayName", "No player selected", 92, 44, 310, 24, 16, P.Text, true)
+	V2.inspector.name.TextTruncate = Enum.TextTruncate.AtEnd
+	V2.inspector.sub = label(card, "Sub", "Pick a player from the list", 92, 70, 310, 16, 11, P.Muted, false)
+	V2.inspector.sub.TextTruncate = Enum.TextTruncate.AtEnd
+	V2.inspector.status = label(card, "Status", "Idle", 414, 46, 86, 24, 11, P.Subtext, true, CENTER)
+	divider(card, "DivTop", 16, 120, 484, 0.93)
+
+	local fieldDefs = {
+		{ key = "userId", titleText = "User ID", x = 16, y = 132, width = 220 },
+		{ key = "team", titleText = "Team", x = 262, y = 132, width = 238 },
+		{ key = "health", titleText = "Health", x = 16, y = 180, width = 220 },
+		{ key = "distance", titleText = "Distance", x = 262, y = 180, width = 238 },
+		{ key = "position", titleText = "Position", x = 16, y = 228, width = 220 },
+		{ key = "walkSpeed", titleText = "Walk Speed", x = 262, y = 228, width = 238 },
+	}
+	for _, def in ipairs(fieldDefs) do
+		label(card, "FieldTitle_" .. def.key, def.titleText, def.x, def.y, def.width, 14, 10, P.Muted, false)
+		local fieldValue = label(card, "FieldValue_" .. def.key, "--", def.x, def.y + 15, def.width, 18, 13, P.Text, true)
+		fieldValue.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.inspector.fields[def.key] = fieldValue
+	end
+	divider(card, "DivBottom", 16, 286, 484, 0.93)
+	label(card, "ActionsTag", "ACTIONS", 16, 294, 200, 14, 9, P.Muted, true)
+
+	makeButton(card, 16, 312, 234, 40, "Copy Username", "secondary", function()
+		local target = V2.inspectedPlayer()
+		if target then
+			V2.copyToClipboard(target.Name, "Username")
+		end
+	end, "Button_copyUsername")
+	makeButton(card, 266, 312, 234, 40, "Copy User ID", "secondary", function()
+		local target = V2.inspectedPlayer()
+		if target then
+			V2.copyToClipboard(tostring(target.UserId), "User ID")
+		end
+	end, "Button_copyUserId")
+	V2.watchButton = makeButton(card, 16, 360, 234, 40, "Watch Player", "primary", function()
+		local target = V2.inspectedPlayer()
+		if not target then
+			return
+		end
+		if V2.watch and V2.watch.userId == target.UserId then
+			V2.stopWatching(false)
+		else
+			V2.startWatching(target)
+		end
+	end, "Button_watch")
+	makeButton(card, 266, 360, 234, 40, "Copy Info", "secondary", function()
+		local target = V2.inspectedPlayer()
+		if target then
+			V2.copyToClipboard(V2.inspectorInfoText(target), "Player info")
+		end
+	end, "Button_copyInfo")
+	V2.inspector.hint = label(card, "Hint", "", 16, 414, 484, 40, 10, P.Muted, false)
+	V2.inspector.hint.TextWrapped = true
+
+	local listCard = makeCard(body, "Card_PlayerList", 528, 0, 380, 486, "Player List", "person")
+	local countPill = frame(listCard, "CountPill", 320, 10, 44, 22, P.White, 11, 0.84)
+	bindAccent(countPill, "BackgroundColor3")
+	V2.inspectCount = label(countPill, "Count", "0", 0, 0, 44, 22, 10, P.Text, true, CENTER)
+	label(listCard, "Sub", "Tap a player to inspect them", 16, 33, 340, 14, 10, P.Muted, false)
+	V2.inspectList = new("ScrollingFrame", listCard, {
+		Name = "InspectList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 54),
+		Size = UDim2.fromOffset(356, 420),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.35,
+		Active = true,
+		ClipsDescendants = true,
+	})
+	V2.emptyInspect = label(listCard, "EmptyTitle", "No other players found", 24, 224, 332, 20, 12, P.Subtext, true, CENTER)
+	V2.emptyInspectHint = label(listCard, "EmptyHint", "Other players in the server appear here.", 24, 248, 332, 34, 10, P.Muted, false, CENTER)
+	V2.emptyInspectHint.TextWrapped = true
+end
+
+-- ============================================================================
+-- World page (client-side lighting, clock, field of view and fog)
+-- ============================================================================
+do
+	local _, body = createStandardPage("world", "World", "Client-side lighting, clock, field of view and fog. Only your screen changes.")
+
+	local lightingCard = makeCard(body, "Card_Lighting", 0, 0, 516, 258, "Lighting", "globe")
+	addToggleRow(lightingCard, "worldFullbright", 42, "Fullbright", "Bright ambient light everywhere and no shadows", 516)
+	divider(lightingCard, "Div1", 16, 80, 484, 0.93)
+	addToggleRow(lightingCard, "worldClockEnabled", 88, "Clock Override", "Set your local time of day", 516)
+	label(lightingCard, "ClockLabel", "Clock Time", 16, 126, 240, 17, 12, P.Text, true)
+	label(lightingCard, "ClockDesc", "Hour of the day, 0 to 24", 16, 143, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldClockTime = makeStepper(lightingCard, 324, 128, 176, 30, {
+		min = 0,
+		max = 24,
+		step = 1,
+		value = state.worldClockTime,
+		format = function(v)
+			return string.format("%02d:00", v)
+		end,
+		onChange = function(value)
+			setState("worldClockTime", value)
+		end,
+		name = "Stepper_worldClockTime",
+	})
+	divider(lightingCard, "Div2", 16, 168, 484, 0.93)
+	addToggleRow(lightingCard, "worldFovEnabled", 176, "Field of View Override", "Change how wide your camera sees", 516)
+	label(lightingCard, "FovLabel", "Field of View", 16, 214, 240, 17, 12, P.Text, true)
+	label(lightingCard, "FovDesc", "Degrees, 60 to 120", 16, 231, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldFov = makeStepper(lightingCard, 324, 216, 176, 30, {
+		min = 60,
+		max = 120,
+		step = 5,
+		value = state.worldFov,
+		format = function(v)
+			return tostring(v) .. "\u{00B0}"
+		end,
+		onChange = function(value)
+			setState("worldFov", value)
+		end,
+		name = "Stepper_worldFov",
+	})
+
+	local fogCard = makeCard(body, "Card_Fog", 0, 268, 516, 218, "Fog", "eye")
+	addToggleRow(fogCard, "worldFogEnabled", 42, "Fog Override", "Control how far you can see through fog", 516)
+	divider(fogCard, "Div1", 16, 80, 484, 0.93)
+	label(fogCard, "StartLabel", "Fog Start", 16, 90, 240, 17, 12, P.Text, true)
+	label(fogCard, "StartDesc", "Distance where fog begins", 16, 107, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldFogStart = makeStepper(fogCard, 324, 92, 176, 30, {
+		min = 0,
+		max = 1000,
+		step = 50,
+		value = state.worldFogStart,
+		format = function(v)
+			return tostring(v) .. " studs"
+		end,
+		onChange = function(value)
+			setState("worldFogStart", value)
+		end,
+		name = "Stepper_worldFogStart",
+	})
+	label(fogCard, "EndLabel", "Fog End", 16, 132, 240, 17, 12, P.Text, true)
+	label(fogCard, "EndDesc", "Distance where fog hides everything", 16, 149, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldFogEnd = makeStepper(fogCard, 324, 134, 176, 30, {
+		min = 100,
+		max = 5000,
+		step = 100,
+		value = state.worldFogEnd,
+		format = function(v)
+			return tostring(v) .. " studs"
+		end,
+		onChange = function(value)
+			setState("worldFogEnd", value)
+		end,
+		name = "Stepper_worldFogEnd",
+	})
+	label(fogCard, "Hint", "Fog End is always applied at least 100 studs after Fog Start.", 16, 174, 484, 16, 10, P.Muted, false)
+
+	local statusCard = makeCard(body, "Card_WorldStatus", 528, 0, 380, 486, "World Overrides", "globe")
+	label(statusCard, "Sub", "Live values on your client", 16, 33, 340, 14, 10, P.Muted, false)
+	local rowDefs = {
+		{ key = "fullbright", titleText = "Fullbright" },
+		{ key = "clock", titleText = "Clock Time" },
+		{ key = "fov", titleText = "Field of View" },
+		{ key = "fog", titleText = "Fog Range" },
+	}
+	for index, def in ipairs(rowDefs) do
+		local ry = 56 + (index - 1) * 46
+		local tile = frame(statusCard, "WorldRow_" .. def.key, 16, ry, 348, 40, P.Row, 9)
+		addStroke(tile, P.Border, 0.94)
+		label(tile, "Title", def.titleText, 12, 11, 160, 18, 11, P.Subtext, false)
+		local value = label(tile, "Value", "Off", 170, 11, 166, 18, 11, P.Text, true, RIGHT)
+		V2.worldUi[def.key] = { value = value }
+	end
+	divider(statusCard, "Div1", 16, 248, 348, 0.93)
+	label(statusCard, "HowTag", "HOW IT WORKS", 16, 260, 200, 14, 9, P.Muted, true)
+	local howText = label(statusCard, "HowText", "World tweaks change Lighting and your camera on this client only. The server and other players are not affected. Turn an override off or close XTRAA to put the original values back.", 16, 278, 348, 96, 10, P.Muted, false)
+	howText.TextWrapped = true
+	makeButton(statusCard, 16, 388, 348, 42, "Restore World Defaults", "secondary", function()
+		for _, key in ipairs({ "worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled" }) do
+			setState(key, false)
+		end
+		V2.applyWorld()
+		V2.refreshWorldUi()
+		notify("World overrides restored.", theme.Accent2)
+	end, "Button_restoreWorld")
+	label(statusCard, "Hint", "Overrides re-apply when the game changes the lighting.", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+-- ============================================================================
+-- Interface page (scale, motion, themes and window preferences)
+-- ============================================================================
+do
+	local _, body = createStandardPage("interface", "Interface", "UI scale, animations, themes and window preferences.")
+
+	local interfaceCard = makeCard(body, "Card_Interface", 0, 0, 516, 142, "Interface", "sliders")
+	label(interfaceCard, "ScaleLabel", "UI Scale", 16, 44, 180, 17, 12, P.Text, true)
+	label(interfaceCard, "ScaleDesc", "Scale of the XTRAA window (auto-fits small screens)", 16, 61, 280, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.uiScale = makeStepper(interfaceCard, 324, 46, 176, 30, {
+		min = 70,
+		max = 130,
+		step = 5,
+		value = state.uiScale,
+		format = function(v)
+			return tostring(v) .. "%"
+		end,
+		onChange = function(value)
+			setState("uiScale", value)
+		end,
+		name = "Stepper_uiScale",
+	})
+	divider(interfaceCard, "Div1", 16, 84, 484, 0.93)
+	addToggleRow(interfaceCard, "animations", 92, "Animations", "Smooth transitions, fades and loading effects", 516)
+
+	local themeCard = makeCard(body, "Card_Theme", 0, 152, 516, 160, "Theme", "palette")
+	V2.reg.themeNameLabel = label(themeCard, "ThemeCurrent", theme.Name, 516 - 16 - 150, 13, 150, 16, 10, P.Muted, false, RIGHT)
+	for index, themeKey in ipairs(THEME_ORDER) do
+		local definition = THEMES[themeKey]
+		local column = (index - 1) % 2
+		local row = math.floor((index - 1) / 2)
+		local bx = 16 + column * 248
+		local by = 44 + row * 52
+		local button = new("TextButton", themeCard, {
+			Name = "Theme_" .. themeKey,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			Position = UDim2.fromOffset(bx, by),
+			Size = UDim2.fromOffset(236, 44),
+		})
+		addCorner(button, 10)
+		local stroke = addStroke(button, P.Border, 0.9)
+		frame(button, "Dot1", 12, 17, 10, 10, hexColor(definition.Accent), 5)
+		frame(button, "Dot2", 26, 17, 10, 10, hexColor(definition.Accent2), 5)
+		local nameLabel = label(button, "Name", definition.Name, 46, 5, 140, 17, 12, P.Text, true)
+		label(button, "Desc", definition.Desc, 46, 22, 140, 14, 10, P.Muted, false)
+		local check = frame(button, "Selected", 212, 18, 8, 8, P.White, 4, 1)
+		bindAccent(check, "BackgroundColor3")
+		V2.reg.themeButtons[themeKey] = { button = button, stroke = stroke, check = check, name = nameLabel }
+		button.Activated:Connect(function()
+			if not destroyed then
+				setState("theme", themeKey)
+			end
+		end)
+		button.MouseEnter:Connect(function()
+			if not destroyed and state.theme ~= themeKey then
+				animate(button, 0.12, { BackgroundColor3 = P.TileHover })
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			if not destroyed and state.theme ~= themeKey then
+				animate(button, 0.12, { BackgroundColor3 = P.Tile })
+			end
+		end)
+	end
+
+	local windowCard = makeCard(body, "Card_WindowPreferences", 0, 322, 516, 164, "Window Preferences", "window")
+	addToggleRow(windowCard, "startMinimized", 40, "Start Minimized", "Open in the compact title bar after loading", 516)
+	addToggleRow(windowCard, "welcomeToast", 74, "Welcome Message", "Show a toast when loading finishes", 516)
+	divider(windowCard, "Div1", 16, 112, 484, 0.93)
+	label(windowCard, "PositionLabel", "Window Position", 16, 126, 200, 18, 11, P.Subtext, true)
+	makeButton(windowCard, 300, 118, 200, 32, "Reset Position", "secondary", function()
+		if V2.maximized then
+			V2.setMaximized(false, true)
+		end
+		windowOffset = Vector2.new(0, 0)
+		updateLayout()
+		notify("Window position reset.", theme.Accent2)
+	end, "Button_resetPosition")
+
+	local aboutCard = makeCard(body, "Card_About", 528, 0, 380, 486, nil)
+	makeLogoX(aboutCard, 68, 156, 20, "AboutLogo")
+	local aboutName = label(aboutCard, "AboutName", CONFIG.Name .. " " .. CONFIG.Tag, 40, 94, 300, 32, 23, P.White, true, CENTER)
+	aboutName.Font = FONT_BLACK
+	addGradient(aboutName, "duo", 0)
+	label(aboutCard, "AboutSub", CONFIG.Edition .. "  \u{2022}  Client Visualization Suite", 40, 126, 300, 16, 10, P.Gold, true, CENTER)
+	local aboutText = label(aboutCard, "AboutText", "A client-side visual suite built for the Xeno executor. Track players with ESP, tracers and highlights, inspect players and tweak world lighting. Everything runs on your client only.", 34, 150, 312, 70, 11, P.Subtext, false, CENTER)
+	aboutText.TextWrapped = true
+	divider(aboutCard, "Div1", 24, 224, 332, 0.93)
+	local aboutRows = {
+		{ key = "version", titleText = "Version", value = "v" .. CONFIG.Version },
+		{ key = "theme", titleText = "Theme", value = THEMES[state.theme] and THEMES[state.theme].Name or "Christmas" },
+		{ key = "scale", titleText = "UI Scale", value = state.uiScale .. "%" },
+		{ key = "shortcut", titleText = "Show / Hide", value = keyLabel(CONFIG.ToggleKey) },
+		{ key = "move", titleText = "Move Window", value = "Drag header" },
+	}
+	for index, def in ipairs(aboutRows) do
+		local ry = 236 + (index - 1) * 28
+		label(aboutCard, "RowLabel_" .. index, def.titleText, 24, ry, 140, 22, 11, P.Muted, false)
+		V2.reg.aboutValues[def.key] = label(aboutCard, "RowValue_" .. index, def.value, 190, ry, 166, 22, 11, P.Text, true, RIGHT)
+		if index < #aboutRows then
+			divider(aboutCard, "RowLine_" .. index, 24, ry + 24, 332, 0.95)
+		end
+	end
+	makeButton(aboutCard, 90, 404, 200, 42, "Close XTRAA", "danger", function()
+		destroy()
+	end, "Button_closeApp")
+	label(aboutCard, "AboutHint", "Run the script again in Xeno to reopen XTRAA.", 40, 456, 300, 16, 10, P.Muted, false, CENTER)
+end
+
+-- ============================================================================
+-- Settings page (configuration and session details)
+-- ============================================================================
+do
+	local _, body = createStandardPage("settings", "Settings", "Save or reset preferences and check the executor environment.")
+
+	local configCard = makeCard(body, "Card_Configuration", 0, 0, 516, 214, "Configuration", "save")
+	V2.reg.saveStatusLabel = label(configCard, "SaveStatus", "All changes saved.", 16, 42, 484, 16, 10, P.Green, false)
+	makeButton(configCard, 16, 68, 236, 40, "Save Settings", "primary", function()
+		saveSettings(false)
+	end, "Button_save")
+	makeButton(configCard, 264, 68, 236, 40, "Reset Settings", "danger", function()
+		resetSettings()
+	end, "Button_reset")
+	makeButton(configCard, 16, 116, 236, 36, "Copy Config", "secondary", function()
+		V2.copyToClipboard(serializeState(), "Config")
+	end, "Button_copyConfig")
+	makeButton(configCard, 264, 116, 236, 36, "Copy Session Info", "secondary", function()
+		V2.copyToClipboard(V2.sessionSummaryText(), "Session info")
+	end, "Button_copySession")
+	local infoText = label(configCard, "Info", "Save writes " .. CONFIG.ConfigFile .. " in the Xeno workspace folder when writefile is available. Without file access, settings last for this session only.", 16, 160, 484, 42, 10, P.Muted, false)
+	infoText.TextWrapped = true
+
+	local keysCard = makeCard(body, "Card_Keybinds", 0, 224, 516, 262, "Controls & API", "info")
+	local keyRows = {
+		{ key = "Right Shift", value = "Show or hide the window" },
+		{ key = "Header drag", value = "Move the window" },
+		{ key = "- button", value = "Collapse into the floating bar" },
+		{ key = "Floating bar", value = "Click to restore, drag to move" },
+		{ key = "Square button", value = "Maximize or restore the window" },
+		{ key = "x button", value = "Close XTRAA and stop all visuals" },
+		{ key = "Console API", value = "getgenv().XTRAA" },
+	}
+	for index, def in ipairs(keyRows) do
+		local ry = 41 + (index - 1) * 31
+		local tile = frame(keysCard, "KeyRow_" .. index, 12, ry, 492, 28, P.Row, 9)
+		addStroke(tile, P.Border, 0.92)
+		label(tile, "Key", def.key, 12, 5, 160, 18, 10, P.Text, true)
+		label(tile, "Value", def.value, 180, 5, 300, 18, 10, P.Subtext, false, RIGHT)
+	end
+
+	local sessionCard = makeCard(body, "Card_Session", 528, 0, 380, 486, "Session", "info")
+	local sessionRows = {
+		{ key = "apis", titleText = "Executor APIs" },
+		{ key = "parent", titleText = "GUI Parent" },
+		{ key = "config", titleText = "Config File" },
+		{ key = "saveMode", titleText = "Save Mode" },
+		{ key = "loadTime", titleText = "Loading Time" },
+		{ key = "api", titleText = "Console API" },
+	}
+	for index, def in ipairs(sessionRows) do
+		local ry = 46 + (index - 1) * 44
+		local tile = frame(sessionCard, "SessionRow_" .. def.key, 14, ry, 352, 40, P.Row, 9)
+		addStroke(tile, P.Border, 0.94)
+		label(tile, "Title", def.titleText, 12, 11, 120, 18, 10, P.Muted, false)
+		V2.sessionValues[def.key] = label(tile, "Value", "--", 128, 11, 212, 18, 11, P.Text, true, RIGHT)
+	end
+	divider(sessionCard, "Div1", 16, 322, 348, 0.93)
+	local sessionText = label(sessionCard, "SessionText", "This list shows what the executor exposes right now. Re-run the script after switching executors to refresh it.", 16, 336, 348, 70, 10, P.Muted, false)
+	sessionText.TextWrapped = true
+	label(sessionCard, "Build", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2022}  " .. CONFIG.Edition .. "  \u{2022}  v" .. CONFIG.Version, 16, 442, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+building = false
+print("[XTRAA] Window built. Starting the loading screen.")
+
+-- ============================================================================
+-- Runtime section (own closure: keeps the main chunk under the 200-local limit)
+-- Loading hand-off, layout, visuals, render loop, console API and startup.
+-- ============================================================================
+local function runRuntime()
+
+-- ============================================================================
+-- Loading hand-off: show the window once the loading bar is full
+-- ============================================================================
+local loadedSeconds = 0
+local updateFps
+local refreshBotCharacters
+
+revealApp = function()
+	SHELL.holder.Visible = guiVisible
+end
+
+finishLoading = function()
+	if not loadingActive then
+		return
+	end
+	loadingActive = false
+	loaded = true
+	loadedSeconds = 0
+
+	revealApp()
+	if state.animations and LOADING.fadeOut then
+		-- Quick fade to dark, then show the window with a soft pop-in.
+		LOADING.fadeOut()
+		SHELL.scale.Scale = effectiveScale * 0.94
+		task.delay(0.26, function()
+			if destroyed then
+				return
+			end
+			LOADING.screen.Visible = false
+			animate(SHELL.scale, 0.24, { Scale = effectiveScale })
+		end)
+	else
+		LOADING.screen.Visible = false
+	end
+	pcall(print, "[XTRAA] Loaded. Press " .. keyLabel(CONFIG.ToggleKey) .. " to show or hide the window.")
+
+	refreshStatusUi()
+	refreshPreview()
+	refreshTracerPreview()
+	refreshPlayerLists(true)
+	refreshBotCharacters()
+	if updateFps then
+		updateFps(60)
+	end
+	if state.welcomeToast then
+		task.delay(state.animations and 0.6 or 0.05, function()
+			if not destroyed then
+				notify(CONFIG.Name .. " " .. CONFIG.Tag .. " loaded.", theme.Accent2)
+			end
+		end)
+	end
+end
+
+-- ============================================================================
+-- Layout: window scale, clamping, minimise, visibility, dragging, keybind
+-- ============================================================================
+local function applyWindowPosition()
+	SHELL.holder.Position = UDim2.new(0.5, windowOffset.X, 0.5, windowOffset.Y)
+end
+
+local function clampOffset(offset)
+	local viewport = screenGui.AbsoluteSize
+	if viewport.X <= 0 or viewport.Y <= 0 then
+		return Vector2.new(0, 0)
+	end
+	local halfW = (minimized and MINI_W or W) * effectiveScale * 0.5
+	local halfH = currentHeight * effectiveScale * 0.5
+	local maxX = math.max(0, viewport.X * 0.5 - halfW - CONFIG.ScreenEdge)
+	local maxY = math.max(0, viewport.Y * 0.5 - halfH - CONFIG.ScreenEdge)
+	return Vector2.new(math.clamp(offset.X, -maxX, maxX), math.clamp(offset.Y, -maxY, maxY))
+end
+
+local function setMinimized(value, silent)
+	if destroyed then
+		return
+	end
+	value = value == true
+	if value and V2.maximized then
+		V2.setMaximized(false, true)
+	end
+	if minimized == value then
+		return
+	end
+	V2.finishDrag()
+	V2.finishMiniDrag()
+	minimized = value
+	V2.minimized = value
+	currentHeight = minimized and MINI_H or H
+	SHELL.body.Visible = not minimized
+	SHELL.minimize.Text = minimized and "+" or "-"
+	updateLayout()
+	if minimized then
+		-- Pop the small floating bar in.
+		if state.animations then
+			SHELL.miniScale.Scale = 0.7
+			SHELL.mini.BackgroundTransparency = 1
+			animate(SHELL.miniScale, 0.24, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			animate(SHELL.mini, 0.2, { BackgroundTransparency = 0.03 })
+		else
+			SHELL.miniScale.Scale = 1
+			SHELL.mini.BackgroundTransparency = 0.03
+		end
+	elseif state.animations then
+		-- Soft pop when the full window returns.
+		SHELL.scale.Scale = effectiveScale * 0.92
+		animate(SHELL.scale, 0.2, { Scale = effectiveScale })
+	end
+	if not silent and not minimized then
+		notify("Window restored.", theme.Accent2)
+	end
+end
+
+updateLayout = function()
+	local viewport = screenGui.AbsoluteSize
+	if viewport.X <= 0 or viewport.Y <= 0 then
+		return
+	end
+
+	local loadFit = math.min((viewport.X - 28) / 640, (viewport.Y - 28) / 380)
+	LOADING.scale.Scale = math.clamp(loadFit, 0.3, 1.12)
+
+	if minimized and not V2.maximized then
+		-- The window is collapsed into the small floating bar.
+		local miniFit = math.min((viewport.X - 20) / MINI_W, (viewport.Y - 20) / MINI_H)
+		local wantedMini = state.uiScale / 100
+		effectiveScale = math.max(0.2, math.min(miniFit * wantedMini, 1.15))
+		SHELL.scale.Scale = effectiveScale
+		SHELL.holder.Size = UDim2.fromOffset(MINI_W, MINI_H)
+		SHELL.root.Visible = false
+		SHELL.shadow.Visible = false
+		SHELL.mini.Visible = true
+		V2.snowW = W
+		V2.snowH = H
+		windowOffset = clampOffset(windowOffset)
+		applyWindowPosition()
+		return
+	end
+
+	if V2.maximized then
+		-- Fill the whole screen: use the largest scale where the 1160x680 layout fits, stretch
+		-- the shell to the viewport and centre the fixed-size content in the spare space.
+		local maxScale = math.max(0.2, math.min(viewport.X / W, viewport.Y / H))
+		effectiveScale = maxScale
+		SHELL.scale.Scale = effectiveScale
+		local logicalW = viewport.X / effectiveScale
+		local logicalH = viewport.Y / effectiveScale
+		SHELL.holder.Size = UDim2.fromOffset(logicalW, logicalH)
+		SHELL.holder.Position = UDim2.fromOffset(viewport.X * 0.5, viewport.Y * 0.5)
+		SHELL.root.Visible = true
+		SHELL.shadow.Visible = false
+		SHELL.mini.Visible = false
+		V2.snowW = logicalW
+		V2.snowH = logicalH
+		V2.windowCorner.CornerRadius = UDim.new(0, 0)
+		SHELL.content.Position = UDim2.fromOffset(238 + (logicalW - W) * 0.5, 10 + (logicalH - H) * 0.5)
+		return
+	end
+
+	SHELL.root.Visible = true
+	SHELL.shadow.Visible = true
+	SHELL.mini.Visible = false
+	V2.snowW = W
+	V2.snowH = H
+	V2.windowCorner.CornerRadius = UDim.new(0, 20)
+	SHELL.content.Position = UDim2.fromOffset(238, 10)
+
+	local fit = math.min((viewport.X - 20) / W, (viewport.Y - 20) / currentHeight)
+	local wanted = state.uiScale / 100
+
+	effectiveScale = math.max(0.2, math.min(fit, wanted))
+	SHELL.scale.Scale = effectiveScale
+	SHELL.holder.Size = UDim2.fromOffset(W, currentHeight)
+	windowOffset = clampOffset(windowOffset)
+	applyWindowPosition()
+end
+
+V2.setMaximized = function(value, silent)
+	if destroyed then
+		return
+	end
+	value = value == true
+	if V2.maximized == value then
+		return
+	end
+	if value and minimized then
+		setMinimized(false, true)
+	end
+	V2.maximized = value
+	SHELL.maximize.Text = V2.maximized and "\u{25A3}" or "\u{25A1}"
+	if V2.maximized and not minimized then
+		V2.finishDrag()
+	end
+	updateLayout()
+	if not silent then
+		notify(V2.maximized and "Window maximized." or "Window restored.", theme.Accent2)
+	end
+end
+
+track(SHELL.maximize.Activated:Connect(function()
+	if not destroyed then
+		V2.setMaximized(not V2.maximized)
+	end
+end))
+
+track(SHELL.minimize.Activated:Connect(function()
+	if not destroyed then
+		setMinimized(not minimized)
+	end
+end))
+
+local function setGuiVisible(value)
+	guiVisible = value == true
+	if loaded then
+		SHELL.holder.Visible = guiVisible
+	end
+end
+
+local function toggleGuiVisibility()
+	if destroyed or not loaded then
+		return
+	end
+	setGuiVisible(not guiVisible)
+end
+
+-- Header button hover ----------------------------------------------------------
+local function bindHeaderButton(button, hoverBackground, hoverTextColor)
+	local normalTextColor = button.TextColor3
+	button.MouseEnter:Connect(function()
+		if destroyed then
+			return
+		end
+		animate(button, 0.12, {
+			BackgroundColor3 = hoverBackground,
+			BackgroundTransparency = 0,
+			TextColor3 = hoverTextColor,
+		})
+	end)
+	button.MouseLeave:Connect(function()
+		if destroyed then
+			return
+		end
+		animate(button, 0.12, {
+			BackgroundTransparency = 1,
+			TextColor3 = normalTextColor,
+		})
+	end)
+end
+
+bindHeaderButton(SHELL.maximize, P.TileHover, P.Text)
+bindHeaderButton(SHELL.minimize, P.TileHover, P.Text)
+bindHeaderButton(SHELL.close, Color3.fromRGB(126, 26, 44), P.RoseText)
+
+track(SHELL.close.Activated:Connect(function()
+	if not destroyed then
+		destroy()
+	end
+end))
+
+-- Dragging (mouse and touch) ---------------------------------------------------
+-- The full window drags by its header. The minimized bar drags from anywhere on the bar.
+-- Both drags share one mouse/touch move handler, and only one drag can be active at a time.
+local dragging = false
+local dragInput = nil
+local dragConnection = nil
+local dragStartPointer = Vector2.new(0, 0)
+local dragStartOffset = Vector2.new(0, 0)
+
+V2.finishDrag = function()
+	dragging = false
+	dragInput = nil
+	if dragConnection then
+		dragConnection:Disconnect()
+		dragConnection = nil
+	end
+end
+
+local function updateDrag(pointerPosition)
+	if not dragging then
+		return
+	end
+	local delta = pointerPosition - dragStartPointer
+	windowOffset = clampOffset(dragStartOffset + Vector2.new(delta.X, delta.Y))
+	applyWindowPosition()
+end
+
+-- Minimized bar drag state. A press on the bar starts a press; moving more than
+-- CLICK_SLOP pixels turns it into a move. Releasing without moving restores the window.
+local CLICK_SLOP = 6
+V2.miniDrag = { active = false, input = nil, conn = nil, moved = false }
+
+V2.finishMiniDrag = function()
+	local drag = V2.miniDrag
+	drag.active = false
+	drag.input = nil
+	if drag.conn then
+		drag.conn:Disconnect()
+		drag.conn = nil
+	end
+end
+
+local function updateMiniDrag(pointerPosition)
+	local drag = V2.miniDrag
+	if not drag.active then
+		return
+	end
+	if not drag.moved then
+		local delta = pointerPosition - drag.startPointer
+		if math.abs(delta.X) <= CLICK_SLOP and math.abs(delta.Y) <= CLICK_SLOP then
+			return
+		end
+		-- The press became a drag. Move from this point, so the bar does not jump by
+		-- the first few pixels of movement.
+		drag.moved = true
+		drag.startPointer = pointerPosition
+		drag.startOffset = windowOffset
+		return
+	end
+	local delta = pointerPosition - drag.startPointer
+	windowOffset = clampOffset(drag.startOffset + Vector2.new(delta.X, delta.Y))
+	applyWindowPosition()
+end
+
+local function endMiniDrag(inputState)
+	local drag = V2.miniDrag
+	if not drag.active then
+		return
+	end
+	local wasMoved = drag.moved
+	V2.finishMiniDrag()
+	if inputState == Enum.UserInputState.End and not wasMoved and minimized and not destroyed then
+		setMinimized(false)
+	end
+end
+
+track(SHELL.drag.InputBegan:Connect(function(input)
+	if destroyed or V2.maximized then
+		return
+	end
+	local inputType = input.UserInputType
+	if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	V2.finishMiniDrag()
+	if dragConnection then
+		dragConnection:Disconnect()
+		dragConnection = nil
+	end
+	dragging = true
+	dragInput = input
+	dragStartPointer = input.Position
+	dragStartOffset = windowOffset
+
+	local thisInput = input
+	dragConnection = thisInput.Changed:Connect(function()
+		if not dragging or dragInput ~= thisInput then
+			return
+		end
+		local inputState = thisInput.UserInputState
+		if inputState == Enum.UserInputState.End or inputState == Enum.UserInputState.Cancel then
+			V2.finishDrag()
+		end
+	end)
+end))
+
+track(SHELL.mini.InputBegan:Connect(function(input)
+	if destroyed or not minimized then
+		return
+	end
+	local inputType = input.UserInputType
+	if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	V2.finishDrag()
+	V2.finishMiniDrag()
+	local drag = V2.miniDrag
+	drag.active = true
+	drag.input = input
+	drag.moved = false
+	drag.startPointer = input.Position
+	drag.startOffset = windowOffset
+	local thisInput = input
+	drag.conn = thisInput.Changed:Connect(function()
+		if not drag.active or drag.input ~= thisInput then
+			return
+		end
+		local inputState = thisInput.UserInputState
+		if inputState == Enum.UserInputState.End or inputState == Enum.UserInputState.Cancel then
+			endMiniDrag(inputState)
+		end
+	end)
+end))
+
+track(UserInputService.InputChanged:Connect(function(input)
+	if destroyed then
+		return
+	end
+	local inputType = input.UserInputType
+	-- A drag follows MouseMovement only when it started with the left mouse button, and
+	-- follows touch movement only from the touch that started the drag.
+	if dragging then
+		if dragInput.UserInputType == Enum.UserInputType.MouseButton1 and inputType == Enum.UserInputType.MouseMovement then
+			updateDrag(input.Position)
+		elseif inputType == Enum.UserInputType.Touch and input == dragInput then
+			updateDrag(input.Position)
+		end
+	end
+	local miniDrag = V2.miniDrag
+	if miniDrag.active then
+		if miniDrag.input.UserInputType == Enum.UserInputType.MouseButton1 and inputType == Enum.UserInputType.MouseMovement then
+			updateMiniDrag(input.Position)
+		elseif inputType == Enum.UserInputType.Touch and input == miniDrag.input then
+			updateMiniDrag(input.Position)
+		end
+	end
+end))
+
+track(UserInputService.InputEnded:Connect(function(input)
+	if dragging and input == dragInput then
+		V2.finishDrag()
+	end
+	if V2.miniDrag.active and input == V2.miniDrag.input then
+		endMiniDrag(input.UserInputState)
+	end
+end))
+
+track(UserInputService.WindowFocusReleased:Connect(function()
+	if dragging then
+		V2.finishDrag()
+	end
+	if V2.miniDrag.active then
+		V2.finishMiniDrag()
+	end
+end))
+
+-- Right Shift show / hide --------------------------------------------------------
+track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if destroyed or gameProcessed or not loaded then
+		return
+	end
+	if input.KeyCode == CONFIG.ToggleKey then
+		toggleGuiVisibility()
+	end
+end))
+
+track(screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	updateLayout()
+end))
+-- ============================================================================
+-- World overrides: client-side Lighting and camera tweaks
+-- ============================================================================
+-- Each override owns only its own properties. The current values are saved when the override
+-- turns on and written back when it turns off, so lighting that XTRAA does not touch keeps
+-- running its own day/night cycle or round changes.
+V2.worldOrder = { "fullbright", "clock", "fog", "fov" }
+V2.worldGroups = {
+	fullbright = {
+		flag = "worldFullbright",
+		target = "lighting",
+		props = {
+			{ prop = "Brightness", value = function() return 3 end },
+			{ prop = "Ambient", value = function() return Color3.fromRGB(190, 190, 190) end },
+			{ prop = "OutdoorAmbient", value = function() return Color3.fromRGB(190, 190, 190) end },
+			{ prop = "GlobalShadows", value = function() return false end },
+			{ prop = "EnvironmentDiffuseScale", value = function() return 0 end },
+			{ prop = "EnvironmentSpecularScale", value = function() return 0 end },
+		},
+	},
+	clock = {
+		flag = "worldClockEnabled",
+		target = "lighting",
+		props = {
+			{ prop = "ClockTime", value = function() return state.worldClockTime end },
+		},
+	},
+	fog = {
+		flag = "worldFogEnabled",
+		target = "lighting",
+		props = {
+			{ prop = "FogStart", value = function() return state.worldFogStart end },
+			{ prop = "FogEnd", value = function() return math.max(state.worldFogEnd, state.worldFogStart + 100) end },
+		},
+	},
+	fov = {
+		flag = "worldFovEnabled",
+		target = "camera",
+		props = {
+			{ prop = "FieldOfView", value = function() return state.worldFov end },
+		},
+	},
+}
+V2.worldSaved = {}
+
+function V2.worldTarget(group)
+	if group.target == "camera" then
+		return Workspace.CurrentCamera
+	end
+	return game:GetService("Lighting")
+end
+
+function V2.worldActive()
+	return state.worldFullbright == true or state.worldClockEnabled == true or state.worldFovEnabled == true or state.worldFogEnabled == true
+end
+
+function V2.putWorldValue(instance, property, value)
+	if instance and value ~= nil then
+		pcall(function()
+			instance[property] = value
+		end)
+	end
+end
+
+V2.syncWorldGroup = function(key)
+	local group = V2.worldGroups[key]
+	if not group then
+		return
+	end
+	local target = V2.worldTarget(group)
+	if not target then
+		return
+	end
+	local saved = V2.worldSaved[key]
+	if state[group.flag] then
+		if not saved then
+			saved = {}
+			V2.worldSaved[key] = saved
+		end
+		for _, def in ipairs(group.props) do
+			if saved[def.prop] == nil then
+				local ok, current = pcall(function()
+					return target[def.prop]
+				end)
+				if ok then
+					saved[def.prop] = current
+				end
+			end
+			V2.putWorldValue(target, def.prop, def.value())
+		end
+	elseif saved then
+		for _, def in ipairs(group.props) do
+			if saved[def.prop] ~= nil then
+				V2.putWorldValue(target, def.prop, saved[def.prop])
+			end
+		end
+		V2.worldSaved[key] = nil
+	end
+end
+
+V2.applyWorld = function()
+	if destroyed then
+		return
+	end
+	for _, key in ipairs(V2.worldOrder) do
+		V2.syncWorldGroup(key)
+	end
+end
+
+V2.restoreWorld = function()
+	local lighting, camera = nil, nil
+	pcall(function()
+		lighting = game:GetService("Lighting")
+	end)
+	pcall(function()
+		camera = Workspace.CurrentCamera
+	end)
+	for _, key in ipairs(V2.worldOrder) do
+		local group = V2.worldGroups[key]
+		local saved = V2.worldSaved[key]
+		if group and saved then
+			local target = group.target == "camera" and camera or lighting
+			if target then
+				for prop, value in pairs(saved) do
+					V2.putWorldValue(target, prop, value)
+				end
+			end
+			V2.worldSaved[key] = nil
+		end
+	end
+end
+
+V2.refreshWorldUi = function()
+	if not V2.worldUi.fullbright then
+		return
+	end
+	local function setRow(entry, value, on)
+		entry.value.Text = value
+		entry.value.TextColor3 = on and theme.AccentSoft or P.Subtext
+	end
+	setRow(V2.worldUi.fullbright, state.worldFullbright and "On" or "Off", state.worldFullbright)
+	setRow(V2.worldUi.clock, state.worldClockEnabled and string.format("%02d:00", state.worldClockTime) or "Default", state.worldClockEnabled)
+	setRow(V2.worldUi.fov, state.worldFovEnabled and (tostring(state.worldFov) .. "\u{00B0}") or "Default", state.worldFovEnabled)
+	local fogText = "Default"
+	if state.worldFogEnabled then
+		fogText = tostring(state.worldFogStart) .. " - " .. tostring(math.max(state.worldFogEnd, state.worldFogStart + 100))
+	end
+	setRow(V2.worldUi.fog, fogText, state.worldFogEnabled)
+end
+
+-- ============================================================================
+-- UI refresh functions: status, theme buttons, previews, save status, FPS
+-- ============================================================================
+refreshStatusUi = function()
+	local otherCount = 0
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= player then
+			otherCount = otherCount + 1
+		end
+	end
+
+	local visualsOn = state.highlightsEnabled or state.nameTagsEnabled
+	local worldOn = V2.worldActive()
+	local anyOn = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled
+
+	if SHELL.status then
+		SHELL.status.Text = anyOn and "Status: Active" or "Status: Ready"
+		SHELL.status.TextColor3 = anyOn and theme.AccentSoft or P.Subtext
+	end
+	if SHELL.miniStatus then
+		SHELL.miniStatus.Text = anyOn and "Active" or "Ready"
+		SHELL.miniStatus.TextColor3 = anyOn and theme.AccentSoft or P.Green
+		local dotColor = anyOn and theme.Accent2 or P.Green
+		SHELL.miniDot.BackgroundColor3 = dotColor
+		SHELL.miniHalo.BackgroundColor3 = dotColor
+	end
+
+	if V2.reg.statLabels.players then
+		V2.reg.statLabels.players.Text = tostring(otherCount)
+		V2.reg.statLabels.players.TextColor3 = P.Text
+	end
+	if V2.reg.statLabels.esp then
+		V2.reg.statLabels.esp.Text = state.espEnabled and "On" or "Off"
+		V2.reg.statLabels.esp.TextColor3 = state.espEnabled and theme.Accent or P.Muted
+	end
+	if V2.reg.statLabels.tracers then
+		V2.reg.statLabels.tracers.Text = state.tracersEnabled and "On" or "Off"
+		V2.reg.statLabels.tracers.TextColor3 = state.tracersEnabled and theme.Accent2 or P.Muted
+	end
+	if V2.reg.statLabels.visuals then
+		V2.reg.statLabels.visuals.Text = visualsOn and "On" or "Off"
+		V2.reg.statLabels.visuals.TextColor3 = visualsOn and theme.AccentSoft or P.Muted
+	end
+
+	local function stylePill(entry, on, onColor)
+		if not entry then
+			return
+		end
+		entry.pill.BackgroundColor3 = on and onColor or P.Tile
+		entry.pill.BackgroundTransparency = on and 0.12 or 0
+		entry.stroke.Color = on and onColor or P.Border
+		entry.stroke.Transparency = on and 0.35 or 0.9
+		entry.text.Text = on and "On" or "Off"
+		entry.text.TextColor3 = on and P.White or P.Subtext
+	end
+	stylePill(V2.reg.featurePills.esp, state.espEnabled or state.aimbotEnabled, theme.Accent)
+	stylePill(V2.reg.featurePills.tracers, state.tracersEnabled, theme.Accent2)
+	stylePill(V2.reg.featurePills.visuals, visualsOn, theme.Accent)
+	stylePill(V2.reg.featurePills.world, worldOn, theme.Accent2)
+	V2.refreshInspectRows()
+
+	if V2.reg.aboutValues.theme then
+		V2.reg.aboutValues.theme.Text = theme.Name
+	end
+	if V2.reg.aboutValues.scale then
+		V2.reg.aboutValues.scale.Text = tostring(state.uiScale) .. "%"
+	end
+end
+
+refreshThemeButtons = function()
+	for themeKey, entry in pairs(V2.reg.themeButtons) do
+		local active = state.theme == themeKey
+		entry.button.BackgroundColor3 = active and mixColor(P.Tile, theme.Accent, 0.24) or P.Tile
+		entry.stroke.Color = active and theme.Accent or P.Border
+		entry.stroke.Transparency = active and 0.25 or 0.9
+		entry.stroke.Thickness = active and 1.5 or 1
+		entry.check.BackgroundTransparency = active and 0 or 1
+		entry.name.TextColor3 = active and P.White or P.Text
+	end
+	if V2.reg.themeNameLabel then
+		V2.reg.themeNameLabel.Text = theme.Name .. " theme"
+	end
+end
+
+-- Recent activity line on the Overview dashboard ----------------------------------
+V2.activityText = function(key, value)
+	local labels = {
+		espEnabled = "Player ESP",
+		espPlayers = "ESP players",
+		espBots = "ESP bots",
+		boxStyle = "ESP box style",
+		showName = "ESP names",
+		showDistance = "ESP distance",
+		showHealthBar = "ESP health bar",
+		showHealthPercent = "ESP health percent",
+		teamColors = "ESP team colors",
+		espColor = "ESP color",
+		maxDistance = "ESP range",
+		aimbotEnabled = "Aimbot",
+		aimPlayers = "Aim players",
+		aimBots = "Aim bots",
+		aimKey = "Aim key",
+		aimToggle = "Aim toggle mode",
+		aimPart = "Aim target part",
+		aimPriority = "Aim target priority",
+		aimTeamCheck = "Aim team check",
+		aimWallCheck = "Aim wall check",
+		aimShowFov = "Aim FOV circle",
+		aimHighlight = "Aim target highlight",
+		aimFov = "Aim FOV",
+		aimSmoothness = "Aim smoothness",
+		aimMaxDistance = "Aim range",
+		tracersEnabled = "Tracers",
+		tracerStart = "Tracer start",
+		tracerThickness = "Tracer width",
+		tracerMaxRangeOnly = "Tracer range limit",
+		tracerFade = "Tracer fade",
+		tracerColor = "Tracer color",
+		highlightsEnabled = "Highlights",
+		highlightColor = "Highlight color",
+		highlightTransparency = "Highlight transparency",
+		highlightOutline = "Highlight outline",
+		nameTagsEnabled = "Name tags",
+		nameTagDistance = "Name tag distance",
+		nameTagScale = "Name tag scale",
+		worldFullbright = "World fullbright",
+		worldClockEnabled = "World clock",
+		worldClockTime = "World clock",
+		worldFovEnabled = "World FOV",
+		worldFov = "World FOV",
+		worldFogEnabled = "World fog",
+		worldFogStart = "World fog start",
+		worldFogEnd = "World fog end",
+		uiScale = "UI scale",
+		animations = "Animations",
+		theme = "Theme",
+		startMinimized = "Start minimized",
+		welcomeToast = "Welcome message",
+	}
+	local name = labels[key]
+	if not name then
+		return nil
+	end
+	if key == "theme" then
+		local definition = THEMES[value]
+		return "Theme: " .. (definition and definition.Name or tostring(value))
+	elseif key == "uiScale" then
+		return "UI scale: " .. tostring(value) .. "%"
+	elseif key == "maxDistance" then
+		return "ESP range: " .. tostring(value) .. " studs"
+	elseif key == "aimFov" then
+		return "Aim FOV: " .. tostring(value) .. "\u{00B0}"
+	elseif key == "aimSmoothness" then
+		return "Aim smoothness: " .. tostring(value) .. "%"
+	elseif key == "aimMaxDistance" then
+		return "Aim range: " .. tostring(value) .. " studs"
+	elseif key == "aimKey" then
+		local aimNames = { Mouse2 = "Right Mouse", E = "E", Q = "Q", LeftAlt = "Left Alt" }
+		return "Aim key: " .. (aimNames[value] or tostring(value))
+	elseif key == "aimPart" then
+		return "Aim target: " .. tostring(value)
+	elseif key == "aimPriority" then
+		local priorityNames = { Crosshair = "Crosshair", Distance = "Nearest", Health = "Low HP" }
+		return "Aim priority: " .. (priorityNames[value] or tostring(value))
+	elseif key == "highlightTransparency" or key == "nameTagScale" then
+		return name .. ": " .. tostring(value) .. "%"
+	elseif key == "worldClockTime" then
+		return "Clock: " .. string.format("%02d:00", value)
+	elseif key == "worldFov" then
+		return "FOV: " .. tostring(value) .. "\u{00B0}"
+	elseif key == "worldFogStart" or key == "worldFogEnd" then
+		return name .. ": " .. tostring(value) .. " studs"
+	elseif key == "espColor" or key == "tracerColor" or key == "highlightColor" then
+		return name .. " changed"
+	elseif type(value) == "boolean" then
+		return name .. (value and ": on" or ": off")
+	end
+	return name .. " changed"
+end
+V2.logActivity = function(key, value)
+	if not V2.reg.recentLabel then
+		return
+	end
+	local text = V2.activityText(key, value)
+	if text then
+		V2.reg.recentLabel.Text = text
+		V2.reg.recentLabel.TextColor3 = P.Ice
+	end
+end
+
+refreshTracerPreview = function()
+	if not V2.reg.tracerPreviewLine or not V2.reg.tracerPreviewDot then
+		return
+	end
+	local starts = {
+		Center = { x = 242, y = 52 },
+		Bottom = { x = 242, y = 104 },
+		BottomLeft = { x = 0, y = 104 },
+	}
+	local startPoint = starts[state.tracerStart] or starts.Bottom
+	local endX, endY = 372, 36
+	local dx, dy = endX - startPoint.x, endY - startPoint.y
+	local length = math.sqrt(dx * dx + dy * dy)
+	local color = hexColor(state.tracerColor)
+
+	V2.reg.tracerPreviewLine.BackgroundColor3 = color
+	V2.reg.tracerPreviewLine.Size = UDim2.fromOffset(length, state.tracerThickness)
+	V2.reg.tracerPreviewLine.Position = UDim2.fromOffset((startPoint.x + endX) / 2, (startPoint.y + endY) / 2)
+	V2.reg.tracerPreviewLine.Rotation = math.deg(math.atan2(dy, dx))
+	V2.reg.tracerPreviewDot.BackgroundColor3 = color
+	V2.reg.tracerPreviewDot.Position = UDim2.fromOffset(endX, endY)
+end
+
+refreshPreview = function()
+	if not V2.reg.preview.boxFull then
+		return
+	end
+	local espColor = hexColor(state.espColor)
+	local boxColor = state.teamColors and Color3.fromRGB(56, 189, 248) or espColor
+	local espOn = state.espEnabled
+
+	-- Highlight glow + silhouette tint
+	local highlightColor = hexColor(state.highlightColor)
+	local fillAlpha = state.highlightTransparency / 100
+	V2.reg.preview.glow.Visible = state.highlightsEnabled
+	if state.highlightsEnabled then
+		V2.reg.preview.glow.BackgroundColor3 = highlightColor
+		V2.reg.preview.glow.BackgroundTransparency = math.clamp(0.42 + fillAlpha * 0.56, 0.05, 0.98)
+		V2.reg.preview.glowStroke.Color = highlightColor
+		V2.reg.preview.glowStroke.Transparency = state.highlightOutline and 0.1 or 1
+		local tint = mixColor(V2.reg.preview.baseColor, highlightColor, 0.3 + 0.45 * (1 - fillAlpha))
+		for _, part in ipairs(V2.reg.preview.parts) do
+			part.BackgroundColor3 = tint
+		end
+	else
+		for _, part in ipairs(V2.reg.preview.parts) do
+			part.BackgroundColor3 = V2.reg.preview.baseColor
+		end
+	end
+
+	-- ESP box styles
+	V2.reg.preview.boxFull.Visible = espOn and state.boxStyle == "Full"
+	V2.reg.preview.boxStroke.Color = boxColor
+	V2.reg.preview.boxStroke.Transparency = 0.05
+	for index = 1, 4 do
+		local corner = V2.reg.preview.corners[index]
+		corner.frame.Visible = espOn and state.boxStyle == "Corners"
+		for _, bar in ipairs(corner.bars) do
+			bar.BackgroundColor3 = boxColor
+		end
+	end
+
+	-- Labels: ESP labels and/or world name tag settings drive the sample labels
+	local nameVisible = (espOn and state.showName) or state.nameTagsEnabled
+	local distVisible = (espOn and state.showDistance) or (state.nameTagsEnabled and state.nameTagDistance)
+	local tagScale = state.nameTagScale / 100
+	V2.reg.preview.name.Visible = nameVisible
+	V2.reg.preview.name.TextSize = state.nameTagsEnabled and math.clamp(math.floor(12 * tagScale + 0.5), 8, 18) or 12
+	V2.reg.preview.dist.Visible = distVisible
+	V2.reg.preview.dist.TextSize = state.nameTagsEnabled and math.clamp(math.floor(10 * tagScale + 0.5), 8, 16) or 10
+
+	V2.reg.preview.healthBg.Visible = espOn and state.showHealthBar
+	V2.reg.preview.healthText.Visible = espOn and state.showHealthBar and state.showHealthPercent
+
+	-- Summary rows
+	local summaryOn = {
+		state.espEnabled,
+		state.highlightsEnabled,
+		state.nameTagsEnabled,
+		state.tracersEnabled,
+	}
+	for index = 1, #V2.reg.preview.summaryLabels do
+		local valueLabel = V2.reg.preview.summaryLabels[index]
+		local on = summaryOn[index]
+		valueLabel.Text = on and "Active" or "Hidden"
+		valueLabel.TextColor3 = on and theme.AccentSoft or P.Muted
+	end
+end
+
+refreshSaveStatus = function()
+	if not V2.reg.saveStatusLabel then
+		return
+	end
+	if dirty then
+		V2.reg.saveStatusLabel.Text = "Unsaved changes. Press Save Settings to keep them."
+		V2.reg.saveStatusLabel.TextColor3 = P.Amber
+	elseif lastSaveMessage then
+		V2.reg.saveStatusLabel.Text = lastSaveMessage
+		V2.reg.saveStatusLabel.TextColor3 = P.Green
+	else
+		V2.reg.saveStatusLabel.Text = "All changes saved."
+		V2.reg.saveStatusLabel.TextColor3 = P.Green
+	end
+end
+
+
+function V2.sessionInfo()
+	local hasGethui = type(gethui) == "function"
+	local hasFiles = type(writefile) == "function" and type(readfile) == "function"
+	local hasClipboard = type(setclipboard) == "function"
+	local hasGetgenv = type(getgenv) == "function"
+	local hasProtect = type(protectgui) == "function" or (type(syn) == "table" and (type(syn.protect_gui) == "function" or type(syn.protectgui) == "function"))
+	local apiParts = {}
+	if hasGethui then
+		table.insert(apiParts, "gethui")
+	end
+	if hasFiles then
+		table.insert(apiParts, "files")
+	end
+	if hasClipboard then
+		table.insert(apiParts, "clipboard")
+	end
+	if hasProtect then
+		table.insert(apiParts, "protect")
+	end
+	if #apiParts == 0 then
+		table.insert(apiParts, "basic")
+	end
+	local parentName = "Unknown"
+	if guiParent then
+		local ok, name = pcall(function()
+			return guiParent.Name
+		end)
+		if ok and type(name) == "string" and name ~= "" then
+			parentName = name
+		end
+	end
+	return {
+		apisLong = table.concat(apiParts, ", "),
+		apis = table.concat(apiParts, " + "),
+		parent = parentName,
+		hasFiles = hasFiles,
+		hasGethui = hasGethui,
+		hasClipboard = hasClipboard,
+		hasGetgenv = hasGetgenv,
+		hasProtect = hasProtect,
+		apiName = hasGetgenv and "getgenv().XTRAA" or "_G.XTRAA",
+	}
+end
+
+function V2.refreshSessionUi()
+	local info = V2.sessionInfo()
+	if V2.sessionValues.apis then
+		V2.sessionValues.apis.Text = info.apis
+		V2.sessionValues.parent.Text = info.parent
+		V2.sessionValues.config.Text = CONFIG.ConfigFile .. (info.hasFiles and "  (file)" or "  (session)")
+		V2.sessionValues.saveMode.Text = info.hasFiles and "File" or "Session only"
+		V2.sessionValues.saveMode.TextColor3 = info.hasFiles and P.Green or P.Amber
+		V2.sessionValues.loadTime.Text = string.format("%.1f s", LOADING.duration)
+		V2.sessionValues.api.Text = info.apiName
+	end
+end
+
+function V2.sessionSummaryText()
+	local info = V2.sessionInfo()
+	local lines = {
+		CONFIG.Name .. " " .. CONFIG.Tag .. " v" .. CONFIG.Version,
+		"Executor APIs: " .. info.apisLong,
+		"getgenv: " .. (info.hasGetgenv and "yes" or "no"),
+		"gethui: " .. (info.hasGethui and "yes" or "no"),
+		"writefile/readfile: " .. (info.hasFiles and "yes" or "no"),
+		"setclipboard: " .. (info.hasClipboard and "yes" or "no"),
+		"protectgui: " .. (info.hasProtect and "yes" or "no"),
+		"GUI parent: " .. info.parent,
+		"Config file: " .. CONFIG.ConfigFile .. (info.hasFiles and " (file)" or " (session only)"),
+		"Loading time: " .. string.format("%.1f s", LOADING.duration),
+		"Theme: " .. theme.Name,
+		"UI scale: " .. tostring(state.uiScale) .. "%",
+		"Console API: " .. info.apiName,
+	}
+	return table.concat(lines, "\n")
+end
+
+table.insert(themeRefreshers, function()
+	refreshStatusUi()
+	V2.refreshWorldUi()
+end)
+
+-- ============================================================================
+-- Live FPS graph
+-- ============================================================================
+local FPS_N = CONFIG.FpsSamples
+local FPS_CX, FPS_CY, FPS_CW, FPS_CH = 46, 64, 382, 154
+local fpsHistory = {}
+for index = 1, FPS_N do
+	fpsHistory[index] = 60
+end
+
+local function fpsToY(value)
+	return FPS_CY + FPS_CH - (math.clamp(value, 0, 240) / 240) * FPS_CH
+end
+
+local function redrawFpsChart()
+	if not V2.reg.fpsSegments[1] then
+		return
+	end
+	local stepX = FPS_CW / (FPS_N - 1)
+	for index = 1, FPS_N - 1 do
+		local x1 = FPS_CX + (index - 1) * stepX
+		local y1 = fpsToY(fpsHistory[index])
+		local x2 = FPS_CX + index * stepX
+		local y2 = fpsToY(fpsHistory[index + 1])
+		local dx, dy = x2 - x1, y2 - y1
+		local length = math.sqrt(dx * dx + dy * dy)
+		local segment = V2.reg.fpsSegments[index]
+		if segment then
+			segment.Size = UDim2.fromOffset(length + 1, 2)
+			segment.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+			segment.Rotation = math.deg(math.atan2(dy, dx))
+		end
+	end
+	if V2.reg.fpsMarker then
+		V2.reg.fpsMarker.Position = UDim2.fromOffset(FPS_CX + FPS_CW, fpsToY(fpsHistory[FPS_N]))
+	end
+end
+
+updateFps = function(fps)
+	local rounded = math.clamp(math.floor(fps + 0.5), 0, 999)
+	for index = 1, FPS_N - 1 do
+		fpsHistory[index] = fpsHistory[index + 1]
+	end
+	fpsHistory[FPS_N] = rounded
+	if V2.reg.fpsLabel then
+		V2.reg.fpsLabel.Text = "FPS: " .. tostring(rounded)
+	end
+	redrawFpsChart()
+end
+
+local function refreshUptime()
+	if V2.reg.uptimeLabel then
+		V2.reg.uptimeLabel.Text = formatUptime(loadedSeconds)
+	end
+end
+
+redrawFpsChart()
+refreshUptime()
+-- ============================================================================
+-- Player data and ESP / Tracers / Highlights / Name tags
+-- ============================================================================
+-- The point a character is measured from. A character that is still spawning can
+-- be missing its root part and head for a moment, so fall back to any part and
+-- then to the model pivot, which is there before the parts are.
+local function characterAnchor(character, humanoid)
+	if not character then
+		return nil, nil
+	end
+	local part = character.PrimaryPart or character:FindFirstChild("HumanoidRootPart") or (humanoid and humanoid.RootPart)
+	if part == nil then
+		part = character:FindFirstChild("Head")
+	end
+	if part == nil then
+		for _, item in ipairs(character:GetDescendants()) do
+			if item:IsA("BasePart") then
+				part = item
+				break
+			end
+		end
+	end
+	if part then
+		return part, part.Position
+	end
+	local ok, pivot = pcall(function()
+		return character:GetPivot()
+	end)
+	if ok and pivot then
+		return nil, pivot.Position
+	end
+	return nil, nil
+end
+
+-- Live position and parts of one character, for a player or a bot.
+local function characterInfo(character, humanoid, otherPlayer, entityId, name)
+	local camera = Workspace.CurrentCamera
+	local cameraPosition = camera and camera.CFrame.Position or Vector3.new(0, 0, 0)
+	local root = character and (character.PrimaryPart or character:FindFirstChild("HumanoidRootPart") or (humanoid and humanoid.RootPart))
+	local head = character and character:FindFirstChild("Head")
+	local distance = math.huge
+	local _, anchorPos = characterAnchor(character, humanoid)
+	if anchorPos then
+		distance = (anchorPos - cameraPosition).Magnitude
+	end
+	return {
+		player = otherPlayer,
+		id = entityId,
+		name = name,
+		character = character,
+		humanoid = humanoid,
+		root = root,
+		head = head,
+		distance = distance,
+		alive = humanoid ~= nil and humanoid.Health > 0,
+	}
+end
+
+function V2.playerInfo(otherPlayer)
+	local character = otherPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	return characterInfo(character, humanoid, otherPlayer, otherPlayer.UserId, otherPlayer.DisplayName)
+end
+
+-- Bots: Models under Workspace that have their own Humanoid and are not player
+-- characters. The list is rebuilt twice a second. Bot ids are negative, so they
+-- never collide with player UserIds or with the per-player tracer switches.
+local botList = {}
+local botIds = setmetatable({}, { __mode = "k" })
+local nextBotId = 0
+
+local function botEntityId(character)
+	local id = botIds[character]
+	if id == nil then
+		nextBotId -= 1
+		id = nextBotId
+		botIds[character] = id
+	end
+	return id
+end
+
+local function botName(character, humanoid)
+	local name = humanoid and humanoid.DisplayName
+	if type(name) == "string" and name ~= "" then
+		return name
+	end
+	return character.Name
+end
+
+refreshBotCharacters = function()
+	local found = {}
+	local stack = { Workspace }
+	local steps = 0
+	while #stack > 0 and steps < 2500 do
+		local node = table.remove(stack)
+		steps += 1
+		for _, child in ipairs(node:GetChildren()) do
+			if child:IsA("Model") then
+				local humanoid = child:FindFirstChildOfClass("Humanoid")
+				if humanoid then
+					if not Players:GetPlayerFromCharacter(child) then
+						table.insert(found, { character = child, humanoid = humanoid })
+					end
+				else
+					table.insert(stack, child)
+				end
+			elseif child:IsA("Folder") then
+				table.insert(stack, child)
+			end
+		end
+	end
+	botList = found
+end
+
+local function otherPlayers()
+	local list = {}
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= player then
+			table.insert(list, V2.playerInfo(otherPlayer))
+		end
+	end
+	table.sort(list, function(a, b)
+		if a.distance == b.distance then
+			return a.id < b.id
+		end
+		return a.distance < b.distance
+	end)
+	return list
+end
+
+-- Everything ESP and the aimbot can act on: other players and/or bots.
+local function otherEntities(includePlayers, includeBots)
+	local list = {}
+	if includePlayers then
+		for _, otherPlayer in ipairs(Players:GetPlayers()) do
+			if otherPlayer ~= player then
+				table.insert(list, V2.playerInfo(otherPlayer))
+			end
+		end
+	end
+	if includeBots then
+		local ownCharacter = player.Character
+		for _, bot in ipairs(botList) do
+			local character = bot.character
+			if character ~= ownCharacter and character.Parent ~= nil and bot.humanoid.Parent ~= nil then
+				table.insert(list, characterInfo(character, bot.humanoid, nil, botEntityId(character), botName(character, bot.humanoid)))
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		if a.distance == b.distance then
+			return a.id < b.id
+		end
+		return a.distance < b.distance
+	end)
+	return list
+end
+
+local function teamColorOf(otherPlayer)
+	local team = otherPlayer.Team
+	if team then
+		local ok, color = pcall(function()
+			return team.TeamColor.Color
+		end)
+		if ok and typeof(color) == "Color3" then
+			return color
+		end
+	end
+	return nil
+end
+
+local function espColorFor(otherPlayer)
+	if state.teamColors then
+		local color = teamColorOf(otherPlayer)
+		if color then
+			return color
+		end
+	end
+	return hexColor(state.espColor)
+end
+
+local function tracerStartPoint(viewportX, viewportY)
+	if state.tracerStart == "Center" then
+		return viewportX * 0.5, viewportY * 0.5
+	elseif state.tracerStart == "BottomLeft" then
+		return 0, viewportY
+	end
+	return viewportX * 0.5, viewportY
+end
+
+-- ============================================================================
+-- Player inspector: details, clipboard copy and camera watch
+-- ============================================================================
+do
+function V2.playerById(userId)
+	if userId == nil then
+		return nil
+	end
+	local ok, found = pcall(function()
+		return Players:GetPlayerByUserId(userId)
+	end)
+	if ok and found and found ~= player then
+		return found
+	end
+	return nil
+end
+
+local function setLabelText(labelObject, value)
+	if labelObject and labelObject.Text ~= value then
+		labelObject.Text = value
+	end
+end
+
+local function teamTextOf(otherPlayer)
+	local ok, teamName = pcall(function()
+		local team = otherPlayer.Team
+		return team and team.Name
+	end)
+	if ok and type(teamName) == "string" and teamName ~= "" then
+		return teamName
+	end
+	return "None"
+end
+
+local function positionTextOf(info)
+	if info and info.root then
+		local pos = info.root.Position
+		return string.format("%.0f, %.0f, %.0f", pos.X, pos.Y, pos.Z)
+	end
+	return "--"
+end
+
+local function healthTextOf(info)
+	if info and info.humanoid then
+		local health = info.humanoid.Health
+		local maxHealth = math.max(info.humanoid.MaxHealth, 1)
+		local percent = math.floor(math.clamp(health / maxHealth, 0, 1) * 100 + 0.5)
+		return math.floor(health + 0.5) .. " / " .. math.floor(info.humanoid.MaxHealth + 0.5) .. " (" .. percent .. "%)"
+	end
+	return "--"
+end
+
+local function walkSpeedTextOf(info)
+	if info and info.humanoid then
+		return string.format("%.0f studs/s", info.humanoid.WalkSpeed)
+	end
+	return "--"
+end
+
+function V2.copyToClipboard(text, what)
+	if type(setclipboard) ~= "function" then
+		notify("Clipboard is not available in this executor.", P.Amber)
+		return false
+	end
+	local ok = pcall(setclipboard, text)
+	if ok then
+		notify(what .. " copied.", theme.Accent2)
+		return true
+	end
+	notify("Copy failed.", P.Red)
+	return false
+end
+
+function V2.inspectorInfoText(otherPlayer)
+	local info = V2.playerInfo(otherPlayer)
+	local lines = {
+		otherPlayer.DisplayName .. " (@" .. otherPlayer.Name .. ")",
+		"User ID: " .. tostring(otherPlayer.UserId),
+		"Team: " .. teamTextOf(otherPlayer),
+		"Health: " .. healthTextOf(info),
+		"Distance: " .. formatDistance(info.distance),
+		"Position: " .. positionTextOf(info),
+		"Walk Speed: " .. walkSpeedTextOf(info),
+	}
+	return table.concat(lines, "\n")
+end
+
+function V2.refreshWatchUi()
+	local watchingName = V2.watch and V2.watch.name or nil
+	if V2.watchButton then
+		local onSelected = V2.watch ~= nil and V2.selectedUserId ~= nil and V2.watch.userId == V2.selectedUserId
+		local text = onSelected and "Stop Watching" or "Watch Player"
+		if V2.watchButton.Text ~= text then
+			V2.watchButton.Text = text
+		end
+	end
+	if V2.inspector.hint then
+		if watchingName then
+			V2.inspector.hint.Text = "Watching " .. watchingName .. ". Your camera follows this player until you press Stop Watching."
+		else
+			V2.inspector.hint.Text = "Copy uses setclipboard. Watch moves your camera to the selected player until you stop it."
+		end
+	end
+end
+
+function V2.refreshInspector()
+	if not V2.inspector.name then
+		return
+	end
+	local target = V2.playerById(V2.selectedUserId)
+	if not target then
+		V2.selectedUserId = nil
+		setLabelText(V2.inspector.initial, "?")
+		setLabelText(V2.inspector.name, "No player selected")
+		setLabelText(V2.inspector.sub, "Pick a player from the list")
+		setLabelText(V2.inspector.status, "Idle")
+		V2.inspector.status.TextColor3 = P.Muted
+		for _, field in pairs(V2.inspector.fields) do
+			setLabelText(field, "--")
+			field.TextColor3 = P.Subtext
+		end
+		V2.refreshWatchUi()
+		return
+	end
+
+	local info = V2.playerInfo(target)
+	local displayName = target.DisplayName
+	local initial = string.upper(string.sub(displayName, 1, 1))
+	setLabelText(V2.inspector.initial, initial ~= "" and initial or "?")
+	setLabelText(V2.inspector.name, displayName)
+	setLabelText(V2.inspector.sub, "@" .. target.Name .. "  \u{2022}  " .. teamTextOf(target))
+
+	local statusText = "No Character"
+	local statusColor = P.Amber
+	if info.character ~= nil then
+		if info.alive then
+			statusText = "Alive"
+			statusColor = P.Green
+		else
+			statusText = "Dead"
+			statusColor = P.Red
+		end
+	end
+	setLabelText(V2.inspector.status, statusText)
+	V2.inspector.status.TextColor3 = statusColor
+
+	local values = {
+		userId = tostring(target.UserId),
+		team = teamTextOf(target),
+		health = healthTextOf(info),
+		distance = formatDistance(info.distance),
+		position = positionTextOf(info),
+		walkSpeed = walkSpeedTextOf(info),
+	}
+	for key, field in pairs(V2.inspector.fields) do
+		setLabelText(field, values[key] or "--")
+		field.TextColor3 = P.Text
+	end
+	V2.refreshWatchUi()
+end
+
+function V2.refreshInspectRows()
+	for _, row in ipairs(V2.inspectRows) do
+		local selected = V2.selectedUserId == row.userId
+		row.frame.BackgroundColor3 = selected and mixColor(P.Row, theme.Accent, 0.22) or P.Row
+		row.stroke.Color = selected and theme.Accent or P.Border
+		row.stroke.Transparency = selected and 0.35 or 0.94
+	end
+end
+
+function V2.selectInspected(userId)
+	if destroyed then
+		return
+	end
+	V2.selectedUserId = (userId ~= nil and V2.playerById(userId) ~= nil) and userId or nil
+	V2.refreshInspectRows()
+	V2.refreshInspector()
+end
+
+function V2.inspectedPlayer()
+	if not V2.selectedUserId then
+		notify("Select a player first.", P.Amber)
+		return nil
+	end
+	local target = V2.playerById(V2.selectedUserId)
+	if not target then
+		V2.selectedUserId = nil
+		notify("That player is no longer in the server.", P.Amber)
+		V2.refreshInspectRows()
+		V2.refreshInspector()
+		return nil
+	end
+	return target
+end
+
+function V2.stopWatching(silent)
+	if not V2.watch then
+		return
+	end
+	local camera = Workspace.CurrentCamera
+	local previous = V2.watch
+	V2.watch = nil
+	if camera then
+		pcall(function()
+			if previous.cameraType ~= nil then
+				camera.CameraType = previous.cameraType
+			end
+			if previous.cameraSubject ~= nil then
+				camera.CameraSubject = previous.cameraSubject
+			end
+		end)
+	end
+	V2.refreshWatchUi()
+	if not silent and loaded then
+		notify("Camera released.", theme.Accent2)
+	end
+end
+
+function V2.startWatching(target)
+	if destroyed or not target or target == player then
+		return false
+	end
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		notify("No camera available.", P.Red)
+		return false
+	end
+	V2.stopWatching(true)
+	local previousType, previousSubject = nil, nil
+	pcall(function()
+		previousType = camera.CameraType
+	end)
+	pcall(function()
+		previousSubject = camera.CameraSubject
+	end)
+	V2.watch = {
+		userId = target.UserId,
+		name = target.DisplayName,
+		cameraType = previousType,
+		cameraSubject = previousSubject,
+	}
+	pcall(function()
+		camera.CameraType = Enum.CameraType.Scriptable
+	end)
+	V2.refreshWatchUi()
+	if loaded then
+		notify("Watching " .. target.DisplayName .. ".", theme.Accent)
+	end
+	return true
+end
+
+function V2.updateWatch()
+	if not V2.watch then
+		return
+	end
+	local camera = Workspace.CurrentCamera
+	local target = V2.playerById(V2.watch.userId)
+	if not camera or not target then
+		local leavingName = V2.watch.name or "player"
+		V2.stopWatching(true)
+		if loaded then
+			notify("Stopped watching " .. leavingName .. " (left the server).", theme.Accent2)
+		end
+		return
+	end
+	local character = target.Character
+	local focus = character and (character:FindFirstChild("Head") or character.PrimaryPart or character:FindFirstChild("HumanoidRootPart"))
+	if not focus then
+		return
+	end
+	if camera.CameraType ~= Enum.CameraType.Scriptable then
+		pcall(function()
+			camera.CameraType = Enum.CameraType.Scriptable
+		end)
+	end
+	local focusPos = focus.Position
+	local cameraPos = focusPos + Vector3.new(0, 4, 12)
+	pcall(function()
+		camera.CFrame = CFrame.new(cameraPos, focusPos)
+	end)
+end
+end
+
+-- ============================================================================
+-- Per-player ESP entries (pooled UI objects)
+-- ============================================================================
+local entries = {}
+local CORNER = 14
+
+local function createEntry(info)
+	local userId = info.id
+	local baseColor = hexColor(state.espColor)
+	local entry = {
+		userId = userId,
+		player = info.player,
+		corners = {},
+	}
+
+	entry.tracer = new("Frame", tracerLayer, {
+		Name = "Tracer_" .. userId,
+		BackgroundColor3 = hexColor(state.tracerColor),
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(1, 2),
+		Visible = false,
+		Active = false,
+	})
+
+	entry.boxFull = new("Frame", espLayer, {
+		Name = "ESPBox_" .. userId,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(1, 1),
+		Visible = false,
+		Active = false,
+	})
+	entry.boxStroke = addStroke(entry.boxFull, baseColor, 0.05, 2)
+
+	for index = 1, 4 do
+		local right = index == 2 or index == 4
+		local bottom = index == 3 or index == 4
+		local corner = new("Frame", espLayer, {
+			Name = "ESPCorner_" .. userId .. "_" .. index,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(CORNER, CORNER),
+			Visible = false,
+			Active = false,
+		})
+		local horizontal = new("Frame", corner, {
+			BackgroundColor3 = baseColor,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, bottom and CORNER - 2 or 0),
+			Size = UDim2.fromOffset(CORNER, 2),
+			Active = false,
+		})
+		local vertical = new("Frame", corner, {
+			BackgroundColor3 = baseColor,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(right and CORNER - 2 or 0, 0),
+			Size = UDim2.fromOffset(2, CORNER),
+			Active = false,
+		})
+		entry.corners[index] = {
+			frame = corner,
+			right = right,
+			bottom = bottom,
+			bars = { horizontal, vertical },
+		}
+	end
+
+	entry.healthBg = new("Frame", espLayer, {
+		Name = "ESPHealth_" .. userId,
+		BackgroundColor3 = Color3.fromRGB(8, 10, 16),
+		BackgroundTransparency = 0.12,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(5, 20),
+		Visible = false,
+		Active = false,
+	})
+	addCorner(entry.healthBg, 2)
+	addStroke(entry.healthBg, P.Border, 0.78)
+	entry.healthFill = new("Frame", entry.healthBg, {
+		Name = "HealthFill",
+		BackgroundColor3 = P.Green,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(1, 0, 1, 0),
+		Active = false,
+	})
+	addCorner(entry.healthFill, 2)
+
+	local function makeEspLabel(name, textSize, width, height, bold, align)
+		local textLabel = new("TextLabel", espLayer, {
+			Name = name .. "_" .. userId,
+			Text = "",
+			Font = bold and FONT_BOLD or FONT_REGULAR,
+			TextSize = textSize,
+			TextColor3 = P.Text,
+			TextXAlignment = align or CENTER,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(width, height),
+			Visible = false,
+			Active = false,
+		})
+		textLabel.TextStrokeTransparency = 0.35
+		textLabel.TextStrokeColor3 = P.Black
+		return textLabel
+	end
+	entry.nameText = makeEspLabel("ESPName", 13, 170, 18, true, CENTER)
+	entry.distText = makeEspLabel("ESPDistance", 11, 130, 16, false, CENTER)
+	entry.healthText = makeEspLabel("ESPHealthText", 11, 44, 16, true, RIGHT)
+
+	entries[userId] = entry
+	return entry
+end
+
+local function destroyEntry(entry)
+	for _, object in ipairs({ entry.tracer, entry.boxFull, entry.healthBg, entry.nameText, entry.distText, entry.healthText }) do
+		if object then
+			pcall(function()
+				object:Destroy()
+			end)
+		end
+	end
+	for _, corner in ipairs(entry.corners) do
+		pcall(function()
+			corner.frame:Destroy()
+		end)
+	end
+	if entry.highlight then
+		pcall(function()
+			entry.highlight:Destroy()
+		end)
+	end
+	if entry.nameTag then
+		pcall(function()
+			entry.nameTag:Destroy()
+		end)
+	end
+	entries[entry.userId] = nil
+end
+
+local function destroyEntryEffects(entry)
+	if entry.highlight then
+		pcall(function()
+			entry.highlight:Destroy()
+		end)
+		entry.highlight = nil
+		entry.highlightChar = nil
+	end
+	if entry.nameTag then
+		pcall(function()
+			entry.nameTag:Destroy()
+		end)
+		entry.nameTag = nil
+		entry.nameTagChar = nil
+		entry.nameTagName = nil
+		entry.nameTagDist = nil
+		entry.lastNameTagScale = nil
+		entry.lastNameTagName = nil
+		entry.lastNameTagDistText = nil
+	end
+end
+
+local function hideEntry(entry)
+	entry.tracer.Visible = false
+	entry.boxFull.Visible = false
+	for _, corner in ipairs(entry.corners) do
+		corner.frame.Visible = false
+	end
+	entry.healthBg.Visible = false
+	entry.healthText.Visible = false
+	entry.nameText.Visible = false
+	entry.distText.Visible = false
+	if entry.highlight then
+		entry.highlight.Enabled = false
+	end
+	if entry.nameTag then
+		entry.nameTag.Enabled = false
+	end
+end
+
+-- Projects the character into one screen box. WorldToViewportPoint returns the
+-- screen point (its Z is the depth) and a boolean, so the depth is read from Z.
+-- Corners behind the camera are skipped, so the box still draws when the player
+-- is very close. The box is built from the character's parts, not from
+-- Model:GetBoundingBox(): while a player is spawning or streaming in, that
+-- bounding box can fail or be out of date, and one stray part far from the body
+-- would stretch the box across the map.
+local function characterScreenBounds(camera, character, humanoid)
+	local FALLBACK_HALF_WIDTH = 1.8
+	local FALLBACK_BELOW = 3.0 -- studs below the model pivot
+	local FALLBACK_ABOVE = 2.2 -- studs above the model pivot
+
+	local anchorPart, anchorPos = characterAnchor(character, humanoid)
+	-- Limits grow with the body size: a giant avatar keeps its limbs in the box,
+	-- and a game part much larger than the body still stays out of it.
+	local scale = 1
+	if anchorPart then
+		local anchorSize = anchorPart.Size
+		scale = math.clamp(math.max(anchorSize.X, anchorSize.Y, anchorSize.Z) / 2, 1, 12)
+	end
+	local partLimit = 48
+	local strayRange = 16 * scale -- studs from the body anchor: farther parts are not body parts
+	local maxPartSize = 32 * scale -- studs: larger parts are game boxes, not body parts
+
+	local minWorldX, minWorldY, minWorldZ = math.huge, math.huge, math.huge
+	local maxWorldX, maxWorldY, maxWorldZ = -math.huge, -math.huge, -math.huge
+	local used = 0
+	for _, item in ipairs(character:GetDescendants()) do
+		if used >= partLimit then
+			break
+		end
+		if item:IsA("BasePart") then
+			local cf = item.CFrame
+			local pos = cf.Position
+			local size = item.Size
+			if anchorPos == nil then
+				anchorPos = pos
+			end
+			local dx, dy, dz = pos.X - anchorPos.X, pos.Y - anchorPos.Y, pos.Z - anchorPos.Z
+			if dx * dx + dy * dy + dz * dz <= strayRange * strayRange and math.max(size.X, size.Y, size.Z) <= maxPartSize then
+				used += 1
+				-- World-axis size of this part, valid for any part rotation.
+				local hx, hy, hz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
+				local right, up, look = cf.RightVector, cf.UpVector, cf.LookVector
+				local extentX = math.abs(right.X) * hx + math.abs(up.X) * hy + math.abs(look.X) * hz
+				local extentY = math.abs(right.Y) * hx + math.abs(up.Y) * hy + math.abs(look.Y) * hz
+				local extentZ = math.abs(right.Z) * hx + math.abs(up.Z) * hy + math.abs(look.Z) * hz
+				minWorldX = math.min(minWorldX, pos.X - extentX)
+				maxWorldX = math.max(maxWorldX, pos.X + extentX)
+				minWorldY = math.min(minWorldY, pos.Y - extentY)
+				maxWorldY = math.max(maxWorldY, pos.Y + extentY)
+				minWorldZ = math.min(minWorldZ, pos.Z - extentZ)
+				maxWorldZ = math.max(maxWorldZ, pos.Z + extentZ)
+			end
+		end
+	end
+
+	if used == 0 then
+		-- The character is here but its parts are not (still spawning or streaming in):
+		-- use a body-sized box around the model pivot.
+		if anchorPos == nil then
+			return nil
+		end
+		minWorldX, maxWorldX = anchorPos.X - FALLBACK_HALF_WIDTH * scale, anchorPos.X + FALLBACK_HALF_WIDTH * scale
+		minWorldY, maxWorldY = anchorPos.Y - FALLBACK_BELOW * scale, anchorPos.Y + FALLBACK_ABOVE * scale
+		minWorldZ, maxWorldZ = anchorPos.Z - FALLBACK_HALF_WIDTH * scale, anchorPos.Z + FALLBACK_HALF_WIDTH * scale
+	end
+
+	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+	local found = false
+	for _, sx in ipairs({ -1, 1 }) do
+		for _, sy in ipairs({ -1, 1 }) do
+			for _, sz in ipairs({ -1, 1 }) do
+				local world = Vector3.new(
+					sx < 0 and minWorldX or maxWorldX,
+					sy < 0 and minWorldY or maxWorldY,
+					sz < 0 and minWorldZ or maxWorldZ
+				)
+				local screenPoint = camera:WorldToViewportPoint(world)
+				if screenPoint.Z > 0 then
+					found = true
+					if screenPoint.X < minX then
+						minX = screenPoint.X
+					end
+					if screenPoint.X > maxX then
+						maxX = screenPoint.X
+					end
+					if screenPoint.Y < minY then
+						minY = screenPoint.Y
+					end
+					if screenPoint.Y > maxY then
+						maxY = screenPoint.Y
+					end
+				end
+			end
+		end
+	end
+	if not found or minX ~= minX or minY ~= minY or maxX ~= maxX or maxY ~= maxY then
+		return nil
+	end
+	return minX, minY, maxX, maxY
+end
+
+local function ensureHighlight(entry, character)
+	if entry.highlight and (entry.highlightChar ~= character or entry.highlight.Parent == nil) then
+		pcall(function()
+			entry.highlight:Destroy()
+		end)
+		entry.highlight = nil
+	end
+	if not entry.highlight then
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "XTRAA_Highlight"
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.Adornee = character
+		highlight.Parent = character
+		entry.highlight = highlight
+		entry.highlightChar = character
+	end
+	return entry.highlight
+end
+
+local function ensureNameTag(entry, info)
+	if entry.nameTag and (entry.nameTagChar ~= info.character or entry.nameTag.Parent == nil) then
+		pcall(function()
+			entry.nameTag:Destroy()
+		end)
+		entry.nameTag = nil
+	end
+	if not entry.nameTag then
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "XTRAA_NameTag"
+		billboard.AlwaysOnTop = true
+		billboard.MaxDistance = 100000
+		billboard.LightInfluence = 0
+		billboard.Parent = info.character
+
+		local nameLabel = new("TextLabel", billboard, {
+			Name = "Name",
+			Text = "",
+			Font = FONT_BOLD,
+			TextSize = 15,
+			TextColor3 = P.White,
+			TextXAlignment = CENTER,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.new(1, 0, 0, 24),
+			Active = false,
+		})
+		nameLabel.TextStrokeTransparency = 0.4
+		nameLabel.TextStrokeColor3 = P.Black
+
+		local distLabel = new("TextLabel", billboard, {
+			Name = "Distance",
+			Text = "",
+			Font = FONT_REGULAR,
+			TextSize = 12,
+			TextColor3 = Color3.fromRGB(203, 213, 225),
+			TextXAlignment = CENTER,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, 22),
+			Size = UDim2.new(1, 0, 0, 18),
+			Active = false,
+		})
+		distLabel.TextStrokeTransparency = 0.45
+		distLabel.TextStrokeColor3 = P.Black
+
+		entry.nameTag = billboard
+		entry.nameTagChar = info.character
+		entry.nameTagName = nameLabel
+		entry.nameTagDist = distLabel
+		entry.lastNameTagScale = nil
+		entry.lastNameTagName = nil
+		entry.lastNameTagDistText = nil
+	end
+	return entry.nameTag
+end
+
+local function updateESP()
+	if destroyed or not loaded then
+		return
+	end
+
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		for _, entry in pairs(entries) do
+			hideEntry(entry)
+		end
+		return
+	end
+
+	local anyOn = state.espEnabled or state.tracersEnabled or state.highlightsEnabled or state.nameTagsEnabled
+	if not anyOn then
+		for _, entry in pairs(entries) do
+			hideEntry(entry)
+			destroyEntryEffects(entry)
+		end
+		return
+	end
+
+	local viewport = screenGui.AbsoluteSize
+	local vpX = viewport.X > 0 and viewport.X or 1280
+	local vpY = viewport.Y > 0 and viewport.Y or 720
+	local others = otherEntities(state.espPlayers, state.espBots)
+	local seen = {}
+	local maxDistance = state.maxDistance
+	local espOn = state.espEnabled
+	local style = state.boxStyle
+	local espColor = hexColor(state.espColor)
+	local tracerColor = hexColor(state.tracerColor)
+	local startX, startY = tracerStartPoint(vpX, vpY)
+
+	for _, info in ipairs(others) do
+		local otherPlayer = info.player
+		local entityId = info.id
+		local entry = entries[entityId]
+		if not entry then
+			entry = createEntry(info)
+		end
+		seen[entityId] = true
+
+		-- A spawning character can show up before its Humanoid does. A character with no
+		-- Humanoid is shown until that same character was seen dead, so a corpse model
+		-- that lost its Humanoid stays hidden.
+		if info.character ~= nil and info.humanoid ~= nil and info.humanoid.Health <= 0 then
+			entry.deadChar = info.character
+		end
+		local usable = info.character ~= nil and (
+			(info.humanoid ~= nil and info.humanoid.Health > 0)
+			or (info.humanoid == nil and entry.deadChar ~= info.character)
+		)
+		if not usable then
+			hideEntry(entry)
+			destroyEntryEffects(entry)
+		else
+			local hasHealth = info.humanoid ~= nil
+			local distance = info.distance
+			local inRange = distance <= maxDistance
+			local color = espColor
+			if state.teamColors and otherPlayer then
+				color = teamColorOf(otherPlayer) or espColor
+			end
+			local healthFrac = 0
+			if hasHealth then
+				healthFrac = math.clamp(info.humanoid.Health / math.max(info.humanoid.MaxHealth, 1), 0, 1)
+			end
+
+			-- Box colours
+			entry.boxStroke.Color = color
+			for _, corner in ipairs(entry.corners) do
+				for _, bar in ipairs(corner.bars) do
+					bar.BackgroundColor3 = color
+				end
+			end
+
+			-- 2D bounds on screen
+			local xMin, yMin, xMax, yMax = characterScreenBounds(camera, info.character, info.humanoid)
+			if xMin then
+				-- Keep the offset numbers sane when a player is very close to the camera.
+				xMin = math.clamp(xMin, -vpX, vpX * 2)
+				xMax = math.clamp(xMax, -vpX, vpX * 2)
+				yMin = math.clamp(yMin, -vpY, vpY * 2)
+				yMax = math.clamp(yMax, -vpY, vpY * 2)
+			end
+			local onScreen = xMin ~= nil and xMax > 0 and xMin < vpX and yMax > 0 and yMin < vpY
+			local show2d = espOn and inRange and onScreen
+
+			if show2d then
+				local boxW = xMax - xMin
+				local boxH = yMax - yMin
+				local centerX = xMin + boxW * 0.5
+
+				entry.boxFull.Visible = style == "Full"
+				if style == "Full" then
+					entry.boxFull.Position = UDim2.fromOffset(xMin, yMin)
+					entry.boxFull.Size = UDim2.fromOffset(boxW, boxH)
+				end
+
+				local cornersVisible = style == "Corners"
+				for _, corner in ipairs(entry.corners) do
+					corner.frame.Visible = cornersVisible
+					if cornersVisible then
+						corner.frame.Position = UDim2.fromOffset(
+							corner.right and (xMax - CORNER) or xMin,
+							corner.bottom and (yMax - CORNER) or yMin
+						)
+					end
+				end
+
+				-- Health bar
+				entry.healthBg.Visible = state.showHealthBar and hasHealth
+				if entry.healthBg.Visible then
+					local barHeight = math.max(boxH, 8)
+					entry.healthBg.Position = UDim2.fromOffset(xMin - 9, yMin)
+					entry.healthBg.Size = UDim2.fromOffset(5, barHeight)
+					entry.healthFill.Size = UDim2.new(1, 0, healthFrac, 0)
+					entry.healthFill.Position = UDim2.fromOffset(0, barHeight * (1 - healthFrac))
+					local healthColor = P.Green
+					if healthFrac <= 0.25 then
+						healthColor = P.Red
+					elseif healthFrac <= 0.5 then
+						healthColor = P.Amber
+					end
+					entry.healthFill.BackgroundColor3 = healthColor
+				end
+
+				-- Health percent: only with Show Health on, because the Aimbot & ESP page has one Show Health switch.
+				entry.healthText.Visible = state.showHealthBar and state.showHealthPercent and hasHealth
+				if entry.healthText.Visible then
+					local percentText = tostring(math.floor(healthFrac * 100 + 0.5)) .. "%"
+					if entry.healthText.Text ~= percentText then
+						entry.healthText.Text = percentText
+					end
+					entry.healthText.Position = UDim2.fromOffset(xMin - 9 - 6 - 44, yMax - 16)
+				end
+
+				-- Name
+				entry.nameText.Visible = state.showName
+				if state.showName then
+					local displayName = info.name
+					if entry.nameText.Text ~= displayName then
+						entry.nameText.Text = displayName
+					end
+					entry.nameText.Position = UDim2.fromOffset(centerX - 85, yMin - 22)
+				end
+
+				-- Distance
+				entry.distText.Visible = state.showDistance
+				if state.showDistance then
+					local distText = formatDistance(distance)
+					if entry.distText.Text ~= distText then
+						entry.distText.Text = distText
+					end
+					entry.distText.Position = UDim2.fromOffset(centerX - 65, yMax + 4)
+				end
+			else
+				entry.boxFull.Visible = false
+				for _, corner in ipairs(entry.corners) do
+					corner.frame.Visible = false
+				end
+				entry.healthBg.Visible = false
+				entry.healthText.Visible = false
+				entry.nameText.Visible = false
+				entry.distText.Visible = false
+			end
+
+			-- Tracer line
+			local tracerPart = info.root or info.head
+			local tracerVisible = state.tracersEnabled and not state.tracersOff[entityId] and tracerPart ~= nil
+			if tracerVisible and state.tracerMaxRangeOnly and not inRange then
+				tracerVisible = false
+			end
+			if tracerVisible then
+				local screenPoint = camera:WorldToViewportPoint(tracerPart.Position)
+				if screenPoint.Z <= 0 then
+					tracerVisible = false
+				else
+					local endX = math.clamp(screenPoint.X, 0, vpX)
+					local endY = math.clamp(screenPoint.Y, 0, vpY)
+					local dx, dy = endX - startX, endY - startY
+					local length = math.sqrt(dx * dx + dy * dy)
+					if length < 4 then
+						tracerVisible = false
+					else
+						entry.tracer.Visible = true
+						entry.tracer.Position = UDim2.fromOffset((startX + endX) * 0.5, (startY + endY) * 0.5)
+						entry.tracer.Size = UDim2.fromOffset(length, state.tracerThickness)
+						entry.tracer.Rotation = math.deg(math.atan2(dy, dx))
+						entry.tracer.BackgroundColor3 = tracerColor
+						local transparency = 0.04
+						if state.tracerFade then
+							local fadeRatio = math.clamp(distance / math.max(maxDistance, 1), 0, 1)
+							transparency = 0.04 + 0.62 * fadeRatio
+						end
+						entry.tracer.BackgroundTransparency = transparency
+					end
+				end
+			end
+			if not tracerVisible then
+				entry.tracer.Visible = false
+			end
+
+			-- Highlight object
+			if state.highlightsEnabled and inRange then
+				local highlight = ensureHighlight(entry, info.character)
+				local highlightColor = hexColor(state.highlightColor)
+				highlight.FillColor = highlightColor
+				highlight.OutlineColor = mixColor(highlightColor, P.White, 0.25)
+				highlight.FillTransparency = state.highlightTransparency / 100
+				highlight.OutlineTransparency = state.highlightOutline and 0.05 or 1
+				highlight.Enabled = true
+			elseif entry.highlight then
+				entry.highlight.Enabled = false
+				if not state.highlightsEnabled then
+					pcall(function()
+						entry.highlight:Destroy()
+					end)
+					entry.highlight = nil
+					entry.highlightChar = nil
+				end
+			end
+
+			-- World name tags
+			if state.nameTagsEnabled and inRange then
+				local billboard = ensureNameTag(entry, info)
+				if billboard then
+					if entry.lastNameTagScale ~= state.nameTagScale then
+						entry.lastNameTagScale = state.nameTagScale
+						local tagScale = state.nameTagScale / 100
+						billboard.Size = UDim2.fromOffset(
+							math.floor(220 * tagScale + 0.5),
+							math.floor(44 * tagScale + 0.5)
+						)
+						entry.nameTagName.Size = UDim2.new(1, 0, 0, math.floor(24 * tagScale + 0.5))
+						entry.nameTagName.TextSize = math.clamp(math.floor(15 * tagScale + 0.5), 8, 26)
+						entry.nameTagDist.Position = UDim2.fromOffset(0, math.floor(22 * tagScale + 0.5))
+						entry.nameTagDist.Size = UDim2.new(1, 0, 0, math.floor(18 * tagScale + 0.5))
+						entry.nameTagDist.TextSize = math.clamp(math.floor(12 * tagScale + 0.5), 8, 22)
+					end
+					billboard.Adornee = info.root or info.head or info.character
+					billboard.Enabled = true
+					local displayName = info.name
+					if entry.lastNameTagName ~= displayName then
+						entry.lastNameTagName = displayName
+						entry.nameTagName.Text = displayName
+					end
+					entry.nameTagDist.Visible = state.nameTagDistance
+					if state.nameTagDistance then
+						local distText = formatDistance(distance)
+						if entry.lastNameTagDistText ~= distText then
+							entry.lastNameTagDistText = distText
+							entry.nameTagDist.Text = distText
+						end
+					end
+				end
+			elseif entry.nameTag then
+				entry.nameTag.Enabled = false
+				if not state.nameTagsEnabled then
+					pcall(function()
+						entry.nameTag:Destroy()
+					end)
+					entry.nameTag = nil
+					entry.nameTagChar = nil
+					entry.nameTagName = nil
+					entry.nameTagDist = nil
+					entry.lastNameTagScale = nil
+					entry.lastNameTagName = nil
+					entry.lastNameTagDistText = nil
+				end
+			end
+		end
+	end
+
+	-- Remove entries for players that are no longer present.
+	local stale = {}
+	for userId in pairs(entries) do
+		if not seen[userId] then
+			table.insert(stale, userId)
+		end
+	end
+	for _, userId in ipairs(stale) do
+		local entry = entries[userId]
+		if entry then
+			destroyEntry(entry)
+		end
+	end
+end
+
+-- ============================================================================
+-- Aimbot: target search, mouse steering, toggle key and FOV circle
+-- ============================================================================
+do
+	local AIM_INPUT = {
+		Mouse2 = { mouse = Enum.UserInputType.MouseButton2, label = "Right Mouse" },
+		E = { key = Enum.KeyCode.E, label = "E" },
+		Q = { key = Enum.KeyCode.Q, label = "Q" },
+		LeftAlt = { key = Enum.KeyCode.LeftAlt, label = "Left Alt" },
+	}
+	local aimState = {
+		held = false,
+		keyWasDown = false,
+		keyName = nil,
+		toggleMode = nil,
+		status = "Off",
+		targetName = "--",
+		distance = "--",
+		highlight = nil,
+		highlightChar = nil,
+	}
+
+	local function aimKeyDown()
+		local input = AIM_INPUT[state.aimKey]
+		if not input then
+			return false
+		end
+		local ok, down
+		if input.mouse then
+			ok, down = pcall(function()
+				return UserInputService:IsMouseButtonPressed(input.mouse)
+			end)
+		else
+			ok, down = pcall(function()
+				return UserInputService:IsKeyDown(input.key)
+			end)
+		end
+		return ok and down == true
+	end
+
+	local function aimSameTeam(otherPlayer)
+		if not otherPlayer or otherPlayer.Team == nil or player.Team == nil then
+			return false
+		end
+		return otherPlayer.Team == player.Team
+	end
+
+	local function aimPartFor(info)
+		if not info.character then
+			return nil
+		end
+		if state.aimPart == "Head" then
+			return info.head or info.root
+		end
+		return info.root or info.head
+	end
+
+	local function aimWallBlocked(camera, part, otherCharacter)
+		-- True when a wall or part sits between the camera and the target part.
+		local origin = camera.CFrame.Position
+		local direction = part.Position - origin
+		if direction.Magnitude < 0.01 then
+			return false
+		end
+		local params = nil
+		if type(RaycastParams) == "table" and type(RaycastParams.new) == "function" then
+			local paramOk, made = pcall(function()
+				local rayParams = RaycastParams.new()
+				rayParams.FilterType = Enum.RaycastFilterType.Exclude
+				local ignore = {}
+				if player.Character then
+					table.insert(ignore, player.Character)
+				end
+				if otherCharacter and otherCharacter ~= player.Character then
+					table.insert(ignore, otherCharacter)
+				end
+				rayParams.FilterDescendantsInstances = ignore
+				rayParams.IgnoreWater = true
+				return rayParams
+			end)
+			if paramOk then
+				params = made
+			end
+		end
+		local ok, result
+		if params then
+			ok, result = pcall(function()
+				return Workspace:Raycast(origin, direction, params)
+			end)
+		else
+			ok, result = pcall(function()
+				return Workspace:Raycast(origin, direction)
+			end)
+		end
+		if not ok then
+			return false
+		end
+		return result ~= nil
+	end
+
+	-- --- Steering ---------------------------------------------------------
+	-- Right mouse look: Roblox turns the camera with the mouse and keeps the pointer
+	-- frozen in place (GetMouseLocation stops following the cursor), so the camera is
+	-- turned directly from a render step that runs right after the default camera.
+	-- A free pointer (aim key E / Q / Left Alt, or Toggle Mode) is moved with
+	-- mousemoverel. Executors without a working mousemoverel use the camera turn too.
+	local AIM_CAMERA_BIND = "XTRAA_AimCamera"
+
+	local steer = {
+		mouseOk = true, -- false when mousemoverel is missing or does not move the pointer
+		carryX = 0,
+		carryY = 0,
+		probeX = nil,
+		probeY = nil,
+		probeStepX = 0,
+		probeStepY = 0,
+		missFrames = 0,
+		camPart = nil,
+		camLook = nil,
+		camFactor = 0,
+		camBound = false,
+		camSeq = 0,
+		camSeen = 0,
+		camMissed = 0,
+	}
+
+	local function resetAimSteer()
+		steer.carryX, steer.carryY = 0, 0
+		steer.probeX, steer.probeY = nil, nil
+		steer.probeStepX, steer.probeStepY = 0, 0
+		steer.camPart = nil
+		steer.camLook = nil
+		steer.camFactor = 0
+	end
+
+	local function aimCameraStep()
+		local part = steer.camPart
+		if not part or destroyed or not loaded or not state.aimbotEnabled or not aimState.held then
+			steer.camPart = nil
+			steer.camLook = nil
+			return
+		end
+		if steer.camSeen ~= steer.camSeq then
+			steer.camSeen = steer.camSeq
+			steer.camMissed = 0
+		else
+			steer.camMissed = steer.camMissed + 1
+			if steer.camMissed >= 12 then
+				-- updateAim stopped refreshing the lock: give the camera back to the game.
+				steer.camPart = nil
+				steer.camLook = nil
+				return
+			end
+		end
+		local camera = Workspace.CurrentCamera
+		if not camera then
+			return
+		end
+		pcall(function()
+			local current = camera.CFrame
+			local position = current.Position
+			local want = part.Position - position
+			if want.Magnitude < 0.05 then
+				return
+			end
+			want = want.Unit
+			if math.abs(want.Y) > 0.999 then
+				-- Almost straight up or down: a tiny side offset keeps lookAt's up vector valid.
+				want = Vector3.new(want.X + 0.001, want.Y > 0 and 0.999 or -0.999, want.Z).Unit
+			end
+			local base = steer.camLook or current.LookVector
+			local blended = base:Lerp(want, steer.camFactor)
+			if blended.Magnitude < 0.05 then
+				blended = want
+			end
+			steer.camLook = blended.Unit
+			camera.CFrame = CFrame.lookAt(position, position + steer.camLook)
+		end)
+	end
+
+	local function aimCameraOn(part, factor)
+		steer.camPart = part
+		steer.camFactor = factor
+		steer.camSeq = steer.camSeq + 1
+		if not steer.camBound then
+			local ok = pcall(function()
+				RunService:BindToRenderStep(AIM_CAMERA_BIND, Enum.RenderPriority.Camera.Value + 2, aimCameraStep)
+			end)
+			steer.camBound = ok
+		end
+	end
+
+	V2.stopAimCamera = function()
+		steer.camPart = nil
+		steer.camLook = nil
+		steer.camFactor = 0
+		if steer.camBound then
+			steer.camBound = false
+			pcall(function()
+				RunService:UnbindFromRenderStep(AIM_CAMERA_BIND)
+			end)
+		end
+	end
+
+	local function rightMouseLook()
+		-- True while the right mouse button is held: the camera turns with the mouse.
+		local ok, down = pcall(function()
+			return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		end)
+		return ok and down == true
+	end
+
+	local function aimSteer(camera, part, factor, lookMode)
+		if lookMode or not steer.mouseOk or type(mousemoverel) ~= "function" then
+			-- Turn the camera toward the target; the target then settles in the middle
+			-- of the screen, inside the FOV circle.
+			aimCameraOn(part, factor)
+			return
+		end
+		steer.camPart = nil
+		steer.camLook = nil
+		steer.camFactor = 0
+		-- Free pointer: move the real mouse toward the target. WorldToViewportPoint
+		-- matches GetMouseLocation(), which ignores the top bar inset.
+		pcall(function()
+			local mousePos = UserInputService:GetMouseLocation()
+			if steer.probeX and (steer.probeStepX ~= 0 or steer.probeStepY ~= 0) then
+				if math.abs(mousePos.X - steer.probeX) >= 0.5 or math.abs(mousePos.Y - steer.probeY) >= 0.5 then
+					steer.missFrames = 0
+				else
+					-- The pointer did not move after a mouse step: this mousemoverel
+					-- does nothing, so the camera turn takes over.
+					steer.missFrames = steer.missFrames + 1
+					if steer.missFrames >= 8 then
+						steer.mouseOk = false
+					end
+				end
+			end
+			local screenPoint = camera:WorldToViewportPoint(part.Position)
+			local dx = screenPoint.X - mousePos.X
+			local dy = screenPoint.Y - mousePos.Y
+			if math.abs(dx) <= 0.05 and math.abs(dy) <= 0.05 then
+				steer.carryX, steer.carryY = 0, 0
+				steer.probeX, steer.probeY = mousePos.X, mousePos.Y
+				steer.probeStepX, steer.probeStepY = 0, 0
+				return
+			end
+			-- mousemoverel takes whole pixels: keep the small leftover part for the next frame.
+			local totalX = dx * factor + steer.carryX
+			local totalY = dy * factor + steer.carryY
+			local moveX = math.floor(math.abs(totalX) + 0.5) * (totalX < 0 and -1 or 1)
+			local moveY = math.floor(math.abs(totalY) + 0.5) * (totalY < 0 and -1 or 1)
+			steer.carryX = totalX - moveX
+			steer.carryY = totalY - moveY
+			steer.probeX, steer.probeY = mousePos.X, mousePos.Y
+			steer.probeStepX, steer.probeStepY = moveX, moveY
+			if moveX ~= 0 or moveY ~= 0 then
+				mousemoverel(moveX, moveY)
+			end
+		end)
+	end
+
+	local function clearAimHighlight()
+		local box = V2.aimTargetBox
+		if box and box.Visible then
+			box.Visible = false
+		end
+		for _, corner in ipairs(V2.aimTargetCorners or {}) do
+			if corner.frame.Visible then
+				corner.frame.Visible = false
+			end
+		end
+		if V2.aimTargetTag and V2.aimTargetTag.Visible then
+			V2.aimTargetTag.Visible = false
+		end
+		if aimState.highlight then
+			pcall(function()
+				aimState.highlight:Destroy()
+			end)
+			aimState.highlight = nil
+			aimState.highlightChar = nil
+		end
+	end
+	V2.clearAimHighlight = clearAimHighlight
+
+	local function showAimHighlight(camera, info)
+		local box = V2.aimTargetBox
+		if not box then
+			return
+		end
+		local character = info.character
+		-- 3D Highlight object: glows the target character on your screen.
+		if character then
+			if aimState.highlightChar ~= character or (aimState.highlight and aimState.highlight.Parent == nil) then
+				if aimState.highlight then
+					pcall(function()
+						aimState.highlight:Destroy()
+					end)
+					aimState.highlight = nil
+				end
+				aimState.highlightChar = nil
+				local madeOk, made = pcall(function()
+					local object = Instance.new("Highlight")
+					object.Name = "XTRAA_AimTarget"
+					object.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+					object.FillTransparency = 0.72
+					object.OutlineTransparency = 0.08
+					object.Adornee = character
+					object.Parent = character
+					return object
+				end)
+				if madeOk and made then
+					aimState.highlight = made
+					aimState.highlightChar = character
+				end
+			end
+			if aimState.highlight then
+				aimState.highlight.FillColor = theme.Accent
+				aimState.highlight.OutlineColor = mixColor(theme.Accent, P.White, 0.4)
+				aimState.highlight.Enabled = true
+			end
+		end
+		-- 2D box, corner brackets and tag around the target on your screen.
+		local xMin, yMin, xMax, yMax = characterScreenBounds(camera, character, info.humanoid)
+		if not xMin then
+			box.Visible = false
+			for _, corner in ipairs(V2.aimTargetCorners) do
+				corner.frame.Visible = false
+			end
+			V2.aimTargetTag.Visible = false
+			return
+		end
+		local viewport = screenGui.AbsoluteSize
+		local vpX = viewport.X > 0 and viewport.X or 1280
+		local vpY = viewport.Y > 0 and viewport.Y or 720
+		xMin = math.clamp(xMin, -vpX, vpX * 2)
+		xMax = math.clamp(xMax, -vpX, vpX * 2)
+		yMin = math.clamp(yMin, -vpY, vpY * 2)
+		yMax = math.clamp(yMax, -vpY, vpY * 2)
+		local pad = 6
+		local left, top = xMin - pad, yMin - pad
+		local boxW = math.max(xMax - xMin + pad * 2, 10)
+		local boxH = math.max(yMax - yMin + pad * 2, 10)
+		box.Position = UDim2.fromOffset(left, top)
+		box.Size = UDim2.fromOffset(boxW, boxH)
+		box.Visible = true
+		local cornerSize = 14
+		for _, corner in ipairs(V2.aimTargetCorners) do
+			corner.frame.Position = UDim2.fromOffset(
+				corner.right and (left + boxW - cornerSize) or left,
+				corner.bottom and (top + boxH - cornerSize) or top
+			)
+			corner.frame.Visible = true
+		end
+		local tag = V2.aimTargetTag
+		tag.Position = UDim2.fromOffset(math.clamp(left + boxW * 0.5 - 31, 2, vpX - 64), math.clamp(top - 20, 2, vpY - 18))
+		tag.Visible = true
+	end
+
+	V2.refreshAimUi = function()
+		local ui = V2.aimUi
+		if not ui then
+			return
+		end
+		local function setText(key, value)
+			local object = ui[key]
+			if object and object.Text ~= value then
+				object.Text = value
+			end
+		end
+		local input = AIM_INPUT[state.aimKey]
+		local keyName = input and input.label or "Right Mouse"
+		setText("key", (state.aimToggle and "Toggle " or "Hold ") .. keyName)
+		local status = state.aimbotEnabled and aimState.status or "Off"
+		setText("state", status)
+		local statusColor = P.Muted
+		if status == "Locked" then
+			statusColor = P.Green
+		elseif status == "Aiming" then
+			statusColor = P.Amber
+		elseif status == "Ready" or status == "No target" then
+			statusColor = P.Subtext
+		end
+		if ui.state and ui.state.TextColor3 ~= statusColor then
+			ui.state.TextColor3 = statusColor
+		end
+		setText("target", state.aimbotEnabled and aimState.targetName or "--")
+		setText("distance", state.aimbotEnabled and aimState.distance or "--")
+	end
+
+	V2.updateAim = function(dt)
+		local circle = V2.aimCircle
+		local showCircle = state.aimbotEnabled and state.aimShowFov
+		if circle then
+			if circle.Visible ~= showCircle then
+				circle.Visible = showCircle
+			end
+			if showCircle then
+				local diameter = math.max(8, math.floor(state.aimFov * 2 + 0.5))
+				if circle.Size.X.Offset ~= diameter then
+					circle.Size = UDim2.fromOffset(diameter, diameter)
+				end
+			end
+		end
+
+		aimState.status = "Off"
+		aimState.targetName = "--"
+		aimState.distance = "--"
+
+		if not state.aimbotEnabled then
+			aimState.held = false
+			aimState.keyWasDown = false
+			clearAimHighlight()
+			resetAimSteer()
+			return
+		end
+
+		local down = aimKeyDown()
+		if aimState.keyName ~= state.aimKey or aimState.toggleMode ~= state.aimToggle then
+			-- A new aim key or activation mode starts clean: an old Toggle Mode lock does not carry over.
+			aimState.keyName = state.aimKey
+			aimState.toggleMode = state.aimToggle
+			aimState.held = false
+			aimState.keyWasDown = down
+		end
+		if state.aimToggle then
+			if down and not aimState.keyWasDown then
+				aimState.held = not aimState.held
+			end
+		else
+			aimState.held = down
+		end
+		aimState.keyWasDown = down
+
+		if not aimState.held then
+			aimState.status = "Ready"
+			clearAimHighlight()
+			resetAimSteer()
+			return
+		end
+		aimState.status = "Aiming"
+
+		local camera = Workspace.CurrentCamera
+		if not camera then
+			aimState.status = "No target"
+			clearAimHighlight()
+			resetAimSteer()
+			return
+		end
+		-- WorldToViewportPoint uses the camera viewport, so the aim circle center is the
+		-- middle of camera.ViewportSize (the screen without the top bar).
+		local cameraViewport = camera.ViewportSize
+		local guiViewport = screenGui.AbsoluteSize
+		local vpX = (cameraViewport and cameraViewport.X > 0) and cameraViewport.X or (guiViewport.X > 0 and guiViewport.X or 1280)
+		local vpY = (cameraViewport and cameraViewport.Y > 0) and cameraViewport.Y or (guiViewport.Y > 0 and guiViewport.Y or 720)
+		local centerX, centerY = vpX * 0.5, vpY * 0.5
+		local cameraPos = camera.CFrame.Position
+		local fov = state.aimFov
+		local maxDistance = state.aimMaxDistance
+
+		local priority = state.aimPriority
+		local bestInfo, bestPart, bestScore, bestScreen = nil, nil, math.huge, math.huge
+		for _, info in ipairs(otherEntities(state.aimPlayers, state.aimBots)) do
+			local usable = info.alive and info.character ~= nil and info.humanoid ~= nil
+			if usable and not (state.aimTeamCheck and aimSameTeam(info.player)) then
+				local part = aimPartFor(info)
+				if part then
+					local distance = (part.Position - cameraPos).Magnitude
+					if distance > 0.01 and distance <= maxDistance then
+						local screenPoint = camera:WorldToViewportPoint(part.Position)
+						if screenPoint.Z > 0 then
+							local dx = screenPoint.X - centerX
+							local dy = screenPoint.Y - centerY
+							local screenDistance = math.sqrt(dx * dx + dy * dy)
+							if screenDistance <= fov then
+								-- Target Priority: Crosshair = closest to the crosshair, Distance = nearest
+								-- player in studs, Health = lowest health. Ties go to the crosshair.
+								local score = screenDistance
+								if priority == "Distance" then
+									score = distance
+								elseif priority == "Health" then
+									score = math.max(info.humanoid.Health, 0)
+								end
+								local better = score < bestScore - 1e-4
+									or (math.abs(score - bestScore) <= 1e-4 and screenDistance < bestScreen)
+								if better and (not state.aimWallCheck or not aimWallBlocked(camera, part, info.character)) then
+									bestInfo, bestPart, bestScore, bestScreen = info, part, score, screenDistance
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		if not bestInfo or not bestPart then
+			aimState.status = "No target"
+			clearAimHighlight()
+			resetAimSteer()
+			return
+		end
+
+		aimState.status = "Locked"
+		aimState.targetName = bestInfo.name
+		aimState.distance = formatDistance((bestPart.Position - camera.CFrame.Position).Magnitude)
+
+		-- Frame-time independent step: smoothness 0 snaps at once, 95 moves slowly.
+		-- Steer first: the lock on the target must never depend on the drawing code below.
+		local factor = (100 - math.clamp(state.aimSmoothness, 0, 95)) / 100
+		local step = 1 - (1 - factor) ^ (math.max(dt, 0.001) * 60)
+		aimSteer(camera, bestPart, math.clamp(step, 0.02, 1), rightMouseLook())
+
+		if state.aimHighlight then
+			showAimHighlight(camera, bestInfo)
+		else
+			clearAimHighlight()
+		end
+	end
+end
+
+-- ============================================================================
+-- Games page: current game info and saved games
+-- ============================================================================
+do
+	local SAVED_GAMES_FILE = "XTRAA_Games.cfg"
+	local MAX_SAVED_GAMES = 8
+	local savedGames = {}
+	local gameInfo = {
+		placeId = nil,
+		jobId = "",
+		name = nil,
+		creator = nil,
+		fetched = false,
+		fetching = false,
+	}
+
+	local function safeNumber(value)
+		if type(value) == "number" and value == value then
+			return value
+		end
+		if type(value) == "string" then
+			return tonumber(value)
+		end
+		return nil
+	end
+
+	local function readPlaceId()
+		local ok, value = pcall(function()
+			return game.PlaceId
+		end)
+		return ok and safeNumber(value) or nil
+	end
+
+	local function readJobId()
+		local ok, value = pcall(function()
+			return game.JobId
+		end)
+		if ok and type(value) == "string" then
+			return value
+		end
+		return ""
+	end
+
+	local function readUptime()
+		local ok, value = pcall(function()
+			return Workspace.DistributedGameTime
+		end)
+		if ok and type(value) == "number" and value >= 0 then
+			return value
+		end
+		return nil
+	end
+
+	local function readMaxPlayers()
+		local ok, value = pcall(function()
+			return Players.MaxPlayers
+		end)
+		if ok then
+			local number = safeNumber(value)
+			if number and number > 0 then
+				return number
+			end
+		end
+		return nil
+	end
+
+	local function displayGameName()
+		if gameInfo.name and gameInfo.name ~= "" then
+			return gameInfo.name
+		end
+		if gameInfo.placeId then
+			return "Place " .. tostring(gameInfo.placeId)
+		end
+		return "Unknown place"
+	end
+
+	local function loadSavedGames()
+		savedGames = {}
+		local data = nil
+		if type(isfile) == "function" and type(readfile) == "function" then
+			local existsOk, exists = pcall(isfile, SAVED_GAMES_FILE)
+			if existsOk and exists then
+				local readOk, text = pcall(readfile, SAVED_GAMES_FILE)
+				if readOk and type(text) == "string" then
+					data = text
+				end
+			end
+		end
+		local function addLoaded(placeId, name)
+			if not placeId or #savedGames >= MAX_SAVED_GAMES then
+				return
+			end
+			for _, entry in ipairs(savedGames) do
+				if entry.placeId == placeId then
+					return
+				end
+			end
+			table.insert(savedGames, {
+				placeId = placeId,
+				name = (type(name) == "string" and name ~= "" and name) or ("Place " .. tostring(placeId)),
+			})
+		end
+		if data then
+			-- Lines are "placeId|name". \r and \n are real carriage-return / newline escapes;
+			-- Lua patterns have no %r or %n classes.
+			for line in string.gmatch(data, "[^\r\n]+") do
+				local idText, name = string.match(line, "^(%d+)|(.*)$")
+				addLoaded(tonumber(idText), name)
+			end
+		elseif type(sharedEnv.XTRAA_SavedGames) == "table" then
+			for _, entry in ipairs(sharedEnv.XTRAA_SavedGames) do
+				if type(entry) == "table" then
+					addLoaded(safeNumber(entry.placeId), entry.name)
+				end
+			end
+		end
+	end
+
+	local function persistSavedGames()
+		local lines = {}
+		for _, entry in ipairs(savedGames) do
+			local cleanName = string.gsub(tostring(entry.name), "[\r\n|]", " ")
+			table.insert(lines, tostring(entry.placeId) .. "|" .. cleanName)
+		end
+		sharedEnv.XTRAA_SavedGames = savedGames
+		if type(shared) == "table" then
+			shared.XTRAA_SavedGames = savedGames
+		end
+		if type(writefile) == "function" then
+			pcall(writefile, SAVED_GAMES_FILE, table.concat(lines, "\n"))
+		end
+	end
+
+	local function refreshSavedList()
+		local ui = V2.gamesUi
+		if not ui then
+			return
+		end
+		if ui.rows then
+			for _, row in ipairs(ui.rows) do
+				pcall(function()
+					row.frame:Destroy()
+				end)
+			end
+			table.clear(ui.rows)
+		end
+		if not ui.listFrame then
+			return
+		end
+		for index, entry in ipairs(savedGames) do
+			local row = frame(ui.listFrame, "SavedGameRow_" .. tostring(entry.placeId), 0, (index - 1) * 43, 482, 39, P.Row, 9)
+			addStroke(row, P.Border, 0.94)
+			local nameLabel = label(row, "Name", entry.name, 12, 4, 290, 16, 12, P.Text, true)
+			nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			label(row, "PlaceId", "Place ID: " .. tostring(entry.placeId), 12, 21, 290, 14, 10, P.Muted, false)
+			local placeId = entry.placeId
+			makeButton(row, 318, 6, 76, 27, "Copy ID", "secondary", function()
+				V2.copyToClipboard(tostring(placeId), "Place ID")
+			end, "Button_copySaved_" .. tostring(placeId))
+			makeButton(row, 400, 6, 72, 27, "Remove", "danger", function()
+				V2.removeSavedGame(placeId)
+			end, "Button_removeSaved_" .. tostring(placeId))
+			table.insert(ui.rows, { frame = row })
+		end
+		ui.listFrame.CanvasSize = UDim2.fromOffset(0, #savedGames * 43)
+		if ui.empty then
+			ui.empty.Visible = #savedGames == 0
+		end
+		if ui.emptyHint then
+			ui.emptyHint.Visible = #savedGames == 0
+		end
+	end
+
+	local function syncSavedName()
+		-- A game saved before its name finished loading keeps the fallback name;
+		-- update it once GetProductInfo has returned the real name.
+		if not gameInfo.placeId or not gameInfo.name then
+			return
+		end
+		local fallback = "Place " .. tostring(gameInfo.placeId)
+		local changed = false
+		for _, entry in ipairs(savedGames) do
+			if entry.placeId == gameInfo.placeId and entry.name == fallback then
+				entry.name = gameInfo.name
+				changed = true
+			end
+		end
+		if changed then
+			persistSavedGames()
+			refreshSavedList()
+		end
+	end
+
+	local fetchGameInfo
+
+	local function refreshGameUi()
+		local ui = V2.gamesUi
+		if not ui then
+			return
+		end
+		-- Follow teleports: a new Place ID clears the old game name and starts a new lookup.
+		local latestPlace = readPlaceId()
+		if latestPlace and latestPlace ~= gameInfo.placeId then
+			gameInfo.placeId = latestPlace
+			gameInfo.name = nil
+			gameInfo.creator = nil
+			gameInfo.fetched = false
+			gameInfo.fetching = false
+		end
+		gameInfo.jobId = readJobId()
+		local placeId = gameInfo.placeId
+		local jobId = gameInfo.jobId
+		local uptime = readUptime()
+		local maxPlayers = readMaxPlayers()
+		local playerCount = 0
+		local okPlayers, allPlayers = pcall(function()
+			return Players:GetPlayers()
+		end)
+		if okPlayers and type(allPlayers) == "table" then
+			playerCount = #allPlayers
+		end
+
+		local function setText(object, value)
+			if object and object.Text ~= value then
+				object.Text = value
+			end
+		end
+		local nameText = displayGameName()
+		if not gameInfo.fetched and gameInfo.name == nil then
+			if placeId then
+				nameText = "Loading game name..."
+			else
+				nameText = "Unknown place"
+			end
+		end
+		setText(ui.name, nameText)
+		local creatorText
+		if gameInfo.creator then
+			creatorText = "by " .. gameInfo.creator
+		elseif not gameInfo.fetched then
+			creatorText = placeId and "Reading game details..." or "Creator details are not available"
+		else
+			creatorText = "Creator details are not available"
+		end
+		setText(ui.creator, creatorText)
+		setText(ui.placeId, placeId and tostring(placeId) or "--")
+		setText(ui.jobId, jobId ~= "" and jobId or "--")
+		if maxPlayers then
+			setText(ui.players, tostring(playerCount) .. " / " .. tostring(maxPlayers))
+		else
+			setText(ui.players, tostring(playerCount))
+		end
+		setText(ui.uptime, uptime and formatUptime(uptime) or "--")
+		setText(ui.maxPlayers, maxPlayers and tostring(maxPlayers) or "--")
+		setText(ui.player, player.DisplayName .. " (@" .. player.Name .. ")")
+		local teamText = "None"
+		pcall(function()
+			local team = player.Team
+			if team and type(team.Name) == "string" and team.Name ~= "" then
+				teamText = team.Name
+			end
+		end)
+		setText(ui.team, teamText)
+		if not gameInfo.fetched and not gameInfo.fetching then
+			fetchGameInfo()
+		end
+	end
+
+	fetchGameInfo = function()
+		if gameInfo.fetching or gameInfo.fetched then
+			return
+		end
+		local placeId = gameInfo.placeId or readPlaceId()
+		if not placeId then
+			return
+		end
+		gameInfo.placeId = placeId
+		gameInfo.fetching = true
+		local requestPlaceId = placeId
+		task.spawn(function()
+			local ok, info = pcall(function()
+				return game:GetService("MarketplaceService"):GetProductInfo(requestPlaceId, Enum.InfoType.Asset)
+			end)
+			if gameInfo.placeId ~= requestPlaceId then
+				return
+			end
+			if ok and type(info) == "table" then
+				if type(info.Name) == "string" and info.Name ~= "" then
+					gameInfo.name = info.Name
+				end
+				local creator = info.Creator
+				if type(creator) == "table" and type(creator.Name) == "string" and creator.Name ~= "" then
+					gameInfo.creator = creator.Name
+				end
+			end
+			gameInfo.fetched = true
+			gameInfo.fetching = false
+			syncSavedName()
+			refreshGameUi()
+		end)
+	end
+
+	V2.refreshGameUi = refreshGameUi
+	V2.copyPlaceId = function()
+		if destroyed then
+			return
+		end
+		local placeId = readPlaceId() or gameInfo.placeId
+		if not placeId then
+			notify("No Place ID available yet.", P.Amber)
+			return
+		end
+		V2.copyToClipboard(tostring(placeId), "Place ID")
+	end
+	V2.copyJobId = function()
+		if destroyed then
+			return
+		end
+		local jobId = readJobId()
+		if jobId == "" then
+			notify("No Job ID available here. Private servers and Studio often have none.", P.Amber)
+			return
+		end
+		V2.copyToClipboard(jobId, "Job ID")
+	end
+	V2.copyServerInfo = function()
+		if destroyed then
+			return
+		end
+		local placeId = readPlaceId() or gameInfo.placeId
+		local jobId = readJobId()
+		local uptime = readUptime()
+		local maxPlayers = readMaxPlayers()
+		local okPlayers, allPlayers = pcall(function()
+			return Players:GetPlayers()
+		end)
+		local playerCount = okPlayers and type(allPlayers) == "table" and #allPlayers or 0
+		local lines = {
+			CONFIG.Name .. " " .. CONFIG.Tag .. " - Server Info",
+			"Game: " .. displayGameName(),
+			"Place ID: " .. (placeId and tostring(placeId) or "--"),
+			"Job ID: " .. (jobId ~= "" and jobId or "--"),
+			"Players: " .. tostring(playerCount) .. (maxPlayers and (" / " .. tostring(maxPlayers)) or ""),
+			"Server Uptime: " .. (uptime and formatUptime(uptime) or "--"),
+			"Your Player: " .. player.DisplayName .. " (@" .. player.Name .. ")",
+		}
+		V2.copyToClipboard(table.concat(lines, "\n"), "Server info")
+	end
+	V2.saveCurrentGame = function()
+		if destroyed then
+			return
+		end
+		local placeId = readPlaceId() or gameInfo.placeId
+		if not placeId then
+			notify("No game is running yet.", P.Amber)
+			return
+		end
+		for _, entry in ipairs(savedGames) do
+			if entry.placeId == placeId then
+				notify("This game is already in Saved Games.", P.Amber)
+				return
+			end
+		end
+		if #savedGames >= MAX_SAVED_GAMES then
+			notify("Saved Games is full. Remove one first.", P.Amber)
+			return
+		end
+		local saveName = gameInfo.name
+		if not saveName or saveName == "" then
+			saveName = "Place " .. tostring(placeId)
+		end
+		table.insert(savedGames, { placeId = placeId, name = saveName })
+		persistSavedGames()
+		refreshSavedList()
+		notify("Game saved.", theme.Accent2)
+	end
+	V2.removeSavedGame = function(placeId)
+		if destroyed then
+			return
+		end
+		local removed = false
+		for index = #savedGames, 1, -1 do
+			if savedGames[index].placeId == placeId then
+				table.remove(savedGames, index)
+				removed = true
+			end
+		end
+		if removed then
+			persistSavedGames()
+			refreshSavedList()
+			notify("Game removed from Saved Games.", theme.Accent2)
+		end
+	end
+
+	loadSavedGames()
+	refreshSavedList()
+	refreshGameUi()
+end
+
+-- ============================================================================
+-- Player lists in the Tracers and Players pages (the old ESP list is optional now)
+-- ============================================================================
+local function refreshTracerCount()
+	local on = 0
+	for _, row in ipairs(V2.reg.tracerRows) do
+		if row.toggle and row.toggle.Value then
+			on = on + 1
+		end
+	end
+	if V2.reg.tracerCountLabel then
+		V2.reg.tracerCountLabel.Text = tostring(on) .. " / " .. tostring(#V2.reg.tracerRows) .. " on"
+	end
+end
+
+local function rowSubText(otherPlayer)
+	local team = otherPlayer.Team
+	local sub = "@" .. otherPlayer.Name
+	if team and team.Name and team.Name ~= "" then
+		sub = sub .. "  \u{2022}  " .. tostring(team.Name)
+	end
+	return sub
+end
+
+local function playerSignature(others)
+	-- The signature uses a stable order (by UserId), so players swapping distance rank
+	-- does not destroy and rebuild every list row twice a second.
+	local order = {}
+	for _, info in ipairs(others) do
+		table.insert(order, info)
+	end
+	table.sort(order, function(a, b)
+		return a.player.UserId < b.player.UserId
+	end)
+	local parts = {}
+	for _, info in ipairs(order) do
+		local otherPlayer = info.player
+		local team = otherPlayer.Team
+		table.insert(parts, table.concat({
+			tostring(otherPlayer.UserId),
+			tostring(otherPlayer.Name),
+			tostring(otherPlayer.DisplayName),
+			team and tostring(team.Name) or "",
+		}, ":"))
+	end
+	return table.concat(parts, "|")
+end
+
+local function buildPlayerLists(others)
+	-- The ESP page no longer has its own player list; this block stays optional.
+	local espScroll
+	if V2.reg.espListFrame then
+		espScroll = V2.reg.espListFrame.CanvasPosition
+	end
+	local tracerScroll = V2.reg.tracerListFrame.CanvasPosition
+	local inspectScroll = V2.inspectList.CanvasPosition
+	for _, row in ipairs(V2.reg.espRows) do
+		pcall(function()
+			row.frame:Destroy()
+		end)
+	end
+	table.clear(V2.reg.espRows)
+	for _, row in ipairs(V2.reg.tracerRows) do
+		pcall(function()
+			row.frame:Destroy()
+		end)
+	end
+	table.clear(V2.reg.tracerRows)
+	table.clear(tracerRowToggles)
+	for _, row in ipairs(V2.inspectRows) do
+		pcall(function()
+			row.frame:Destroy()
+		end)
+	end
+	table.clear(V2.inspectRows)
+
+	if V2.reg.espListFrame then
+		for index, info in ipairs(others) do
+			local otherPlayer = info.player
+			local userId = otherPlayer.UserId
+			local row = frame(V2.reg.espListFrame, "PlayerRow_" .. userId, 0, (index - 1) * 48, 348, 44, P.Row, 9)
+			addStroke(row, P.Border, 0.94)
+			local dot = frame(row, "Dot", 12, 17, 10, 10, espColorFor(otherPlayer), 5)
+			local displayLabel = label(row, "DisplayName", otherPlayer.DisplayName, 30, 5, 170, 16, 12, P.Text, true)
+			displayLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local subLabel = label(row, "Sub", rowSubText(otherPlayer), 30, 23, 170, 14, 10, P.Muted, false)
+			subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local distLabel = label(row, "Distance", formatDistance(info.distance), 222, 0, 114, 44, 11, P.Subtext, true, RIGHT)
+			table.insert(V2.reg.espRows, { frame = row, dot = dot, dist = distLabel, userId = userId })
+		end
+		V2.reg.espListFrame.CanvasSize = UDim2.fromOffset(0, #others * 48)
+	end
+
+	for index, info in ipairs(others) do
+		local otherPlayer = info.player
+		local userId = otherPlayer.UserId
+		local isOn = not state.tracersOff[userId]
+		local row = frame(V2.reg.tracerListFrame, "TracerRow_" .. userId, 0, (index - 1) * 56, 348, 52, P.Row, 9)
+		addStroke(row, P.Border, 0.94)
+		local dot = frame(row, "Dot", 12, 21, 10, 10, espColorFor(otherPlayer), 5)
+		local displayLabel = label(row, "DisplayName", otherPlayer.DisplayName, 30, 8, 158, 16, 12, P.Text, true)
+		displayLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local subLabel = label(row, "Sub", "@" .. otherPlayer.Name, 30, 26, 158, 14, 10, P.Muted, false)
+		subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local distLabel = label(row, "Distance", formatDistance(info.distance), 192, 0, 90, 52, 11, P.Subtext, false, RIGHT)
+		local toggle = makeToggle(row, 292, 14, isOn, function(value)
+			if value then
+				state.tracersOff[userId] = nil
+			else
+				state.tracersOff[userId] = true
+			end
+			markDirty()
+			refreshTracerCount()
+		end, "Toggle_tracer_" .. userId, tracerRowToggles)
+		table.insert(V2.reg.tracerRows, { frame = row, dot = dot, dist = distLabel, toggle = toggle, userId = userId })
+	end
+	V2.reg.tracerListFrame.CanvasSize = UDim2.fromOffset(0, #others * 56)
+	-- Keep the scroll position of both lists when rows are rebuilt after a join, leave or reorder.
+	if V2.reg.espListFrame and typeof(espScroll) == "Vector2" then
+		V2.reg.espListFrame.CanvasPosition = espScroll
+	end
+	if typeof(tracerScroll) == "Vector2" then
+		V2.reg.tracerListFrame.CanvasPosition = tracerScroll
+	end
+
+	for index, info in ipairs(others) do
+		local otherPlayer = info.player
+		local userId = otherPlayer.UserId
+		local row = new("TextButton", V2.inspectList, {
+			Name = "InspectRow_" .. userId,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Row,
+			Position = UDim2.fromOffset(0, (index - 1) * 54),
+			Size = UDim2.fromOffset(348, 50),
+		})
+		addCorner(row, 9)
+		local stroke = addStroke(row, P.Border, 0.94)
+		local dot = frame(row, "Dot", 12, 20, 10, 10, espColorFor(otherPlayer), 5)
+		local displayLabel = label(row, "DisplayName", otherPlayer.DisplayName, 30, 7, 170, 16, 12, P.Text, true)
+		displayLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local subLabel = label(row, "Sub", rowSubText(otherPlayer), 30, 25, 176, 14, 10, P.Muted, false)
+		subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local distLabel = label(row, "Distance", formatDistance(info.distance), 240, 0, 96, 50, 11, P.Subtext, true, RIGHT)
+		table.insert(V2.inspectRows, { frame = row, stroke = stroke, dot = dot, dist = distLabel, userId = userId })
+		row.Activated:Connect(function()
+			if not destroyed then
+				V2.selectInspected(userId)
+			end
+		end)
+		row.MouseEnter:Connect(function()
+			if not destroyed and V2.selectedUserId ~= userId then
+				animate(row, 0.12, { BackgroundColor3 = P.RowHover })
+			end
+		end)
+		row.MouseLeave:Connect(function()
+			if not destroyed and V2.selectedUserId ~= userId then
+				animate(row, 0.12, { BackgroundColor3 = P.Row })
+			end
+		end)
+	end
+	V2.inspectList.CanvasSize = UDim2.fromOffset(0, #others * 54)
+	if typeof(inspectScroll) == "Vector2" then
+		V2.inspectList.CanvasPosition = inspectScroll
+	end
+	if V2.emptyInspect then
+		V2.emptyInspect.Visible = #others == 0
+		V2.emptyInspectHint.Visible = #others == 0
+	end
+	if V2.inspectCount then
+		V2.inspectCount.Text = tostring(#others)
+	end
+	V2.refreshInspectRows()
+
+	local hasPlayers = #others > 0
+	if V2.reg.emptyEsp then
+		V2.reg.emptyEsp.Visible = not hasPlayers
+		V2.reg.emptyEspHint.Visible = not hasPlayers
+	end
+	V2.reg.emptyTracers.Visible = not hasPlayers
+	V2.reg.emptyTracersHint.Visible = not hasPlayers
+	if V2.reg.espCountLabel then
+		V2.reg.espCountLabel.Text = tostring(#others)
+	end
+	refreshTracerCount()
+end
+
+refreshPlayerLists = function(force)
+	if destroyed then
+		return
+	end
+	local others = otherPlayers()
+	local signature = playerSignature(others)
+	if force or signature ~= V2.reg.lastListSignature then
+		V2.reg.lastListSignature = signature
+		buildPlayerLists(others)
+	end
+
+	local byId = {}
+	for _, info in ipairs(others) do
+		byId[info.player.UserId] = info
+	end
+	for _, row in ipairs(V2.reg.espRows) do
+		local info = byId[row.userId]
+		if info then
+			local distText = formatDistance(info.distance)
+			if row.dist.Text ~= distText then
+				row.dist.Text = distText
+			end
+			row.dot.BackgroundColor3 = espColorFor(info.player)
+		end
+	end
+	for _, row in ipairs(V2.reg.tracerRows) do
+		local info = byId[row.userId]
+		if info then
+			local distText = formatDistance(info.distance)
+			if row.dist.Text ~= distText then
+				row.dist.Text = distText
+			end
+			row.dot.BackgroundColor3 = espColorFor(info.player)
+		end
+	end
+	for _, row in ipairs(V2.inspectRows) do
+		local info = byId[row.userId]
+		if info then
+			local distText = formatDistance(info.distance)
+			if row.dist.Text ~= distText then
+				row.dist.Text = distText
+			end
+			row.dot.BackgroundColor3 = espColorFor(info.player)
+		end
+	end
+	refreshStatusUi()
+end
+
+track(Players.PlayerAdded:Connect(function()
+	refreshPlayerLists(true)
+end))
+
+track(Players.PlayerRemoving:Connect(function(leavingPlayer)
+	local entry = entries[leavingPlayer.UserId]
+	if entry then
+		destroyEntry(entry)
+	end
+	if V2.selectedUserId == leavingPlayer.UserId then
+		V2.selectedUserId = nil
+		V2.refreshInspector()
+	end
+	if V2.watch and V2.watch.userId == leavingPlayer.UserId then
+		V2.stopWatching(true)
+		if loaded then
+			notify("Stopped watching " .. tostring(leavingPlayer.DisplayName) .. " (left the server).", theme.Accent2)
+		end
+	end
+	task.defer(function()
+		if not destroyed then
+			refreshPlayerLists(true)
+		end
+	end)
+end))
+-- ============================================================================
+-- State changes, tabs, save / reset, quick actions
+-- ============================================================================
+markDirty = function()
+	if dirty then
+		return
+	end
+	dirty = true
+	refreshSaveStatus()
+end
+
+setState = function(key, value, options)
+	options = options or {}
+
+	local bounds = RANGE_KEYS[key]
+	if bounds and type(value) == "number" then
+		if value ~= value then
+			return
+		end
+		value = math.clamp(math.floor(value + 0.5), bounds[1], bounds[2])
+	end
+	local allowed = ENUM_KEYS[key]
+	if allowed then
+		local valid = false
+		for _, option in ipairs(allowed) do
+			if option == value then
+				valid = true
+				break
+			end
+		end
+		if not valid then
+			return
+		end
+	end
+	if COLOR_KEYS[key] then
+		local valid = false
+		for _, swatch in ipairs(SWATCHES) do
+			if swatch.Hex == value then
+				valid = true
+				break
+			end
+		end
+		if not valid then
+			return
+		end
+	end
+	if state[key] == value then
+		return
+	end
+	state[key] = value
+
+	local toggle = V2.reg.togglesByKey[key]
+	if toggle then
+		toggle:Set(value, true)
+	end
+	local segmented = V2.reg.segmentsByKey[key]
+	if segmented then
+		segmented:Set(value, true)
+	end
+	local stepper = V2.reg.steppersByKey[key]
+	if stepper then
+		stepper:Set(value, true)
+		state[key] = stepper.Value
+	end
+	local swatches = V2.reg.swatchesByKey[key]
+	if swatches then
+		swatches:Set(value, true)
+	end
+	for _, entry in ipairs(V2.reg.extraControls) do
+		if entry.key == key then
+			entry.control:Set(state[key], true)
+		end
+	end
+
+	if key == "theme" then
+		applyTheme()
+		refreshThemeButtons()
+	elseif key == "uiScale" then
+		updateLayout()
+	elseif key == "worldFullbright" or key == "worldClockEnabled" or key == "worldClockTime"
+		or key == "worldFovEnabled" or key == "worldFov" or key == "worldFogEnabled"
+		or key == "worldFogStart" or key == "worldFogEnd" then
+		V2.applyWorld()
+		V2.refreshWorldUi()
+	elseif key == "animations" or key == "startMinimized" or key == "welcomeToast" then
+		-- Preferences only: animate(), startup and finishLoading read these when needed.
+	end
+	if string.sub(key, 1, 3) == "aim" and V2.refreshAimUi then
+		-- Aimbot values are read every frame; refresh the status card at once too.
+		V2.refreshAimUi()
+	end
+
+	if not options.silent then
+		markDirty()
+	end
+	if V2.logActivity then
+		V2.logActivity(key, value)
+	end
+
+	refreshStatusUi()
+	refreshPreview()
+	refreshTracerPreview()
+	refreshPlayerLists(false)
+	refreshSaveStatus()
+end
+
+applyStateToUi = function()
+	for key, toggle in pairs(V2.reg.togglesByKey) do
+		toggle:Set(state[key] == true, true)
+	end
+	for key, segmented in pairs(V2.reg.segmentsByKey) do
+		segmented:Set(state[key], true)
+	end
+	for key, stepper in pairs(V2.reg.steppersByKey) do
+		stepper:Set(state[key], true)
+		state[key] = stepper.Value
+	end
+	for key, swatches in pairs(V2.reg.swatchesByKey) do
+		swatches:Set(state[key], true)
+	end
+	for _, entry in ipairs(V2.reg.extraControls) do
+		entry.control:Set(state[entry.key], true)
+	end
+	applyTheme()
+	refreshThemeButtons()
+	updateLayout()
+	V2.applyWorld()
+	V2.refreshWorldUi()
+	refreshStatusUi()
+	refreshPreview()
+	refreshTracerPreview()
+	refreshPlayerLists(true)
+	V2.refreshInspector()
+	V2.refreshSessionUi()
+	refreshSaveStatus()
+end
+
+enableAllVisuals = function(on)
+	on = on == true
+	for _, key in ipairs({ "espEnabled", "tracersEnabled", "highlightsEnabled", "nameTagsEnabled" }) do
+		state[key] = on
+		local toggle = V2.reg.togglesByKey[key]
+		if toggle then
+			toggle:Set(on, true)
+		end
+	end
+	markDirty()
+	if V2.reg.recentLabel then
+		V2.reg.recentLabel.Text = on and "All visuals: on" or "All visuals: off"
+		V2.reg.recentLabel.TextColor3 = P.Ice
+	end
+	refreshStatusUi()
+	refreshPreview()
+	refreshPlayerLists(false)
+	refreshSaveStatus()
+	if loaded then
+		notify(on and "All visuals enabled." or "All visuals disabled.", on and theme.Accent or theme.Accent2)
+	end
+end
+
+local function resetPage(page)
+	page.Visible = false
+	page.Position = UDim2.fromOffset(0, 0)
+end
+
+selectTab = function(tabId)
+	if destroyed then
+		return
+	end
+	if V2.closeMenus then
+		-- Open dropdown and color menus belong to the page being left.
+		V2.closeMenus()
+	end
+	if tabId == "aimbot" or tabId == "esp" then
+		-- Old tab names: Aimbot and ESP share one page now.
+		tabId = "aimbotesp"
+	end
+	local target = V2.reg.pages[tabId]
+	if not target or currentTab == tabId then
+		return
+	end
+	local previousPage = currentTab and V2.reg.pages[currentTab] or nil
+	currentTab = tabId
+	if previousPage then
+		resetPage(previousPage)
+	end
+	for _, page in pairs(V2.reg.pages) do
+		if page ~= target then
+			page.Visible = false
+		end
+	end
+	target.Visible = true
+	if state.animations then
+		target.Position = UDim2.fromOffset(0, 10)
+		animate(target, 0.24, { Position = UDim2.fromOffset(0, 0) })
+	else
+		target.Position = UDim2.fromOffset(0, 0)
+	end
+	refreshNav()
+end
+
+saveSettings = function(silent)
+	local data = serializeState()
+	local fileOk = writeSavedText(data)
+	dirty = false
+	if fileOk then
+		lastSaveMessage = "Saved to " .. CONFIG.ConfigFile .. "."
+	else
+		lastSaveMessage = "Saved for this session (no file access)."
+	end
+	refreshSaveStatus()
+	if not silent then
+		notify("Settings saved.", theme.Accent)
+	end
+end
+
+resetSettings = function()
+	state = defaultState()
+	dirty = false
+	local fileOk = writeSavedText(serializeState())
+	if fileOk then
+		lastSaveMessage = "Defaults saved to " .. CONFIG.ConfigFile .. "."
+	else
+		lastSaveMessage = "Defaults restored for this session."
+	end
+	applyStateToUi()
+	if V2.reg.recentLabel then
+		V2.reg.recentLabel.Text = "Settings reset to defaults"
+		V2.reg.recentLabel.TextColor3 = P.Ice
+	end
+	if loaded then
+		updateESP()
+		notify("Settings reset to defaults.", theme.Accent2)
+	end
+end
+
+-- ============================================================================
+-- Destroy: stop every connection, overlay and world effect
+-- ============================================================================
+destroy = function()
+	if destroyed then
+		return
+	end
+	destroyed = true
+	toastToken = toastToken + 1
+	-- Clear the public handles first so a teardown problem can never leave a dead API behind.
+	if sharedEnv.XTRAA == api then
+		sharedEnv.XTRAA = nil
+	end
+	if sharedEnv ~= _G and _G.XTRAA == api then
+		_G.XTRAA = nil
+	end
+	pcall(V2.finishDrag)
+	pcall(V2.finishMiniDrag)
+	pcall(V2.clearAimHighlight)
+	pcall(V2.stopAimCamera)
+	pcall(V2.stopWatching, true)
+	pcall(V2.restoreWorld)
+
+	for _, connection in ipairs(connections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	connections = {}
+
+	for _, entry in pairs(entries) do
+		pcall(destroyEntry, entry)
+	end
+	entries = {}
+
+	if screenGui then
+		pcall(function()
+			screenGui:Destroy()
+		end)
+	end
+end
+
+-- ============================================================================
+-- Public API
+-- ============================================================================
+api.Version = CONFIG.Version
+api.Gui = screenGui
+
+-- Accept both api.Fn(args) and api:Fn(args) styles.
+local function apiArgs(...)
+	if (...) == api then
+		return select(2, ...)
+	end
+	return ...
+end
+
+function api.IsLoaded()
+	return loaded and not destroyed
+end
+
+function api.IsEnabled()
+	return state.espEnabled
+end
+
+function api.SetEnabled(...)
+	local value, silent = apiArgs(...)
+	if destroyed then
+		return state.espEnabled
+	end
+	setState("espEnabled", value == true, { silent = silent == true })
+	return state.espEnabled
+end
+
+function api.Toggle(...)
+	local silent = apiArgs(...)
+	return api.SetEnabled(not state.espEnabled, silent)
+end
+
+function api.SetFeature(...)
+	local key, value, silent = apiArgs(...)
+	if destroyed then
+		return false
+	end
+	local defaults = defaultState()
+	if key == "tracersOff" or defaults[key] == nil then
+		return false
+	end
+	if type(value) ~= type(defaults[key]) then
+		return false
+	end
+	setState(key, value, { silent = silent == true })
+	return true
+end
+
+function api.GetState()
+	local copy = {}
+	for key, value in pairs(state) do
+		if type(value) == "table" then
+			local inner = {}
+			for innerKey, innerValue in pairs(value) do
+				inner[innerKey] = innerValue
+			end
+			copy[key] = inner
+		else
+			copy[key] = value
+		end
+	end
+	return copy
+end
+
+function api.SelectTab(...)
+	local tabId = apiArgs(...)
+	if tabId == "aimbot" or tabId == "esp" then
+		-- Old tab names: Aimbot and ESP share one page now.
+		tabId = "aimbotesp"
+	end
+	if type(tabId) == "string" and V2.reg.pages[tabId] then
+		selectTab(tabId)
+	end
+end
+
+function api.Notify(...)
+	local message, accentColor = apiArgs(...)
+	notify(message, accentColor)
+end
+
+function api.Save()
+	saveSettings(false)
+end
+
+function api.Reset()
+	resetSettings()
+end
+
+function api.Show()
+	setGuiVisible(true)
+end
+
+function api.Hide()
+	setGuiVisible(false)
+end
+
+function api.ToggleVisible()
+	if destroyed then
+		return false
+	end
+	setGuiVisible(not guiVisible)
+	return guiVisible
+end
+
+function api.IsMaximized()
+	return V2.maximized == true
+end
+
+function api.SetMaximized(...)
+	local value = apiArgs(...)
+	if destroyed then
+		return false
+	end
+	V2.setMaximized(value == true, true)
+	return V2.maximized == true
+end
+
+function V2.resolvePlayer(userIdOrName)
+	if type(userIdOrName) == "number" then
+		local found = V2.playerById(userIdOrName)
+		if found then
+			return found
+		end
+	end
+	if type(userIdOrName) == "string" then
+		for _, otherPlayer in ipairs(Players:GetPlayers()) do
+			if otherPlayer ~= player and (otherPlayer.Name == userIdOrName or otherPlayer.DisplayName == userIdOrName) then
+				return otherPlayer
+			end
+		end
+	end
+	return nil
+end
+
+function api.SelectPlayer(...)
+	local target = apiArgs(...)
+	if destroyed then
+		return false
+	end
+	if target == nil then
+		V2.selectInspected(nil)
+		return false
+	end
+	local found = V2.resolvePlayer(target)
+	if not found then
+		return false
+	end
+	V2.selectInspected(found.UserId)
+	return V2.selectedUserId == found.UserId
+end
+
+function api.WatchPlayer(...)
+	local target = apiArgs(...)
+	if destroyed then
+		return false
+	end
+	if target == nil then
+		V2.stopWatching(false)
+		return false
+	end
+	local found = V2.resolvePlayer(target)
+	if not found then
+		return false
+	end
+	return V2.startWatching(found) == true
+end
+
+function api.StopWatching()
+	if destroyed then
+		return
+	end
+	V2.stopWatching(false)
+end
+
+function api.CopyConfig()
+	if destroyed then
+		return false
+	end
+	return V2.copyToClipboard(serializeState(), "Config")
+end
+
+api.Destroy = destroy
+pcall(function()
+	sharedEnv.XTRAA = api
+end)
+if sharedEnv ~= _G then
+	pcall(function()
+		_G.XTRAA = api
+	end)
+end
+
+-- ============================================================================
+-- Render loop: loading progress, FPS, uptime, lists and ESP
+-- ============================================================================
+local fpsFrames = 0
+local fpsElapsed = 0
+local uptimeAccumulator = 0
+local listAccumulator = 0
+V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0 }
+
+local renderErrorShown = false
+local renderErrorSeen = {}
+local renderErrorCount = 0
+local RENDER_ERROR_LIMIT = 20
+
+local function onRender(dt)
+	if destroyed then
+		return
+	end
+	dt = dt or 0
+	if dt < 0 then
+		dt = 0
+	end
+
+	if loadingActive then
+		LOADING.update(dt)
+		return
+	end
+	if not loaded then
+		return
+	end
+
+	fpsFrames = fpsFrames + 1
+	fpsElapsed = fpsElapsed + dt
+	if fpsElapsed >= 0.5 then
+		updateFps(fpsFrames / fpsElapsed)
+		fpsFrames = 0
+		fpsElapsed = 0
+	end
+
+	uptimeAccumulator = uptimeAccumulator + dt
+	if uptimeAccumulator >= 1 then
+		local whole = math.floor(uptimeAccumulator)
+		uptimeAccumulator = uptimeAccumulator - whole
+		loadedSeconds = loadedSeconds + whole
+		refreshUptime()
+	end
+
+	V2.snowTime = (V2.snowTime or 0) + dt
+	if V2.snowTick then
+		V2.snowTick(dt, V2.snowTime)
+	end
+
+	listAccumulator = listAccumulator + dt
+	if listAccumulator >= 0.5 then
+		listAccumulator = listAccumulator - 0.5
+		if state.espBots or state.aimBots then
+			refreshBotCharacters()
+		end
+		refreshPlayerLists(false)
+	end
+
+	V2.acc.world = V2.acc.world + dt
+	if V2.acc.world >= 0.5 then
+		V2.acc.world = V2.acc.world - 0.5
+		if V2.worldActive() then
+			V2.applyWorld()
+		end
+	end
+
+	V2.acc.inspector = V2.acc.inspector + dt
+	if V2.acc.inspector >= 0.25 then
+		V2.acc.inspector = V2.acc.inspector - 0.25
+		V2.refreshInspector()
+	end
+
+	-- An ESP error must never stop the aimbot below it.
+	local espOk, espProblem = pcall(updateESP)
+	if not espOk then
+		local message = "ESP: " .. tostring(espProblem)
+		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+			renderErrorSeen[message] = true
+		renderErrorCount = renderErrorCount + 1
+			pcall(warn, "[XTRAA] Render loop error: " .. message)
+		end
+	end
+	V2.updateAim(dt)
+	V2.acc.aimUi = V2.acc.aimUi + dt
+	if V2.acc.aimUi >= 0.2 then
+		V2.acc.aimUi = V2.acc.aimUi - 0.2
+		V2.refreshAimUi()
+	end
+	V2.acc.game = V2.acc.game + dt
+	if V2.acc.game >= 0.5 then
+		V2.acc.game = V2.acc.game - 0.5
+		V2.refreshGameUi()
+	end
+	V2.updateWatch()
+end
+
+track(RunService.RenderStepped:Connect(function(dt)
+	local renderOk, problem = xpcall(onRender, debug.traceback, dt)
+	if not renderOk then
+		local message = tostring(problem)
+		if not renderErrorShown and not loaded then
+			-- A frame error before loading finished: stop the loop and every other XTRAA task first,
+			-- then show the error report so nothing keeps running against a broken window.
+			renderErrorShown = true
+			pcall(destroy)
+			xtraaErrorScreen("Render loop error: " .. message)
+		else
+			local key = string.match(message, "^[^\n]*") or message
+			if not renderErrorSeen[key] and renderErrorCount < RENDER_ERROR_LIMIT then
+				-- A late frame error must not remove a working window: log each distinct error once and keep going.
+				renderErrorSeen[key] = true
+				renderErrorCount = renderErrorCount + 1
+				pcall(warn, "[XTRAA] Render loop error: " .. message)
+			end
+		end
+	end
+end))
+
+-- ============================================================================
+-- Startup
+-- ============================================================================
+applyStateToUi()
+selectTab("overview")
+refreshUptime()
+if state.startMinimized then
+	setMinimized(true)
+end
+
+task.defer(function()
+	if not destroyed then
+		updateLayout()
+	end
+end)
+
+print(string.format(
+	"[%s] %s v%s interface is ready. Loading screen running.",
+	CONFIG.Name, CONFIG.Tag, CONFIG.Version
+))
+end
+runRuntime()
+
+end, function(message)
+	-- If this run already registered its API, shut it down before the error report is shown
+	-- so no render loop, GUI or world change keeps running in the background.
+	pcall(function()
+		local function stopFailedHandle(handle)
+			if type(handle) == "table" and type(handle.IsLoaded) == "function" and type(handle.Destroy) == "function"
+				and handle.IsLoaded() == false then
+				handle.Destroy()
+			end
+		end
+		if type(getgenv) == "function" then
+			local env = getgenv()
+			if type(env) == "table" then
+				stopFailedHandle(env.XTRAA)
+			end
+		end
+		if type(_G) == "table" then
+			stopFailedHandle(_G.XTRAA)
+		end
+	end)
+	local traceOk, trace = pcall(function()
+		return debug.traceback(tostring(message), 2)
+	end)
+	return traceOk and trace or tostring(message)
+end)
+if not ok then
+	xtraaErrorScreen(err)
+end
 
