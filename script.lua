@@ -3661,8 +3661,8 @@ do
 		{ value = "None", label = "None" },
 	})
 	addRowColor(espPanel, 460, 2, "espColor", "Box Color", "Select the look", "palette", false)
-	addRowToggle(espPanel, 3, "espPlayers", "Show Players", "Draw ESP on other players", "users")
-	addRowToggle(espPanel, 4, "espBots", "Show Bots", "Draw ESP on NPCs and bots", "gamepad")
+	addRowToggle(espPanel, 3, "espPlayers", "Show Players", "ESP boxes and labels for players", "users")
+	addRowToggle(espPanel, 4, "espBots", "Show Bots", "ESP boxes and labels for bots", "gamepad")
 	addRowToggle(espPanel, 5, "showName", "Show Names", "Display player names", "tag")
 	addRowToggle(espPanel, 6, "showDistance", "Show Distance", "Show distance to players", "target")
 	addRowToggle(espPanel, 7, "showHealthBar", "Show Health", "Display player health", "stats")
@@ -5439,23 +5439,30 @@ end
 
 refreshBotCharacters = function()
 	local found = {}
-	local stack = { Workspace }
-	local steps = 0
-	while #stack > 0 and steps < 2500 do
-		local node = table.remove(stack)
-		steps += 1
+	-- First in, first out: the top levels of Workspace are always checked before
+	-- deep subtrees, so a map full of models cannot push a bot folder out of the scan.
+	local queue = { Workspace }
+	local head = 1
+	local visited = 0
+	while head <= #queue and visited < 4000 do
+		local node = queue[head]
+		head += 1
+		visited += 1
 		for _, child in ipairs(node:GetChildren()) do
 			if child:IsA("Model") then
 				local humanoid = child:FindFirstChildOfClass("Humanoid")
 				if humanoid then
-					if not Players:GetPlayerFromCharacter(child) then
+					-- A character rig has a root part or a head. Karts and seats also carry
+					-- a Humanoid, but they are not characters.
+					if (child:FindFirstChild("HumanoidRootPart") or child:FindFirstChild("Head"))
+						and not Players:GetPlayerFromCharacter(child) then
 						table.insert(found, { character = child, humanoid = humanoid })
 					end
 				else
-					table.insert(stack, child)
+					table.insert(queue, child)
 				end
-			elseif child:IsA("Folder") then
-				table.insert(stack, child)
+			elseif child:IsA("Folder") or child:IsA("Actor") then
+				table.insert(queue, child)
 			end
 		end
 	end
@@ -6212,7 +6219,11 @@ local function updateESP()
 	local viewport = screenGui.AbsoluteSize
 	local vpX = viewport.X > 0 and viewport.X or 1280
 	local vpY = viewport.Y > 0 and viewport.Y or 720
-	local others = otherEntities(state.espPlayers, state.espBots)
+	-- Show Players / Show Bots control the ESP boxes and labels only. Tracers,
+	-- highlights and name tags have their own switches and apply to every character
+	-- that is in the list.
+	local otherVisuals = state.tracersEnabled or state.highlightsEnabled or state.nameTagsEnabled
+	local others = otherEntities((state.espEnabled and state.espPlayers) or otherVisuals, (state.espEnabled and state.espBots) or otherVisuals)
 	local seen = {}
 	local maxDistance = state.maxDistance
 	local espOn = state.espEnabled
@@ -6274,7 +6285,8 @@ local function updateESP()
 				yMax = math.clamp(yMax, -vpY, vpY * 2)
 			end
 			local onScreen = xMin ~= nil and xMax > 0 and xMin < vpX and yMax > 0 and yMin < vpY
-			local show2d = espOn and inRange and onScreen
+			local showEsp = espOn and ((otherPlayer ~= nil and state.espPlayers) or (otherPlayer == nil and state.espBots))
+			local show2d = showEsp and inRange and onScreen
 
 			if show2d then
 				local boxW = xMax - xMin
@@ -8304,4 +8316,3 @@ end)
 if not ok then
 	xtraaErrorScreen(err)
 end
-
