@@ -10,7 +10,7 @@
 	  3. Fast way: paste this one line in the Xeno editor and execute it:
 	       loadstring(readfile("XTRAA.lua"))()
 	     Or load this .lua file with the editor file button. Do not paste this whole
-	     file by hand: it is about 285 KB and a big paste can fail or close the game.
+	     file by hand: it is about 290 KB and a big paste can fail or close the game.
 	  4. The loading screen shows first while the window is built, then the window opens.
 	  5. The GUI goes to gethui() so it stays hidden and out of PlayerGui.
 	     Settings save to XTRAA.cfg through writefile/readfile.
@@ -2243,7 +2243,7 @@ local snowLayer = new("Frame", window, {
 })
 snowLayer.ClipsDescendants = true
 local snowParts = {}
-for index = 1, 24 do
+for index = 1, 12 do
 	local size = 2 + math.floor(math.random() * 4)
 	local dot = frame(
 		snowLayer, "SnowDot" .. index, 0, 0, size, size,
@@ -2262,7 +2262,7 @@ for index = 1, 24 do
 		base = 0.4 + math.random() * 0.28,
 	})
 end
-for index = 1, 4 do
+for index = 1, 3 do
 	local flake = makeIcon(
 		snowLayer, "snowflake", 0, 0, 9 + index * 2,
 		(index % 2 == 0) and Color3.fromRGB(150, 190, 224) or Color3.fromRGB(104, 138, 172),
@@ -4146,9 +4146,9 @@ do
 	divider(ammoCard, "Div1", 16, 80, 484, 0.93)
 	label(ammoCard, "RefillTag", "WHAT IT REFILLS", 16, 92, 240, 14, 9, P.Muted, true)
 	local refillDefs = {
-		{ titleText = "Tool values", text = "IntValue and NumberValue objects inside your equipped tool and your backpack tools, such as Ammo, Clip, Mag, Magazine, Bullets or ReserveAmmo." },
-		{ titleText = "Tool attributes", text = "Number attributes on your tools, such as Ammo, AmmoCount, AmmoInMag, Clip or Reserve." },
-		{ titleText = "Player values and attributes", text = "Number attributes on your player, your character and its Humanoid, plus values in your player and leaderstats." },
+		{ titleText = "Tool values", text = "Number and text values (IntValue, NumberValue, StringValue) inside your tools, such as Ammo, Clip, Mag, Bullets or ReserveAmmo." },
+		{ titleText = "Tool and character attributes", text = "Number and text attributes on your tools, your character and its Humanoid, such as Ammo, AmmoCount, AmmoInMag, Clip or Reserve." },
+		{ titleText = "Player values and attributes", text = "Player attributes and values in your player, its folders and leaderstats. Text ammo like 30/90 fills to 90/90." },
 		{ titleText = "Caps", text = "MaxAmmo, AmmoMax, ClipSize, MaxClip, MagSize, MagCapacity, MaxReserve and more. A counter with no cap fills to " .. tostring(V2.ammoDefault) .. "." },
 	}
 	for index, def in ipairs(refillDefs) do
@@ -4161,7 +4161,7 @@ do
 	end
 	divider(ammoCard, "Div2", 16, 312, 484, 0.93)
 	label(ammoCard, "KnowTag", "GOOD TO KNOW", 16, 324, 240, 14, 9, P.Muted, true)
-	local knowText = label(ammoCard, "KnowText", "When an ammo counter drops below its cap, XTRAA sets it back on the same frame. This works on games that keep ammo on your side. If the server owns the ammo, the server still counts your shots and the server ammo does not change. Text ammo such as 30/90 is not changed.", 16, 340, 484, 44, 10, P.Muted, false)
+	local knowText = label(ammoCard, "KnowText", "When an ammo counter drops below its cap, XTRAA sets it back on the same frame. A text pair like 30/90 is filled up to 90/90. This works on games that keep ammo on your side. If the server owns the ammo, the server still counts your shots and the server ammo does not change.", 16, 340, 484, 44, 10, P.Muted, false)
 	knowText.TextWrapped = true
 	local tipText = label(ammoCard, "TipText", "Tip: the Ammo Status card shows the tool XTRAA found and how many counters it refills. A counter stays at the value the game or XTRAA set last when you turn the switch off.", 16, 392, 484, 28, 10, P.Muted, false)
 	tipText.TextWrapped = true
@@ -4912,7 +4912,15 @@ V2.syncWorldGroup = function(key)
 					saved[def.prop] = current
 				end
 			end
-			V2.putWorldValue(target, def.prop, def.value())
+			local want = def.value()
+			local okNow, now = pcall(function()
+				return target[def.prop]
+			end)
+			-- Writing the same value again makes the engine redo lighting and camera work
+			-- every half second, so only write real changes.
+			if not okNow or now ~= want then
+				V2.putWorldValue(target, def.prop, want)
+			end
 		end
 	elseif saved then
 		for _, def in ipairs(group.props) do
@@ -4961,8 +4969,13 @@ V2.refreshWorldUi = function()
 		return
 	end
 	local function setRow(entry, value, on)
-		entry.value.Text = value
-		entry.value.TextColor3 = on and theme.AccentSoft or P.Subtext
+		if entry.value.Text ~= value then
+			entry.value.Text = value
+		end
+		local color = on and theme.AccentSoft or P.Subtext
+		if entry.value.TextColor3 ~= color then
+			entry.value.TextColor3 = color
+		end
 	end
 	setRow(V2.worldUi.fullbright, state.worldFullbright and "On" or "Off", state.worldFullbright)
 	setRow(V2.worldUi.clock, state.worldClockEnabled and string.format("%02d:00", state.worldClockTime) or "Default", state.worldClockEnabled)
@@ -4978,12 +4991,13 @@ end
 -- Infinite Ammo: refill ammo counters on the local player's tools
 -- ============================================================================
 -- Games keep ammo in different places. XTRAA looks at the counters on your side:
---   * number attributes on your equipped tool, your backpack tools, your player,
---     your character and its Humanoid (for example Ammo, AmmoCount, AmmoInMag);
---   * IntValue and NumberValue objects inside your tools, your player and your
---     leaderstats (for example Clip, Magazine, Mag, Bullets, ReserveAmmo).
+--   * number and text attributes on your equipped tool, your backpack tools, your
+--     player, your character and its Humanoid (for example Ammo, AmmoCount, AmmoInMag);
+--   * IntValue, NumberValue and StringValue objects inside your tools, your player,
+--     its folders and leaderstats (Clip, Magazine, Mag, Bullets, ReserveAmmo, "30/90").
 -- A matching cap (MaxAmmo, ClipSize, MagCapacity, ReserveMax and so on) sets the
--- refill target. Without a cap the counter fills up to V2.ammoDefault.
+-- refill target. Without a cap the counter fills up to V2.ammoDefault. A text pair
+-- like "30/90" fills its first number up to the second.
 do
 	-- Cap names per ammo family. An entry with "word" is tried first when the counter
 	-- name holds that word, so ReserveAmmo finds MaxReserve before the generic MaxAmmo
@@ -5010,6 +5024,7 @@ do
 		local looksAmmo = string.find(lower, "ammo", 1, true) ~= nil or string.find(lower, "clip", 1, true) ~= nil
 			or string.find(lower, "magazine", 1, true) ~= nil or string.find(lower, "bullet", 1, true) ~= nil
 			or string.find(lower, "reserve", 1, true) ~= nil or string.find(lower, "shell", 1, true) ~= nil
+			or string.find(lower, "projectile", 1, true) ~= nil
 		if not looksAmmo then
 			-- "mag" and "round" are short words that can sit inside other words.
 			if lower == "mag" or lower == "mags" or string.sub(lower, -3) == "mag" then
@@ -5115,6 +5130,30 @@ do
 		return V2.ammoDefault
 	end
 
+	-- Text ammo comes as a plain number ("30") or as a pair ("30/90", spaces allowed).
+	-- A plain number fills to the cap. In a pair the first number fills up to the second.
+	local function ammoTextWanted(text, target)
+		if #text > 24 then
+			return nil
+		end
+		local lead, first, sep, second, tail = string.match(text, "^(%s*)(%d+)(%s*[/|:]%s*)(%d+)(%s*)$")
+		if first then
+			local current, maximum = tonumber(first), tonumber(second)
+			if current and maximum and current < maximum then
+				return lead .. second .. sep .. second .. tail
+			end
+			return nil
+		end
+		local head, number, rest = string.match(text, "^(%s*)(%d+)(%s*)$")
+		if number then
+			local current = tonumber(number)
+			if current and current < target then
+				return head .. tostring(target) .. rest
+			end
+		end
+		return nil
+	end
+
 	local function addCounterEntries(entries, container, attrs, items)
 		local attrByLower, valueByLower = {}, {}
 		if attrs then
@@ -5126,32 +5165,52 @@ do
 		end
 		if items then
 			for _, item in ipairs(items) do
-				local lower = string.lower(item.Name)
-				if ammoNameKind(item.Name) == "max" and valueByLower[lower] == nil then
-					valueByLower[lower] = item
+				local class = item.ClassName
+				if (class == "IntValue" or class == "NumberValue") and ammoNameKind(item.Name) == "max" then
+					local lower = string.lower(item.Name)
+					if valueByLower[lower] == nil then
+						valueByLower[lower] = item
+					end
 				end
 			end
 		end
 		if attrs then
 			for name, value in pairs(attrs) do
-				if type(value) == "number" and ammoNameKind(name) == "count" then
-					table.insert(entries, {
-						kind = "attr",
-						object = container,
-						name = name,
-						target = ammoTargetFor(string.lower(name), attrByLower, valueByLower),
-					})
+				if ammoNameKind(name) == "count" then
+					local kind = nil
+					if type(value) == "number" then
+						kind = "attr"
+					elseif type(value) == "string" then
+						kind = "attrtext"
+					end
+					if kind then
+						table.insert(entries, {
+							kind = kind,
+							object = container,
+							name = name,
+							target = ammoTargetFor(string.lower(name), attrByLower, valueByLower),
+						})
+					end
 				end
 			end
 		end
 		if items then
 			for _, item in ipairs(items) do
 				if ammoNameKind(item.Name) == "count" then
-					table.insert(entries, {
-						kind = "value",
-						object = item,
-						target = ammoTargetFor(string.lower(item.Name), attrByLower, valueByLower),
-					})
+					local class = item.ClassName
+					local kind = nil
+					if class == "IntValue" or class == "NumberValue" then
+						kind = "value"
+					elseif class == "StringValue" then
+						kind = "text"
+					end
+					if kind then
+						table.insert(entries, {
+							kind = kind,
+							object = item,
+							target = ammoTargetFor(string.lower(item.Name), attrByLower, valueByLower),
+						})
+					end
 				end
 			end
 		end
@@ -5165,6 +5224,7 @@ do
 		equippedTool = nil,
 		backpack = nil,
 		backpackCount = 0,
+		checkAccumulator = 0,
 		scanAccumulator = 1,
 		warned = false,
 	}
@@ -5209,11 +5269,15 @@ do
 					end
 					return nil
 				end
-				local function valueItems(container, deep)
+				local function valueItems(container, deep, limit)
 					local list = {}
 					local source = deep and container:GetDescendants() or container:GetChildren()
-					for _, item in ipairs(source) do
-						if item:IsA("IntValue") or item:IsA("NumberValue") then
+					local cap = limit or 400
+					for index, item in ipairs(source) do
+						if index > cap then
+							break
+						end
+						if item:IsA("IntValue") or item:IsA("NumberValue") or item:IsA("StringValue") then
 							table.insert(list, item)
 						end
 					end
@@ -5225,13 +5289,22 @@ do
 				local playerItems = valueItems(player, false)
 				local leaderstats = player:FindFirstChild("leaderstats")
 				if leaderstats then
-					for _, item in ipairs(valueItems(leaderstats, false)) do
+					for _, item in ipairs(valueItems(leaderstats, true, 200)) do
 						table.insert(playerItems, item)
+					end
+				end
+				-- Some games keep ammo in a small folder under the player, such as Stats or Values.
+				for _, child in ipairs(player:GetChildren()) do
+					local class = child.ClassName
+					if (class == "Folder" or class == "Configuration") and child.Name ~= "leaderstats" then
+						for _, item in ipairs(valueItems(child, true, 200)) do
+							table.insert(playerItems, item)
+						end
 					end
 				end
 				addCounterEntries(entries, player, attrsOf(player), playerItems)
 				if character then
-					addCounterEntries(entries, character, attrsOf(character), nil)
+					addCounterEntries(entries, character, attrsOf(character), valueItems(character, false))
 					local humanoid = character:FindFirstChildOfClass("Humanoid")
 					if humanoid then
 						addCounterEntries(entries, humanoid, attrsOf(humanoid), nil)
@@ -5251,34 +5324,52 @@ do
 	end
 
 	V2.updateAmmo = function(dt)
-		local player = Players.LocalPlayer
-		local character = player and player.Character
-		local equipped = nil
-		if character then
-			equipped = character:FindFirstChildOfClass("Tool")
-		end
-		local backpack = nil
-		local backpackCount = 0
-		if player then
-			backpack = player:FindFirstChildOfClass("Backpack")
-			if backpack then
-				backpackCount = #backpack:GetChildren()
+		dt = dt or 0
+		ammo.checkAccumulator = ammo.checkAccumulator + dt
+		ammo.scanAccumulator = ammo.scanAccumulator + dt
+		if ammo.checkAccumulator >= 0.15 then
+			-- A swapped tool or a changed backpack needs a new scan. The check runs a
+			-- few times a second, not every frame, so nothing is allocated per frame.
+			ammo.checkAccumulator = 0
+			local player = Players.LocalPlayer
+			local character = player and player.Character
+			local equipped = character and character:FindFirstChildOfClass("Tool") or nil
+			local backpack = player and player:FindFirstChildOfClass("Backpack") or nil
+			local backpackCount = backpack and #backpack:GetChildren() or 0
+			if equipped ~= ammo.equippedTool or backpack ~= ammo.backpack or backpackCount ~= ammo.backpackCount then
+				ammo.scanAccumulator = 2 -- scan on this same frame
 			end
 		end
-		ammo.scanAccumulator = ammo.scanAccumulator + (dt or 0)
-		if ammo.scanAccumulator >= 0.5 or equipped ~= ammo.equippedTool or backpack ~= ammo.backpack or backpackCount ~= ammo.backpackCount then
+		-- Tool swaps and backpack changes already force a scan above. This slower
+		-- fallback catches a counter that the game adds to a tool later.
+		if ammo.scanAccumulator >= 2 then
 			ammo.scanAccumulator = 0
 			V2.ammoScan()
+			-- Show the new tool name and counter count right away.
+			V2.refreshAmmoUi()
 		end
 		for _, entry in ipairs(ammo.entries) do
+			local kind = entry.kind
 			local current
-			if entry.kind == "attr" then
+			if kind == "attr" or kind == "attrtext" then
 				current = entry.object:GetAttribute(entry.name)
 			else
 				current = entry.object.Value
 			end
-			if type(current) == "number" and current < entry.target then
-				if entry.kind == "attr" then
+			if kind == "text" or kind == "attrtext" then
+				if type(current) == "string" then
+					local wanted = ammoTextWanted(current, entry.target)
+					if wanted and wanted ~= current then
+						if kind == "attrtext" then
+							entry.object:SetAttribute(entry.name, wanted)
+						else
+							entry.object.Value = wanted
+						end
+						ammo.refills = ammo.refills + 1
+					end
+				end
+			elseif type(current) == "number" and current < entry.target then
+				if kind == "attr" then
 					entry.object:SetAttribute(entry.name, entry.target)
 				else
 					entry.object.Value = entry.target
@@ -5293,8 +5384,13 @@ do
 			return
 		end
 		local function setRow(entry, value, on)
-			entry.value.Text = value
-			entry.value.TextColor3 = on and theme.AccentSoft or P.Subtext
+			if entry.value.Text ~= value then
+				entry.value.Text = value
+			end
+			local color = on and theme.AccentSoft or P.Subtext
+			if entry.value.TextColor3 ~= color then
+				entry.value.TextColor3 = color
+			end
 		end
 		local on = state.infAmmo == true
 		setRow(V2.ammoUi.status, on and "On" or "Off", on)
@@ -5306,7 +5402,8 @@ do
 	V2.syncAmmo = function()
 		if state.infAmmo then
 			ammo.refills = 0
-			ammo.scanAccumulator = 1
+			ammo.scanAccumulator = 2
+			ammo.checkAccumulator = 1
 			V2.updateAmmo(0)
 		else
 			ammo.entries = {}
@@ -5316,6 +5413,8 @@ do
 			ammo.equippedTool = nil
 			ammo.backpack = nil
 			ammo.backpackCount = 0
+			ammo.scanAccumulator = 0
+			ammo.checkAccumulator = 0
 		end
 		V2.refreshAmmoUi()
 	end
@@ -5746,9 +5845,16 @@ updateFps = function(fps)
 	end
 	fpsHistory[FPS_N] = rounded
 	if V2.reg.fpsLabel then
-		V2.reg.fpsLabel.Text = "FPS: " .. tostring(rounded)
+		local fpsText = "FPS: " .. tostring(rounded)
+		if V2.reg.fpsLabel.Text ~= fpsText then
+			V2.reg.fpsLabel.Text = fpsText
+		end
 	end
-	redrawFpsChart()
+	-- The chart lives on the Overview page: skip its 39 segment updates while that page is closed.
+	local overview = V2.reg.pages and V2.reg.pages.overview
+	if overview == nil or overview.Visible then
+		redrawFpsChart()
+	end
 end
 
 local function refreshUptime()
@@ -5878,6 +5984,13 @@ refreshBotCharacters = function()
 		end
 	end
 	botList = found
+end
+
+-- The one rule for "bots are needed": the same switches that add bots to the ESP
+-- list and the aimbot target list decide when the workspace is scanned for them.
+V2.botsNeeded = function()
+	return (state.espEnabled and state.espBots) or state.tracersEnabled or state.highlightsEnabled
+		or state.nameTagsEnabled or (state.aimbotEnabled and state.aimBots)
 end
 
 local function otherPlayers()
@@ -6053,10 +6166,14 @@ function V2.refreshWatchUi()
 		end
 	end
 	if V2.inspector.hint then
+		local hintText
 		if watchingName then
-			V2.inspector.hint.Text = "Watching " .. watchingName .. ". Your camera follows this player until you press Stop Watching."
+			hintText = "Watching " .. watchingName .. ". Your camera follows this player until you press Stop Watching."
 		else
-			V2.inspector.hint.Text = "Copy uses setclipboard. Watch moves your camera to the selected player until you stop it."
+			hintText = "Copy uses setclipboard. Watch moves your camera to the selected player until you stop it."
+		end
+		if V2.inspector.hint.Text ~= hintText then
+			V2.inspector.hint.Text = hintText
 		end
 	end
 end
@@ -6408,19 +6525,41 @@ local function destroyEntryEffects(entry)
 end
 
 local function hideEntry(entry)
-	entry.tracer.Visible = false
-	entry.boxFull.Visible = false
-	for _, corner in ipairs(entry.corners) do
-		corner.frame.Visible = false
+	-- Each Visible property is written only when its cached flag says it is still shown.
+	if entry.vTracer then
+		entry.vTracer = false
+		entry.tracer.Visible = false
 	end
-	entry.healthBg.Visible = false
-	entry.healthText.Visible = false
-	entry.nameText.Visible = false
-	entry.distText.Visible = false
-	if entry.highlight then
+	if entry.vFullBox then
+		entry.vFullBox = false
+		entry.boxFull.Visible = false
+	end
+	if entry.vCorners then
+		entry.vCorners = false
+		for _, corner in ipairs(entry.corners) do
+			corner.frame.Visible = false
+		end
+	end
+	if entry.vHealthBg then
+		entry.vHealthBg = false
+		entry.healthBg.Visible = false
+	end
+	if entry.vHealthText then
+		entry.vHealthText = false
+		entry.healthText.Visible = false
+	end
+	if entry.vName then
+		entry.vName = false
+		entry.nameText.Visible = false
+	end
+	if entry.vDist then
+		entry.vDist = false
+		entry.distText.Visible = false
+	end
+	if entry.highlight and entry.highlight.Enabled then
 		entry.highlight.Enabled = false
 	end
-	if entry.nameTag then
+	if entry.nameTag and entry.nameTag.Enabled then
 		entry.nameTag.Enabled = false
 	end
 end
@@ -6620,12 +6759,17 @@ local function updateESP()
 
 	local anyOn = state.espEnabled or state.tracersEnabled or state.highlightsEnabled or state.nameTagsEnabled
 	if not anyOn then
-		for _, entry in pairs(entries) do
-			hideEntry(entry)
-			destroyEntryEffects(entry)
+		-- Hide and clean every entry once. An idle ESP then costs nothing per frame.
+		if not V2.espIdle then
+			V2.espIdle = true
+			for _, entry in pairs(entries) do
+				hideEntry(entry)
+				destroyEntryEffects(entry)
+			end
 		end
 		return
 	end
+	V2.espIdle = false
 
 	local viewport = screenGui.AbsoluteSize
 	local vpX = viewport.X > 0 and viewport.X or 1280
@@ -6634,7 +6778,7 @@ local function updateESP()
 	-- highlights and name tags have their own switches and apply to every character
 	-- that is in the list.
 	local otherVisuals = state.tracersEnabled or state.highlightsEnabled or state.nameTagsEnabled
-	local others = otherEntities((state.espEnabled and state.espPlayers) or otherVisuals, (state.espEnabled and state.espBots) or otherVisuals)
+	local others = otherEntities((state.espEnabled and state.espPlayers) or otherVisuals, V2.botsNeeded())
 	local seen = {}
 	local maxDistance = state.maxDistance
 	local espOn = state.espEnabled
@@ -6678,42 +6822,80 @@ local function updateESP()
 				healthFrac = math.clamp(info.humanoid.Health / math.max(info.humanoid.MaxHealth, 1), 0, 1)
 			end
 
-			-- Box colours
-			entry.boxStroke.Color = color
-			for _, corner in ipairs(entry.corners) do
-				for _, bar in ipairs(corner.bars) do
-					bar.BackgroundColor3 = color
+			-- Box colours: write them only when the colour changes.
+			if entry.lastBoxColor ~= color then
+				entry.lastBoxColor = color
+				entry.boxStroke.Color = color
+				for _, corner in ipairs(entry.corners) do
+					for _, bar in ipairs(corner.bars) do
+						bar.BackgroundColor3 = color
+					end
 				end
 			end
 
-			-- 2D bounds on screen
-			local xMin, yMin, xMax, yMax = characterScreenBounds(camera, info.character, info.humanoid)
-			if xMin then
-				-- Keep the offset numbers sane when a player is very close to the camera.
-				xMin = math.clamp(xMin, -vpX, vpX * 2)
-				xMax = math.clamp(xMax, -vpX, vpX * 2)
-				yMin = math.clamp(yMin, -vpY, vpY * 2)
-				yMax = math.clamp(yMax, -vpY, vpY * 2)
-			end
-			local onScreen = xMin ~= nil and xMax > 0 and xMin < vpX and yMax > 0 and yMin < vpY
+			-- 2D box: the screen projection is the most costly step of the frame, so it
+			-- runs only when a box can show. Tracers and highlights do not need it.
 			local showEsp = espOn and ((otherPlayer ~= nil and state.espPlayers) or (otherPlayer == nil and state.espBots))
-			local show2d = showEsp and inRange and onScreen
+			local show2d = false
+			local xMin, yMin, xMax, yMax
+			if showEsp and inRange then
+				xMin, yMin, xMax, yMax = characterScreenBounds(camera, info.character, info.humanoid)
+				if xMin then
+					-- Keep the offset numbers sane when a player is very close to the camera.
+					xMin = math.clamp(xMin, -vpX, vpX * 2)
+					xMax = math.clamp(xMax, -vpX, vpX * 2)
+					yMin = math.clamp(yMin, -vpY, vpY * 2)
+					yMax = math.clamp(yMax, -vpY, vpY * 2)
+					show2d = xMax > 0 and xMin < vpX and yMax > 0 and yMin < vpY
+				end
+			end
+
+			-- Visible switches: each Visible property is written only when its flag changes.
+			local fullBoxVisible = show2d and style == "Full"
+			local cornersVisible = show2d and style == "Corners"
+			local healthBgVisible = show2d and state.showHealthBar == true and hasHealth
+			local healthTextVisible = healthBgVisible and state.showHealthPercent == true
+			local nameVisible = show2d and state.showName == true
+			local distVisible = show2d and state.showDistance == true
+			if entry.vFullBox ~= fullBoxVisible then
+				entry.vFullBox = fullBoxVisible
+				entry.boxFull.Visible = fullBoxVisible
+			end
+			if entry.vCorners ~= cornersVisible then
+				entry.vCorners = cornersVisible
+				for _, corner in ipairs(entry.corners) do
+					corner.frame.Visible = cornersVisible
+				end
+			end
+			if entry.vHealthBg ~= healthBgVisible then
+				entry.vHealthBg = healthBgVisible
+				entry.healthBg.Visible = healthBgVisible
+			end
+			if entry.vHealthText ~= healthTextVisible then
+				entry.vHealthText = healthTextVisible
+				entry.healthText.Visible = healthTextVisible
+			end
+			if entry.vName ~= nameVisible then
+				entry.vName = nameVisible
+				entry.nameText.Visible = nameVisible
+			end
+			if entry.vDist ~= distVisible then
+				entry.vDist = distVisible
+				entry.distText.Visible = distVisible
+			end
 
 			if show2d then
 				local boxW = xMax - xMin
 				local boxH = yMax - yMin
 				local centerX = xMin + boxW * 0.5
 
-				entry.boxFull.Visible = style == "Full"
-				if style == "Full" then
+				if fullBoxVisible then
 					entry.boxFull.Position = UDim2.fromOffset(xMin, yMin)
 					entry.boxFull.Size = UDim2.fromOffset(boxW, boxH)
 				end
 
-				local cornersVisible = style == "Corners"
-				for _, corner in ipairs(entry.corners) do
-					corner.frame.Visible = cornersVisible
-					if cornersVisible then
+				if cornersVisible then
+					for _, corner in ipairs(entry.corners) do
 						corner.frame.Position = UDim2.fromOffset(
 							corner.right and (xMax - CORNER) or xMin,
 							corner.bottom and (yMax - CORNER) or yMin
@@ -6722,8 +6904,7 @@ local function updateESP()
 				end
 
 				-- Health bar
-				entry.healthBg.Visible = state.showHealthBar and hasHealth
-				if entry.healthBg.Visible then
+				if healthBgVisible then
 					local barHeight = math.max(boxH, 8)
 					entry.healthBg.Position = UDim2.fromOffset(xMin - 9, yMin)
 					entry.healthBg.Size = UDim2.fromOffset(5, barHeight)
@@ -6739,8 +6920,7 @@ local function updateESP()
 				end
 
 				-- Health percent: only with Show Health on, because the Aimbot & ESP page has one Show Health switch.
-				entry.healthText.Visible = state.showHealthBar and state.showHealthPercent and hasHealth
-				if entry.healthText.Visible then
+				if healthTextVisible then
 					local percentText = tostring(math.floor(healthFrac * 100 + 0.5)) .. "%"
 					if entry.healthText.Text ~= percentText then
 						entry.healthText.Text = percentText
@@ -6749,8 +6929,7 @@ local function updateESP()
 				end
 
 				-- Name
-				entry.nameText.Visible = state.showName
-				if state.showName then
+				if nameVisible then
 					local displayName = info.name
 					if entry.nameText.Text ~= displayName then
 						entry.nameText.Text = displayName
@@ -6759,23 +6938,13 @@ local function updateESP()
 				end
 
 				-- Distance
-				entry.distText.Visible = state.showDistance
-				if state.showDistance then
+				if distVisible then
 					local distText = formatDistance(distance)
 					if entry.distText.Text ~= distText then
 						entry.distText.Text = distText
 					end
 					entry.distText.Position = UDim2.fromOffset(centerX - 65, yMax + 4)
 				end
-			else
-				entry.boxFull.Visible = false
-				for _, corner in ipairs(entry.corners) do
-					corner.frame.Visible = false
-				end
-				entry.healthBg.Visible = false
-				entry.healthText.Visible = false
-				entry.nameText.Visible = false
-				entry.distText.Visible = false
 			end
 
 			-- Tracer line
@@ -6796,11 +6965,17 @@ local function updateESP()
 					if length < 4 then
 						tracerVisible = false
 					else
-						entry.tracer.Visible = true
+						if not entry.vTracer then
+							entry.vTracer = true
+							entry.tracer.Visible = true
+						end
 						entry.tracer.Position = UDim2.fromOffset((startX + endX) * 0.5, (startY + endY) * 0.5)
 						entry.tracer.Size = UDim2.fromOffset(length, state.tracerThickness)
 						entry.tracer.Rotation = math.deg(math.atan2(dy, dx))
-						entry.tracer.BackgroundColor3 = tracerColor
+						if entry.lastTracerColor ~= tracerColor then
+							entry.lastTracerColor = tracerColor
+							entry.tracer.BackgroundColor3 = tracerColor
+						end
 						local transparency = 0.04
 						if state.tracerFade then
 							local fadeRatio = math.clamp(distance / math.max(maxDistance, 1), 0, 1)
@@ -6810,7 +6985,8 @@ local function updateESP()
 					end
 				end
 			end
-			if not tracerVisible then
+			if not tracerVisible and entry.vTracer then
+				entry.vTracer = false
 				entry.tracer.Visible = false
 			end
 
@@ -8565,7 +8741,7 @@ local fpsFrames = 0
 local fpsElapsed = 0
 local uptimeAccumulator = 0
 local listAccumulator = 0
-V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0, ammoUi = 0 }
+V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0, ammoUi = 0, bots = 1, snow = 0 }
 
 local renderErrorShown = false
 local renderErrorSeen = {}
@@ -8607,16 +8783,30 @@ local function onRender(dt)
 
 	V2.snowTime = (V2.snowTime or 0) + dt
 	if V2.snowTick then
-		V2.snowTick(dt, V2.snowTime)
+		-- Snow is slow: 24 updates a second look the same and cost much less.
+		V2.acc.snow = V2.acc.snow + dt
+		if V2.acc.snow >= 1 / 24 then
+			V2.snowTick(V2.acc.snow, V2.snowTime)
+			V2.acc.snow = V2.acc.snow - 1 / 24
+		end
 	end
 
 	listAccumulator = listAccumulator + dt
-	if listAccumulator >= 0.5 then
-		listAccumulator = listAccumulator - 0.5
-		if state.espBots or state.aimBots then
+	if listAccumulator >= 1 then
+		listAccumulator = listAccumulator - 1
+		refreshPlayerLists(false)
+	end
+
+	-- Bots spawn and leave slowly: one scan a second is enough. While no bot feature is
+	-- on, nothing is scanned at all, so the workspace walk costs nothing when idle.
+	if V2.botsNeeded() then
+		V2.acc.bots = V2.acc.bots + dt
+		if V2.acc.bots >= 1 then
+			V2.acc.bots = 0
 			refreshBotCharacters()
 		end
-		refreshPlayerLists(false)
+	else
+		V2.acc.bots = 1
 	end
 
 	V2.acc.world = V2.acc.world + dt
