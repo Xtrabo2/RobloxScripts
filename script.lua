@@ -23,8 +23,8 @@
 	  Square button ...... maximize to fill the screen, or restore the window
 	  x .................. close XTRAA, stop every visual and restore lighting
 
-	Eleven tabs: Overview, Games, Aimbot & ESP, Trigger Bot, Tracers, Visuals, Players,
-	World, Misc, Interface, Settings. Aimbot and ESP share one page with two panels.
+	Twelve tabs: Overview, Games, Aimbot & ESP, Trigger Bot, Tracers, Visuals, Players,
+	World, Misc, Extras, Interface, Settings. Aimbot and ESP share one page with two panels.
 	Everything is client-side: ESP, tracers, highlights, name tags, aimbot, trigger
 	bot, player inspector, infinite ammo and world tweaks run only on your screen.
 
@@ -280,6 +280,15 @@ local function defaultState()
 		teamColors = false,
 		espColor = "7DD3FC",
 		maxDistance = 1000,
+		-- ESP extras
+		espSkeleton = false,          -- bone lines on tracked characters
+		espArrows = false,            -- screen edge arrows for characters out of view
+		espItems = false,             -- items, tools and drops under Workspace
+		-- On-screen feedback
+		crosshairEnabled = false,     -- custom crosshair at the screen center
+		crosshairSize = 10,           -- px (4..24)
+		hitMarkersEnabled = false,    -- X mark and damage when a shot lands
+		killFeedEnabled = false,      -- who died, top right
 		-- Aimbot
 		aimbotEnabled = false,
 		aimPlayers = true,            -- aim at other players
@@ -295,14 +304,19 @@ local function defaultState()
 		aimFov = 160,                 -- FOV circle radius from the screen center in pixels (40..600)
 		aimSmoothness = 50,           -- percent 0..95 (0 = instant)
 		aimMaxDistance = 500,         -- studs
-		-- Trigger Bot (NPC training bots only)
+		aimLead = false,              -- Aim Prediction: lead a moving target
+		aimLeadMs = 80,               -- milliseconds of target movement to lead
+		-- Trigger Bot
 		triggerEnabled = false,
 		triggerKey = "T",             -- "None" | "F" | "G" | "T" | "LeftAlt" (hold to arm)
 		triggerFov = 80,              -- target area radius from the screen center in pixels (20..400)
 		triggerRange = 200,           -- studs (50..1000)
 		triggerDelay = 150,           -- milliseconds a bot must stay in the area before the first shot
 		triggerCooldown = 200,        -- milliseconds between trigger shots
-		triggerLos = true,            -- true = fire only when the bot is in clear line of sight
+		triggerLos = true,            -- true = fire only when the target is in clear line of sight
+		triggerPlayers = false,       -- also fire at other players (team check applies)
+		triggerBurst = 1,             -- shots per burst (1..5)
+		triggerBurstPause = 0,        -- milliseconds to wait after a burst (0..1000)
 		-- Tracers
 		tracersEnabled = false,
 		tracerStart = "Bottom",       -- "Center" | "Bottom" | "BottomLeft"
@@ -328,6 +342,12 @@ local function defaultState()
 		worldFogEnabled = false,
 		worldFogStart = 100,          -- studs
 		worldFogEnd = 1000,           -- studs
+		-- Local player movement (your character only)
+		moveWalkEnabled = false,      -- set your own walk speed
+		moveWalkSpeed = 32,           -- studs per second (8..200)
+		moveJumpEnabled = false,      -- set your own jump power
+		moveJumpPower = 80,           -- 50..300
+		moveNoclip = false,           -- walk through parts
 		-- Misc
 		infAmmo = false,              -- refill ammo counters on the local player's tools
 		infAmmoSync = true,           -- developer test mode: rewrite ammo numbers in outgoing remotes
@@ -343,15 +363,18 @@ end
 local SAVE_KEYS = {
 	"espEnabled", "espPlayers", "espBots", "boxStyle", "showName", "showDistance", "showHealthBar", "showHealthPercent",
 	"teamColors", "espColor", "maxDistance",
+	"espSkeleton", "espArrows", "espItems", "crosshairEnabled", "crosshairSize", "hitMarkersEnabled", "killFeedEnabled",
 	"aimbotEnabled", "aimPlayers", "aimBots", "aimKey", "aimToggle", "aimPart", "aimPriority", "aimTeamCheck", "aimWallCheck",
-	"aimShowFov", "aimHighlight", "aimFov", "aimSmoothness", "aimMaxDistance",
+	"aimShowFov", "aimHighlight", "aimFov", "aimSmoothness", "aimMaxDistance", "aimLead", "aimLeadMs",
 	"triggerEnabled", "triggerKey", "triggerFov", "triggerRange", "triggerDelay", "triggerCooldown", "triggerLos",
+	"triggerPlayers", "triggerBurst", "triggerBurstPause",
 	"tracersEnabled", "tracerStart", "tracerThickness", "tracerMaxRangeOnly", "tracerFade",
 	"tracerColor", "tracersOff",
 	"highlightsEnabled", "highlightColor", "highlightTransparency", "highlightOutline",
 	"nameTagsEnabled", "nameTagDistance", "nameTagScale",
 	"worldFullbright", "worldClockEnabled", "worldClockTime", "worldFovEnabled", "worldFov",
 	"worldFogEnabled", "worldFogStart", "worldFogEnd",
+	"moveWalkEnabled", "moveWalkSpeed", "moveJumpEnabled", "moveJumpPower", "moveNoclip",
 	"infAmmo", "infAmmoSync",
 	"uiScale", "animations", "theme", "startMinimized", "welcomeToast",
 }
@@ -360,10 +383,12 @@ local BOOL_KEYS = {}
 for _, key in ipairs({
 	"espEnabled", "espPlayers", "espBots", "showName", "showDistance", "showHealthBar", "showHealthPercent", "teamColors",
 	"aimbotEnabled", "aimPlayers", "aimBots", "aimToggle", "aimTeamCheck", "aimWallCheck", "aimShowFov", "aimHighlight",
-	"triggerEnabled", "triggerLos",
+	"triggerEnabled", "triggerLos", "triggerPlayers",
 	"tracersEnabled", "tracerMaxRangeOnly", "tracerFade",
 	"highlightsEnabled", "highlightOutline", "nameTagsEnabled", "nameTagDistance", "animations",
 	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "infAmmo", "infAmmoSync", "startMinimized", "welcomeToast",
+	"espSkeleton", "espArrows", "espItems", "crosshairEnabled", "hitMarkersEnabled", "killFeedEnabled", "aimLead",
+	"moveWalkEnabled", "moveJumpEnabled", "moveNoclip",
 }) do
 	BOOL_KEYS[key] = true
 end
@@ -385,6 +410,12 @@ local RANGE_KEYS = {
 	worldFov = { 60, 120 },
 	worldFogStart = { 0, 1000 },
 	worldFogEnd = { 100, 5000 },
+	crosshairSize = { 4, 24 },
+	aimLeadMs = { 0, 300 },
+	triggerBurst = { 1, 5 },
+	triggerBurstPause = { 0, 1000 },
+	moveWalkSpeed = { 8, 200 },
+	moveJumpPower = { 50, 300 },
 }
 
 local COLOR_KEYS = { espColor = true, tracerColor = true, highlightColor = true }
@@ -1067,6 +1098,16 @@ addCorner(V2.triggerIndicator, 14)
 V2.triggerIndicatorStroke = addStroke(V2.triggerIndicator, P.Muted, 0.35, 1.3)
 V2.triggerIndicatorDot = frame(V2.triggerIndicator, "Dot", 12, 9, 10, 10, P.Muted, 5)
 V2.triggerIndicatorText = label(V2.triggerIndicator, "Text", "Trigger: Off", 30, 0, 148, 28, 10, P.Text, true)
+-- Extras layer: skeleton lines, off-screen arrows, item boxes, crosshair, hit markers
+-- and the kill feed. Drawn under the XTRAA window like the other overlays.
+V2.extrasLayer = new("Frame", screenGui, {
+	Name = "ExtrasLayer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
 
 -- ============================================================================
 -- Toast notification
@@ -2521,6 +2562,7 @@ local NAV_DEFS = {
 	{ id = "players", labelText = "Players", icon = "users" },
 	{ id = "world", labelText = "World", icon = "globe" },
 	{ id = "misc", labelText = "Misc", icon = "gift" },
+	{ id = "extras", labelText = "Extras", icon = "spark" },
 	{ heading = "OTHER" },
 	{ id = "interface", labelText = "Interface", icon = "window" },
 	{ id = "settings", labelText = "Settings", icon = "sliders" },
@@ -2528,8 +2570,8 @@ local NAV_DEFS = {
 local navItems = {}
 
 do
-	-- Grouped sidebar: items are 34 px high with 3 px gaps and each category heading
-	-- takes 17 px, so all eleven tabs fit above the brand card.
+	-- Grouped sidebar: items are 30 px high with 2 px gaps and each category heading
+	-- takes 17 px, so all twelve tabs fit above the brand card.
 	local navY = 10
 	for _, def in ipairs(NAV_DEFS) do
 		if def.heading then
@@ -2550,17 +2592,17 @@ do
 				BackgroundColor3 = P.White,
 				BackgroundTransparency = 1,
 				Position = UDim2.fromOffset(12, ny),
-				Size = UDim2.fromOffset(186, 34),
+				Size = UDim2.fromOffset(186, 30),
 			})
-			addCorner(button, 11)
+			addCorner(button, 10)
 			local gradient = new("UIGradient", button, {
 				Color = colorPair(theme.Accent, theme.AccentDark),
 				Rotation = 0,
 			})
 			table.insert(accentGradients, { gradient = gradient, kind = "dark" })
-			local _, iconParts = makeIcon(button, def.icon, 13, 7, 20, P.Icon)
-			local textLabel = label(button, "Label", def.labelText, 44, 0, 118, 34, 13, P.Subtext, true)
-			local _, flakeParts = makeIcon(button, "snowflake", 161, 11, 12, P.Muted, "Flake")
+			local _, iconParts = makeIcon(button, def.icon, 13, 5, 20, P.Icon)
+			local textLabel = label(button, "Label", def.labelText, 44, 0, 118, 30, 13, P.Subtext, true)
+			local _, flakeParts = makeIcon(button, "snowflake", 161, 9, 12, P.Muted, "Flake")
 			local item = {
 				id = def.id,
 				button = button,
@@ -2602,7 +2644,7 @@ do
 					setIconColor(item.flakeParts, P.Muted)
 				end
 			end)
-			navY = navY + 34 + 3
+			navY = navY + 30 + 2
 		end
 	end
 end
@@ -2746,6 +2788,7 @@ V2.inspectRows = {}
 V2.worldUi = {}
 V2.ammoUi = {}
 V2.triggerUi = {}
+V2.extrasUi = {}
 V2.ammoDefault = 999
 V2.sessionValues = {}
 
@@ -3780,14 +3823,15 @@ do
 end
 
 -- ============================================================================
--- Trigger Bot page: automatic fire at eligible NPC training bots
+-- Trigger Bot page: automatic fire at eligible targets (NPC bots and, when allowed,
+-- other players)
 -- ============================================================================
 do
-	local _, body = createStandardPage("triggerbot", "Trigger Bot", "Automatic fire at NPC training bots in your target area. No players or teammates.")
+	local _, body = createStandardPage("triggerbot", "Trigger Bot", "Automatic fire at targets in your target area: NPC bots, and other players when allowed.")
 
 	-- Left card: Trigger Bot controls.
 	local triggerCard = makeCard(body, "Card_Trigger", 0, 0, 516, 486, "Trigger Bot", "target")
-	addToggleRow(triggerCard, "triggerEnabled", 42, "Enable Trigger Bot", "Fire when a training bot enters the target area", 516)
+	addToggleRow(triggerCard, "triggerEnabled", 42, "Enable Trigger Bot", "Fire when a target enters the target area", 516)
 	divider(triggerCard, "Div1", 16, 80, 484, 0.93)
 	label(triggerCard, "KeyLabel", "Activation Key", 16, 88, 180, 17, 12, P.Text, true)
 	label(triggerCard, "KeyDesc", "Hold this key to arm Trigger Bot", 16, 105, 250, 14, 10, P.Muted, false)
@@ -3817,7 +3861,7 @@ do
 		name = "Stepper_triggerFov",
 	})
 	label(triggerCard, "DelayLabel", "Activation Delay", 16, 180, 180, 17, 12, P.Text, true)
-	label(triggerCard, "DelayDesc", "Time on a bot before the first shot", 16, 197, 250, 14, 10, P.Muted, false)
+	label(triggerCard, "DelayDesc", "Time on a target before the first shot", 16, 197, 250, 14, 10, P.Muted, false)
 	V2.reg.steppersByKey.triggerDelay = makeStepper(triggerCard, 324, 182, 176, 30, {
 		min = 0,
 		max = 1000,
@@ -3847,7 +3891,7 @@ do
 		name = "Stepper_triggerCooldown",
 	})
 	label(triggerCard, "RangeLabel", "Max Range", 16, 260, 180, 17, 12, P.Text, true)
-	label(triggerCard, "RangeDesc", "Farthest bot the trigger can pick", 16, 277, 250, 14, 10, P.Muted, false)
+	label(triggerCard, "RangeDesc", "Farthest target the trigger can pick", 16, 277, 250, 14, 10, P.Muted, false)
 	V2.reg.steppersByKey.triggerRange = makeStepper(triggerCard, 324, 262, 176, 30, {
 		min = 50,
 		max = 1000,
@@ -3862,9 +3906,10 @@ do
 		name = "Stepper_triggerRange",
 	})
 	divider(triggerCard, "Div3", 16, 302, 484, 0.93)
-	addToggleRow(triggerCard, "triggerLos", 310, "Line of Sight", "Only fire when the bot is visible (no wall in the way)", 516)
-	divider(triggerCard, "Div4", 16, 350, 484, 0.93)
-	local howText = label(triggerCard, "HowText", "Trigger Bot calls Tool:Activate() on your equipped tool when an eligible NPC bot stays in the target area for the activation delay. It never picks real players or teammates, and it skips a bot behind a wall when Line of Sight is on.", 16, 358, 484, 54, 10, P.Muted, false)
+	addToggleRow(triggerCard, "triggerLos", 310, "Line of Sight", "Only fire when the target is visible (no wall in the way)", 516)
+	addToggleRow(triggerCard, "triggerPlayers", 348, "Players Allowed", "Also fire at other players (team check applies)", 516)
+	divider(triggerCard, "Div4", 16, 386, 484, 0.93)
+	local howText = label(triggerCard, "HowText", "Trigger Bot calls Tool:Activate() on your equipped tool when an eligible target stays in the target area for the activation delay. Bots are always allowed; other players only with Players Allowed, and teammates are skipped while the Aimbot team check is on. A target behind a wall is skipped when Line of Sight is on.", 16, 394, 484, 44, 10, P.Muted, false)
 	howText.TextWrapped = true
 	label(triggerCard, "Hint", "The pill at the top of your screen shows when Trigger Bot is active.", 16, 444, 484, 16, 10, P.Faint, false, CENTER)
 
@@ -3887,12 +3932,41 @@ do
 		V2.triggerUi[def.key] = { value = value }
 	end
 	divider(statusCard, "Div1", 16, 248, 348, 0.93)
-	label(statusCard, "HowTag", "HOW IT WORKS", 16, 260, 200, 14, 9, P.Muted, true)
-	local statusHow = label(statusCard, "HowText", "While Trigger Bot is on and its key is held, XTRAA looks for the closest live NPC bot inside the target area. After the activation delay it fires your equipped tool. Each next shot waits for the cooldown. A bot behind a wall is skipped when Line of Sight is on. Real players and teammates are never picked.", 16, 278, 348, 84, 10, P.Muted, false)
-	statusHow.TextWrapped = true
-	local noteText = label(statusCard, "NoteText", "Shots Fired resets when Trigger Bot turns off.", 16, 368, 348, 28, 10, P.Muted, false)
+	label(statusCard, "BurstTag", "BURST FIRE", 16, 258, 200, 14, 9, P.Muted, true)
+	label(statusCard, "BurstLabel", "Burst Shots", 16, 280, 164, 17, 12, P.Text, true)
+	label(statusCard, "BurstDesc", "Shots in one burst, 1 to 5", 16, 297, 164, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.triggerBurst = makeStepper(statusCard, 188, 282, 176, 30, {
+		min = 1,
+		max = 5,
+		step = 1,
+		value = state.triggerBurst,
+		format = function(v)
+			return v == 1 and "1 shot" or (tostring(v) .. " shots")
+		end,
+		onChange = function(value)
+			setState("triggerBurst", value)
+		end,
+		name = "Stepper_triggerBurst",
+	})
+	label(statusCard, "PauseLabel", "Burst Pause", 16, 322, 164, 17, 12, P.Text, true)
+	label(statusCard, "PauseDesc", "Extra wait after a burst", 16, 339, 164, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.triggerBurstPause = makeStepper(statusCard, 188, 324, 176, 30, {
+		min = 0,
+		max = 1000,
+		step = 50,
+		value = state.triggerBurstPause,
+		format = function(v)
+			return string.format("%.2f s", v / 1000)
+		end,
+		onChange = function(value)
+			setState("triggerBurstPause", value)
+		end,
+		name = "Stepper_triggerBurstPause",
+	})
+	divider(statusCard, "Div2", 16, 368, 348, 0.93)
+	local noteText = label(statusCard, "NoteText", "While Trigger Bot is on and its key is held, it fires your equipped tool at the closest eligible target inside the target area: every cooldown between shots, then the burst pause. Players follow the Aimbot team check. Shots Fired resets when Trigger Bot turns off.", 16, 376, 348, 44, 10, P.Muted, false)
 	noteText.TextWrapped = true
-	label(statusCard, "Hint", "Only eligible NPC training bots can be targeted.", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+	label(statusCard, "Hint", "Bots, and players when Players Allowed is on.", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
 end
 
 -- ============================================================================
@@ -4374,6 +4448,128 @@ do
 	local syncNote = label(statusCard, "SyncNote", "Server Sync counts the remote calls it changed. It needs a cap value such as MaxAmmo or ClipSize.", 16, 398, 348, 28, 10, P.Muted, false)
 	syncNote.TextWrapped = true
 	label(statusCard, "Hint", "Ammo with no cap fills to " .. tostring(V2.ammoDefault) .. ".", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+-- ============================================================================
+-- Extras page (skeleton, arrows, item ESP, crosshair, feedback, aim lead, movement)
+-- ============================================================================
+do
+	local _, body = createStandardPage("extras", "Extras", "Bonus tools: skeleton, arrows, item ESP, crosshair, hit markers, aim lead and movement.")
+
+	-- Left card: screen extras.
+	local visualCard = makeCard(body, "Card_VisualExtras", 0, 0, 296, 486, "Visual Extras", "eye")
+	addToggleRow(visualCard, "espSkeleton", 42, "Skeleton ESP", "Bone lines on tracked bodies", 296)
+	addToggleRow(visualCard, "espArrows", 76, "Off-screen Arrows", "Edge arrows to targets out of view", 296)
+	addToggleRow(visualCard, "espItems", 110, "Item ESP", "Boxes on tools, items and drops", 296)
+	addToggleRow(visualCard, "crosshairEnabled", 144, "Custom Crosshair", "Dot and ticks at screen center", 296)
+	label(visualCard, "CrossLabel", "Crosshair Size", 16, 186, 264, 17, 12, P.Text, true)
+	label(visualCard, "CrossDesc", "Length of each tick in pixels", 16, 203, 264, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.crosshairSize = makeStepper(visualCard, 16, 220, 176, 30, {
+		min = 4,
+		max = 24,
+		step = 2,
+		value = state.crosshairSize,
+		format = function(v)
+			return tostring(v) .. " px"
+		end,
+		onChange = function(value)
+			setState("crosshairSize", value)
+		end,
+		name = "Stepper_crosshairSize",
+	})
+	addToggleRow(visualCard, "hitMarkersEnabled", 260, "Hit Markers", "Flash and damage when a shot lands", 296)
+	addToggleRow(visualCard, "killFeedEnabled", 294, "Kill Feed", "Shows who died on the right side", 296)
+	label(visualCard, "Hint", "Drawn on your screen only.", 16, 444, 264, 16, 10, P.Faint, false, CENTER)
+
+	-- Middle card: Aim Prediction and a server rejoin button.
+	local combatCard = makeCard(body, "Card_CombatExtras", 306, 0, 296, 486, "Combat & Server", "crosshair")
+	addToggleRow(combatCard, "aimLead", 42, "Aim Prediction", "Lead a moving target by its speed", 296)
+	label(combatCard, "LeadLabel", "Lead Time", 16, 78, 264, 17, 12, P.Text, true)
+	label(combatCard, "LeadDesc", "Target movement to lead, in milliseconds", 16, 95, 264, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.aimLeadMs = makeStepper(combatCard, 16, 112, 176, 30, {
+		min = 0,
+		max = 300,
+		step = 10,
+		value = state.aimLeadMs,
+		format = function(v)
+			return tostring(v) .. " ms"
+		end,
+		onChange = function(value)
+			setState("aimLeadMs", value)
+		end,
+		name = "Stepper_aimLeadMs",
+	})
+	divider(combatCard, "Div1", 16, 152, 264, 0.93)
+	local leadText = label(combatCard, "LeadText", "Aim Prediction moves the aim point ahead of a moving target: position + speed x lead time. It reads the target part's current speed every frame, so a target that turns or stops is followed at once.", 16, 160, 264, 72, 10, P.Muted, false)
+	leadText.TextWrapped = true
+	divider(combatCard, "Div2", 16, 240, 264, 0.93)
+	label(combatCard, "ServerTag", "SERVER", 16, 248, 200, 14, 9, P.Muted, true)
+	makeButton(combatCard, 16, 266, 264, 36, "Rejoin Server", "secondary", function()
+		if V2.rejoinServer then
+			V2.rejoinServer()
+		end
+	end, "Button_rejoinServer")
+	local rejoinStatus = label(combatCard, "RejoinStatus", "", 16, 308, 264, 30, 10, P.Muted, false)
+	rejoinStatus.TextWrapped = true
+	V2.extrasUi.rejoinStatus = rejoinStatus
+	label(combatCard, "Hint", "Rejoin uses the current Place ID and Job ID.", 16, 444, 264, 16, 10, P.Faint, false, CENTER)
+
+	-- Right card: local player movement and position tools.
+	local moveCard = makeCard(body, "Card_LocalPlayer", 612, 0, 296, 486, "Local Player", "person")
+	addToggleRow(moveCard, "moveWalkEnabled", 42, "Walk Speed", "Set your own walk speed", 296)
+	label(moveCard, "WalkLabel", "Walk Speed", 16, 78, 264, 17, 12, P.Text, true)
+	label(moveCard, "WalkDesc", "Studs per second, 8 to 200", 16, 95, 264, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.moveWalkSpeed = makeStepper(moveCard, 16, 112, 176, 30, {
+		min = 8,
+		max = 200,
+		step = 4,
+		value = state.moveWalkSpeed,
+		format = function(v)
+			return tostring(v) .. " studs"
+		end,
+		onChange = function(value)
+			setState("moveWalkSpeed", value)
+		end,
+		name = "Stepper_moveWalkSpeed",
+	})
+	addToggleRow(moveCard, "moveJumpEnabled", 152, "Jump Power", "Set your own jump power", 296)
+	label(moveCard, "JumpLabel", "Jump Power", 16, 188, 264, 17, 12, P.Text, true)
+	label(moveCard, "JumpDesc", "Jump power, 50 to 300", 16, 205, 264, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.moveJumpPower = makeStepper(moveCard, 16, 222, 176, 30, {
+		min = 50,
+		max = 300,
+		step = 10,
+		value = state.moveJumpPower,
+		format = function(v)
+			return tostring(v) .. " power"
+		end,
+		onChange = function(value)
+			setState("moveJumpPower", value)
+		end,
+		name = "Stepper_moveJumpPower",
+	})
+	addToggleRow(moveCard, "moveNoclip", 260, "Noclip", "Walk through walls and parts", 296)
+	divider(moveCard, "Div1", 16, 302, 264, 0.93)
+	label(moveCard, "PosTag", "POSITION", 16, 310, 200, 14, 9, P.Muted, true)
+	makeButton(moveCard, 16, 328, 128, 34, "Save Position", "secondary", function()
+		if V2.savePosition then
+			V2.savePosition()
+		end
+	end, "Button_savePos")
+	makeButton(moveCard, 152, 328, 128, 34, "Teleport Back", "secondary", function()
+		if V2.teleportSaved then
+			V2.teleportSaved()
+		end
+	end, "Button_teleportPos")
+	makeButton(moveCard, 16, 368, 264, 34, "Teleport to Nearest Player", "secondary", function()
+		if V2.teleportNearestPlayer then
+			V2.teleportNearestPlayer()
+		end
+	end, "Button_teleportPlayer")
+	local savedLabel = label(moveCard, "SavedPos", "No saved position yet.", 16, 408, 264, 30, 10, P.Muted, false)
+	savedLabel.TextWrapped = true
+	V2.extrasUi.savedPosLabel = savedLabel
+	label(moveCard, "Hint", "Your character only. Best in your own place.", 16, 444, 264, 16, 10, P.Faint, false, CENTER)
 end
 
 -- ============================================================================
@@ -6859,9 +7055,12 @@ end
 
 -- The one rule for "bots are needed": the same switches that add bots to the ESP
 -- list and the aimbot target list decide when the workspace is scanned for them.
+-- True while any feature needs the NPC bot list (and bot entries in updateESP).
 V2.botsNeeded = function()
 	return (state.espEnabled and state.espBots) or state.tracersEnabled or state.highlightsEnabled
 		or state.nameTagsEnabled or (state.aimbotEnabled and state.aimBots) or state.triggerEnabled
+		or state.hitMarkersEnabled or state.killFeedEnabled
+		or ((state.espSkeleton or state.espArrows) and state.espBots)
 end
 
 local function otherPlayers()
@@ -7803,6 +8002,7 @@ local function updateESP(dt)
 	end
 
 	local anyOn = state.espEnabled or state.tracersEnabled or state.highlightsEnabled or state.nameTagsEnabled
+		or state.espSkeleton or state.espArrows or state.hitMarkersEnabled or state.killFeedEnabled
 	if not anyOn then
 		-- Hide and clean every entry once. An idle ESP then costs nothing per frame.
 		if not V2.espIdle then
@@ -7823,7 +8023,9 @@ local function updateESP(dt)
 	-- highlights and name tags have their own switches and apply to every character
 	-- that is in the list.
 	local otherVisuals = state.tracersEnabled or state.highlightsEnabled or state.nameTagsEnabled
-	local others = otherEntities((state.espEnabled and state.espPlayers) or otherVisuals, V2.botsNeeded())
+	local includePlayers = (state.espEnabled and state.espPlayers) or otherVisuals or state.espSkeleton or state.espArrows
+		or state.hitMarkersEnabled or state.killFeedEnabled
+	local others = otherEntities(includePlayers, V2.botsNeeded())
 	-- A frame number marks every entry that is still present; no "seen" table is built.
 	espFrame += 1
 	local frameId = espFrame
@@ -7842,6 +8044,7 @@ local function updateESP(dt)
 			entry = createEntry(info)
 		end
 		entry.seenFrame = frameId
+		entry.info = info
 
 		-- A respawn or a round change gives the player another character model, or takes
 		-- the old one away. Drop every cached part, box number and effect of the old
@@ -8231,6 +8434,834 @@ local function updateESP(dt)
 end
 
 -- ============================================================================
+-- Extras: skeleton lines, off-screen arrows, item ESP, custom crosshair, hit
+-- markers, kill feed and local player movement. Everything here draws or acts
+-- on this client only.
+-- ============================================================================
+local extrasLayer = V2.extrasLayer
+local skelLines = {}
+local skelShown = 0
+local arrowPool = {}
+local arrowsShown = 0
+local itemPool = {}
+local itemsShown = 0
+local itemList = {}
+local hitPool = {}
+local hitList = {}
+local feedPool = {}
+local feedList = {}
+local crosshairDot = nil
+local crosshairTicks = nil
+local HIT_TIME = 0.5
+local HIT_POOL = 6
+local FEED_TIME = 4
+local FEED_POOL = 5
+local ITEM_LIMIT = 40
+local ITEM_WORDS = {
+	"item", "drop", "chest", "coin", "cash", "ammo", "gun", "weapon", "key",
+	"crate", "pickup", "supply", "medkit", "armor", "loot", "reward",
+}
+-- Joint numbers: 1 head, 2 chest, 3 pelvis, 4 R6 torso, 5..8 arms and legs.
+local SKELETON_JOINT = {
+	Head = 1, UpperTorso = 2, LowerTorso = 3, Torso = 4,
+	["Left Arm"] = 5, LeftUpperArm = 5, ["Right Arm"] = 6, RightUpperArm = 6,
+	["Left Leg"] = 7, LeftUpperLeg = 7, ["Right Leg"] = 8, RightUpperLeg = 8,
+}
+local SKELETON_BONES = { { 1, 2 }, { 2, 3 }, { 2, 5 }, { 2, 6 }, { 3, 7 }, { 3, 8 } }
+local CROSSHAIR_DIRS = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }
+
+local function extrasLine(x1, y1, x2, y2, color)
+	local dx, dy = x2 - x1, y2 - y1
+	local length = math.sqrt(dx * dx + dy * dy)
+	if length < 8 then
+		return
+	end
+	skelShown += 1
+	local line = skelLines[skelShown]
+	if line == nil then
+		line = new("Frame", extrasLayer, {
+			Name = "SkelLine_" .. skelShown,
+			BackgroundColor3 = color,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(1, 1),
+			Visible = false,
+			Active = false,
+		})
+		skelLines[skelShown] = line
+	end
+	if line.Visible ~= true then
+		line.Visible = true
+	end
+	line.BackgroundColor3 = color
+	line.Position = UDim2.fromOffset((x1 + x2) * 0.5, (y1 + y2) * 0.5)
+	line.Size = UDim2.fromOffset(length, 2)
+	line.Rotation = math.deg(math.atan2(dy, dx))
+end
+
+-- Draws bone lines between the body parts of one tracked character. R15 names and
+-- R6 names both work; an R6 Torso stands in for chest and pelvis.
+local function drawSkeleton(camera, entry, color)
+	local parts = characterParts(entry, entry.character, espClock)
+	if #parts == 0 then
+		return
+	end
+	local jx, jy = entry.skelX, entry.skelY
+	if jx == nil then
+		jx = {}
+		jy = {}
+		entry.skelX, entry.skelY = jx, jy
+	end
+	for index = 1, 8 do
+		jx[index], jy[index] = nil, nil
+	end
+	for _, partInfo in ipairs(parts) do
+		local joint = SKELETON_JOINT[partInfo.part.Name]
+		if joint ~= nil and jx[joint] == nil then
+			local point = camera:WorldToViewportPoint(partInfo.part.Position)
+			if point.Z > 0 then
+				jx[joint], jy[joint] = point.X, point.Y
+			end
+		end
+	end
+	if jx[4] ~= nil then
+		if jx[2] == nil then
+			jx[2], jy[2] = jx[4], jy[4]
+		end
+		if jx[3] == nil then
+			jx[3], jy[3] = jx[4], jy[4]
+		end
+	end
+	for _, bone in ipairs(SKELETON_BONES) do
+		local ax, bx = jx[bone[1]], jx[bone[2]]
+		if ax ~= nil and bx ~= nil then
+			extrasLine(ax, jy[bone[1]], bx, jy[bone[2]], color)
+		end
+	end
+end
+
+-- One arrow on the screen edge, pointing from the center toward a target that is
+-- outside the viewport (or behind the camera).
+local function drawArrow(cx, cy, x, y, z, vpX, vpY, color)
+	local dx, dy = x - cx, y - cy
+	if z <= 0 then
+		-- Behind the camera: WorldToViewportPoint mirrors the point, so flip it back.
+		dx, dy = -dx, -dy
+	end
+	local length = math.sqrt(dx * dx + dy * dy)
+	if length < 0.001 then
+		dx, dy, length = 0, 1, 1
+	end
+	dx, dy = dx / length, dy / length
+	local halfW, halfH = math.max(8, vpX * 0.5 - 26), math.max(8, vpY * 0.5 - 26)
+	local reach = math.huge
+	if math.abs(dx) > 1e-6 then
+		reach = math.min(reach, halfW / math.abs(dx))
+	end
+	if math.abs(dy) > 1e-6 then
+		reach = math.min(reach, halfH / math.abs(dy))
+	end
+	if reach == math.huge then
+		reach = 0
+	end
+	arrowsShown += 1
+	local arrow = arrowPool[arrowsShown]
+	if arrow == nil then
+		arrow = new("Frame", extrasLayer, {
+			Name = "Arrow_" .. arrowsShown,
+			BackgroundColor3 = color,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(22, 4),
+			Visible = false,
+			Active = false,
+		})
+		addCorner(arrow, 2)
+		arrowPool[arrowsShown] = arrow
+	end
+	if arrow.Visible ~= true then
+		arrow.Visible = true
+	end
+	arrow.BackgroundColor3 = color
+	arrow.Position = UDim2.fromOffset(cx + dx * reach, cy + dy * reach)
+	arrow.Rotation = math.deg(math.atan2(dy, dx))
+end
+
+local function itemNameMatches(name)
+	local lower = string.lower(name)
+	for _, word in ipairs(ITEM_WORDS) do
+		if string.find(lower, word, 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function firstBasePart(container, depth)
+	if depth > 3 then
+		return nil
+	end
+	for _, child in ipairs(container:GetChildren()) do
+		if child:IsA("BasePart") then
+			return child
+		elseif child:IsA("Folder") or child:IsA("Model") or child.ClassName == "Tool" then
+			local inner = firstBasePart(child, depth + 1)
+			if inner ~= nil then
+				return inner
+			end
+		end
+	end
+	return nil
+end
+
+-- Item scan: Tools anywhere in Workspace, and parts, models or folders whose name
+-- holds an item word. Characters and their contents are skipped.
+local function refreshItemList()
+	local found = {}
+	local queue = { Workspace }
+	local head = 1
+	local visited = 0
+	while head <= #queue and visited < 3000 and #found < ITEM_LIMIT do
+		local node = queue[head]
+		head += 1
+		visited += 1
+		for _, child in ipairs(node:GetChildren()) do
+			if #found >= ITEM_LIMIT then
+				break
+			end
+			if child.ClassName == "Tool" then
+				local handle = child:FindFirstChild("Handle")
+				if handle ~= nil and not handle:IsA("BasePart") then
+					handle = nil
+				end
+				local part = handle or firstBasePart(child, 0)
+				if part ~= nil then
+					table.insert(found, { part = part, name = child.Name })
+				end
+			elseif child:IsA("BasePart") then
+				if itemNameMatches(child.Name) then
+					table.insert(found, { part = child, name = child.Name })
+				end
+			elseif child:IsA("Model") then
+				if child:FindFirstChildOfClass("Humanoid") == nil then
+					if itemNameMatches(child.Name) then
+						local part = child.PrimaryPart
+						if part == nil or not part:IsA("BasePart") then
+							part = firstBasePart(child, 0)
+						end
+						if part ~= nil then
+							table.insert(found, { part = part, name = child.Name })
+						end
+					else
+						table.insert(queue, child)
+					end
+				end
+			elseif child:IsA("Folder") or child:IsA("Actor") then
+				table.insert(queue, child)
+			end
+		end
+	end
+	itemList = found
+end
+
+local function drawItems(camera, vpX, vpY)
+	for index = 1, #itemList do
+		local item = itemList[index]
+		local part = item.part
+		if part.Parent ~= nil and inWorkspace(part) then
+			local point = camera:WorldToViewportPoint(part.Position)
+			if point.Z > 0 and point.X >= -16 and point.X <= vpX + 16 and point.Y >= -16 and point.Y <= vpY + 16 then
+				itemsShown += 1
+				local entry = itemPool[itemsShown]
+				if entry == nil then
+					local box = new("Frame", extrasLayer, {
+						Name = "ItemBox_" .. itemsShown,
+						BackgroundTransparency = 1,
+						BorderSizePixel = 0,
+						Position = UDim2.fromOffset(0, 0),
+						Size = UDim2.fromOffset(22, 22),
+						Visible = false,
+						Active = false,
+					})
+					addStroke(box, P.Gold, 0.1, 1.5)
+					local text = new("TextLabel", extrasLayer, {
+						Name = "ItemLabel_" .. itemsShown,
+						Text = "",
+						Font = FONT_REGULAR,
+						TextSize = 11,
+						TextColor3 = P.Gold,
+						TextXAlignment = CENTER,
+						BackgroundTransparency = 1,
+						BorderSizePixel = 0,
+						Position = UDim2.fromOffset(0, 0),
+						Size = UDim2.fromOffset(140, 16),
+						Visible = false,
+						Active = false,
+					})
+					text.TextStrokeTransparency = 0.3
+					text.TextStrokeColor3 = P.Black
+					entry = { box = box, text = text }
+					itemPool[itemsShown] = entry
+				end
+				if entry.box.Visible ~= true then
+					entry.box.Visible = true
+				end
+				if entry.text.Visible ~= true then
+					entry.text.Visible = true
+				end
+				entry.box.Position = UDim2.fromOffset(point.X - 11, point.Y - 11)
+				if entry.text.Text ~= item.name then
+					entry.text.Text = item.name
+				end
+				entry.text.Position = UDim2.fromOffset(point.X - 70, point.Y + 14)
+			end
+		end
+	end
+end
+
+local function ensureCrosshair()
+	if crosshairDot ~= nil then
+		return
+	end
+	crosshairDot = new("Frame", extrasLayer, {
+		Name = "CrosshairDot",
+		BackgroundColor3 = P.White,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(4, 4),
+		Visible = false,
+		Active = false,
+	})
+	addCorner(crosshairDot, 2)
+	crosshairTicks = {}
+	for index = 1, 4 do
+		crosshairTicks[index] = new("Frame", extrasLayer, {
+			Name = "CrosshairTick" .. index,
+			BackgroundColor3 = P.White,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(2, 2),
+			Visible = false,
+			Active = false,
+		})
+	end
+end
+
+local function drawCrosshair(cx, cy)
+	ensureCrosshair()
+	local size = math.clamp(math.floor(state.crosshairSize + 0.5), 4, 24)
+	local gap = math.floor(size * 0.5 + 0.5) + 2
+	if crosshairDot.Visible ~= true then
+		crosshairDot.Visible = true
+	end
+	crosshairDot.Position = UDim2.fromOffset(cx, cy)
+	for index, dir in ipairs(CROSSHAIR_DIRS) do
+		local tick = crosshairTicks[index]
+		if tick.Visible ~= true then
+			tick.Visible = true
+		end
+		if dir[2] == 0 then
+			tick.Size = UDim2.fromOffset(size, 2)
+		else
+			tick.Size = UDim2.fromOffset(2, size)
+		end
+		tick.Position = UDim2.fromOffset(cx + dir[1] * (gap + size * 0.5), cy + dir[2] * (gap + size * 0.5))
+	end
+end
+
+local function hideCrosshair()
+	if crosshairDot == nil then
+		return
+	end
+	if crosshairDot.Visible then
+		crosshairDot.Visible = false
+	end
+	for _, tick in ipairs(crosshairTicks) do
+		if tick.Visible then
+			tick.Visible = false
+		end
+	end
+end
+
+-- Local player movement: walk speed, jump power and noclip. Original values are
+-- kept per Humanoid or part and put back when the switch goes off.
+local moveState = {
+	walkHumanoid = nil, savedWalk = nil,
+	jumpHumanoid = nil, savedJumpPower = nil, savedUseJumpPower = nil,
+	noclipChar = nil, noclipTimer = 0, noclipSaved = setmetatable({}, { __mode = "k" }),
+}
+
+local function restoreNoclip()
+	for part, canCollide in pairs(moveState.noclipSaved) do
+		moveState.noclipSaved[part] = nil
+		if part.Parent ~= nil then
+			pcall(function()
+				part.CanCollide = canCollide
+			end)
+		end
+	end
+end
+
+local function updateMovement(dt)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+	if state.moveWalkEnabled and humanoid ~= nil then
+		if moveState.walkHumanoid ~= humanoid then
+			moveState.walkHumanoid = humanoid
+			moveState.savedWalk = humanoid.WalkSpeed
+		end
+		local speed = state.moveWalkSpeed
+		if humanoid.WalkSpeed ~= speed then
+			pcall(function()
+				humanoid.WalkSpeed = speed
+			end)
+		end
+	elseif moveState.walkHumanoid ~= nil then
+		local old = moveState.walkHumanoid
+		local saved = moveState.savedWalk
+		moveState.walkHumanoid = nil
+		moveState.savedWalk = nil
+		if saved ~= nil and old.Parent ~= nil then
+			pcall(function()
+				old.WalkSpeed = saved
+			end)
+		end
+	end
+
+	if state.moveJumpEnabled and humanoid ~= nil then
+		if moveState.jumpHumanoid ~= humanoid then
+			moveState.jumpHumanoid = humanoid
+			local powerOk, power = pcall(function()
+				return humanoid.JumpPower
+			end)
+			local useOk, useJump = pcall(function()
+				return humanoid.UseJumpPower
+			end)
+			if powerOk and power ~= nil then
+				moveState.savedJumpPower = power
+			else
+				moveState.savedJumpPower = nil
+			end
+			if useOk and useJump ~= nil then
+				moveState.savedUseJumpPower = useJump
+			else
+				moveState.savedUseJumpPower = nil
+			end
+		end
+		if humanoid.UseJumpPower ~= true then
+			pcall(function()
+				humanoid.UseJumpPower = true
+			end)
+		end
+		local jumpPower = state.moveJumpPower
+		if humanoid.JumpPower ~= jumpPower then
+			pcall(function()
+				humanoid.JumpPower = jumpPower
+			end)
+		end
+	elseif moveState.jumpHumanoid ~= nil then
+		local old = moveState.jumpHumanoid
+		local savedPower = moveState.savedJumpPower
+		local savedUse = moveState.savedUseJumpPower
+		moveState.jumpHumanoid = nil
+		moveState.savedJumpPower = nil
+		moveState.savedUseJumpPower = nil
+		if old.Parent ~= nil then
+			pcall(function()
+				if savedPower ~= nil then
+					old.JumpPower = savedPower
+				end
+				if savedUse ~= nil then
+					old.UseJumpPower = savedUse
+				end
+			end)
+		end
+	end
+
+	if state.moveNoclip and character ~= nil then
+		moveState.noclipTimer = moveState.noclipTimer + (tonumber(dt) or 0)
+		if moveState.noclipChar ~= character or moveState.noclipTimer >= 0.2 then
+			moveState.noclipTimer = 0
+			moveState.noclipChar = character
+			for _, part in ipairs(character:GetDescendants()) do
+				if part:IsA("BasePart") then
+					if moveState.noclipSaved[part] == nil then
+						moveState.noclipSaved[part] = part.CanCollide == true
+					end
+					if part.CanCollide ~= false then
+						part.CanCollide = false
+					end
+				end
+			end
+		end
+	elseif moveState.noclipChar ~= nil or next(moveState.noclipSaved) ~= nil then
+		restoreNoclip()
+		moveState.noclipChar = nil
+		moveState.noclipTimer = 0
+	end
+end
+
+local function setMoveStatus(text)
+	local label = V2.extrasUi.savedPosLabel
+	if label ~= nil and label.Text ~= text then
+		label.Text = text
+	end
+end
+
+local function localRoot()
+	local character = player.Character
+	return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+V2.savePosition = function()
+	if destroyed then
+		return
+	end
+	local root = localRoot()
+	if root == nil then
+		setMoveStatus("No character to save from.")
+		return
+	end
+	local position = root.Position
+	V2.savedPosition = { X = position.X, Y = position.Y, Z = position.Z }
+	setMoveStatus(string.format("Saved: %.0f, %.0f, %.0f", position.X, position.Y, position.Z))
+end
+
+V2.teleportSaved = function()
+	if destroyed then
+		return
+	end
+	local saved = V2.savedPosition
+	local root = localRoot()
+	if saved == nil then
+		setMoveStatus("Save a position first.")
+		return
+	end
+	if root == nil then
+		setMoveStatus("No character to teleport.")
+		return
+	end
+	local ok = pcall(function()
+		root.CFrame = CFrame.new(saved.X, saved.Y, saved.Z)
+	end)
+	setMoveStatus(ok and "Teleported to the saved position." or "Teleport failed.")
+end
+
+V2.teleportNearestPlayer = function()
+	if destroyed then
+		return
+	end
+	local root = localRoot()
+	if root == nil then
+		setMoveStatus("No character to teleport.")
+		return
+	end
+	local origin = root.Position
+	local bestRoot, bestName, bestDistance = nil, nil, math.huge
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= player then
+			local character = otherPlayer.Character
+			local otherRoot = character and character:FindFirstChild("HumanoidRootPart")
+			if otherRoot ~= nil and inWorkspace(character) then
+				local position = otherRoot.Position
+				local dx, dy, dz = position.X - origin.X, position.Y - origin.Y, position.Z - origin.Z
+				local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+				if distance < bestDistance then
+					bestRoot, bestName, bestDistance = otherRoot, otherPlayer.DisplayName, distance
+				end
+			end
+		end
+	end
+	if bestRoot == nil then
+		setMoveStatus("No other player in the game.")
+		return
+	end
+	local target = bestRoot.Position
+	local ok = pcall(function()
+		root.CFrame = CFrame.new(target.X + 4, target.Y, target.Z)
+	end)
+	setMoveStatus(ok and ("Teleported to " .. tostring(bestName) .. ".") or "Teleport failed.")
+end
+
+V2.rejoinServer = function()
+	if destroyed then
+		return
+	end
+	local status = V2.extrasUi.rejoinStatus
+	local ok, problem = pcall(function()
+		local teleport = game:GetService("TeleportService")
+		teleport:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+	end)
+	local text
+	if ok then
+		text = "Rejoining place " .. tostring(game.PlaceId) .. "..."
+	else
+		text = "Rejoin failed: " .. tostring(problem)
+	end
+	if status ~= nil and status.Text ~= text then
+		status.Text = text
+	end
+end
+
+V2.updateExtras = function(dt)
+	if destroyed or not loaded then
+		return
+	end
+	dt = tonumber(dt) or 0
+	updateMovement(dt)
+
+	local camera = Workspace.CurrentCamera
+	local viewport = screenGui.AbsoluteSize
+	local vpX = viewport.X > 0 and viewport.X or 1280
+	local vpY = viewport.Y > 0 and viewport.Y or 720
+	local cx, cy = vpX * 0.5, vpY * 0.5
+	local now = espClock
+
+	skelShown = 0
+	arrowsShown = 0
+	itemsShown = 0
+
+	if state.crosshairEnabled then
+		drawCrosshair(cx, cy)
+	else
+		hideCrosshair()
+	end
+
+	if camera == nil then
+		itemList = {}
+		hitList = {}
+		feedList = {}
+	else
+		-- Item scan once a second while Item ESP is on.
+		if state.espItems then
+			V2.acc.items = V2.acc.items + dt
+			if V2.acc.items >= 1 then
+				V2.acc.items = 0
+				refreshItemList()
+			end
+			drawItems(camera, vpX, vpY)
+		else
+			V2.acc.items = 1
+			if #itemList > 0 then
+				itemList = {}
+			end
+		end
+
+		local maxDistance = state.maxDistance
+		local espColor = hexColor(state.espColor)
+		local watchHealth = state.hitMarkersEnabled or state.killFeedEnabled
+		local fireHeld = false
+		if state.hitMarkersEnabled then
+			pcall(function()
+				fireHeld = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) == true
+			end)
+		end
+
+		if state.espSkeleton or state.espArrows or watchHealth then
+			for _, entry in pairs(entries) do
+				local info = entry.info
+				if info ~= nil then
+					-- Health changes: hit markers while the fire button is held, and the
+					-- kill feed when a tracked character dies.
+					if watchHealth then
+						local humanoid = info.humanoid
+						local health = nil
+						if humanoid ~= nil and humanoid.Parent ~= nil then
+							health = humanoid.Health
+						end
+						if entry.healthChar ~= info.character then
+							entry.healthChar = info.character
+							entry.lastHealth = health
+						elseif health ~= nil and entry.lastHealth ~= nil and entry.lastHealth > 0 and health < entry.lastHealth - 0.01 then
+							local damage = entry.lastHealth - health
+							if fireHeld and state.hitMarkersEnabled and damage >= 1 then
+								local anchor = info.root or info.head
+								if anchor ~= nil then
+									local point = camera:WorldToViewportPoint(anchor.Position)
+									if point.Z > 0 and point.X >= 0 and point.X <= vpX and point.Y >= 0 and point.Y <= vpY then
+										if #hitList >= HIT_POOL then
+											table.remove(hitList, 1)
+										end
+										table.insert(hitList, { x = point.X, y = point.Y, damage = damage, at = now })
+									end
+								end
+							end
+							if health <= 0 and state.killFeedEnabled then
+								if #feedList >= FEED_POOL then
+									table.remove(feedList, 1)
+								end
+								table.insert(feedList, { text = tostring(info.name) .. " died", at = now })
+							end
+							entry.lastHealth = health
+						else
+							entry.lastHealth = health
+						end
+					end
+
+					if (state.espSkeleton or state.espArrows) and info.alive == true and info.character ~= nil then
+						local show = (info.player ~= nil and state.espPlayers) or (info.player == nil and state.espBots)
+						if show and info.distance <= maxDistance then
+							if state.espSkeleton then
+								drawSkeleton(camera, entry, espColor)
+							end
+							if state.espArrows and info.anchorPos ~= nil then
+								local point = camera:WorldToViewportPoint(info.anchorPos)
+								if not (point.Z > 0 and point.X >= 0 and point.X <= vpX and point.Y >= 0 and point.Y <= vpY) then
+									drawArrow(cx, cy, point.X, point.Y, point.Z, vpX, vpY, espColor)
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- Hide unused pool objects.
+	for index = skelShown + 1, #skelLines do
+		local line = skelLines[index]
+		if line.Visible then
+			line.Visible = false
+		end
+	end
+	for index = arrowsShown + 1, #arrowPool do
+		local arrow = arrowPool[index]
+		if arrow.Visible then
+			arrow.Visible = false
+		end
+	end
+	for index = itemsShown + 1, #itemPool do
+		local entry = itemPool[index]
+		if entry.box.Visible then
+			entry.box.Visible = false
+		end
+		if entry.text.Visible then
+			entry.text.Visible = false
+		end
+	end
+
+	-- Hit markers: an X and the damage number for half a second.
+	if not state.hitMarkersEnabled and #hitList > 0 then
+		hitList = {}
+	end
+	for index = #hitList, 1, -1 do
+		if now - hitList[index].at > HIT_TIME then
+			table.remove(hitList, index)
+		end
+	end
+	for index = 1, #hitList do
+		local hit = hitList[index]
+		local item = hitPool[index]
+		if item == nil then
+			local mark = new("Frame", extrasLayer, {
+				Name = "HitMark_" .. index,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.fromOffset(22, 22),
+				Visible = false,
+				Active = false,
+			})
+			local barA = frame(mark, "A", 2, 10, 18, 2, P.White, 1)
+			barA.Rotation = 45
+			local barB = frame(mark, "B", 2, 10, 18, 2, P.White, 1)
+			barB.Rotation = -45
+			local text = new("TextLabel", extrasLayer, {
+				Name = "HitText_" .. index,
+				Text = "",
+				Font = FONT_BOLD,
+				TextSize = 13,
+				TextColor3 = P.Red,
+				TextXAlignment = CENTER,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(0, 0),
+				Size = UDim2.fromOffset(70, 16),
+				Visible = false,
+				Active = false,
+			})
+			text.TextStrokeTransparency = 0.3
+			text.TextStrokeColor3 = P.Black
+			item = { mark = mark, text = text }
+			hitPool[index] = item
+		end
+		if item.mark.Visible ~= true then
+			item.mark.Visible = true
+		end
+		item.mark.Position = UDim2.fromOffset(hit.x, hit.y)
+		if item.text.Visible ~= true then
+			item.text.Visible = true
+		end
+		local damageText = "-" .. tostring(math.floor(hit.damage + 0.5))
+		if item.text.Text ~= damageText then
+			item.text.Text = damageText
+		end
+		item.text.Position = UDim2.fromOffset(hit.x - 35, hit.y + 14)
+	end
+	for index = #hitList + 1, #hitPool do
+		local item = hitPool[index]
+		if item.mark.Visible then
+			item.mark.Visible = false
+		end
+		if item.text.Visible then
+			item.text.Visible = false
+		end
+	end
+
+	-- Kill feed: recent deaths on the right side for four seconds.
+	if not state.killFeedEnabled and #feedList > 0 then
+		feedList = {}
+	end
+	for index = #feedList, 1, -1 do
+		if now - feedList[index].at > FEED_TIME then
+			table.remove(feedList, index)
+		end
+	end
+	for index = 1, #feedList do
+		local item = feedList[index]
+		local text = feedPool[index]
+		if text == nil then
+			text = new("TextLabel", extrasLayer, {
+				Name = "KillFeed_" .. index,
+				Text = "",
+				Font = FONT_BOLD,
+				TextSize = 12,
+				TextColor3 = P.Text,
+				TextXAlignment = RIGHT,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(vpX - 244, 70 + (index - 1) * 20),
+				Size = UDim2.fromOffset(230, 18),
+				Visible = false,
+				Active = false,
+			})
+			text.TextStrokeTransparency = 0.3
+			text.TextStrokeColor3 = P.Black
+			feedPool[index] = text
+		end
+		if text.Visible ~= true then
+			text.Visible = true
+		end
+		if text.Text ~= item.text then
+			text.Text = item.text
+		end
+		text.Position = UDim2.fromOffset(vpX - 244, 70 + (index - 1) * 20)
+	end
+	for index = #feedList + 1, #feedPool do
+		local text = feedPool[index]
+		if text.Visible then
+			text.Visible = false
+		end
+	end
+end
+
+-- ============================================================================
 -- Aimbot: target search, mouse steering, toggle key and FOV circle
 -- ============================================================================
 do
@@ -8530,6 +9561,9 @@ do
 		camSeq = 0,
 		camSeen = 0,
 		camMissed = 0,
+		leadX = 0,
+		leadY = 0,
+		leadZ = 0,
 	}
 
 	local function resetAimSteer()
@@ -8540,6 +9574,7 @@ do
 		steer.camHumanoid = nil
 		steer.camLook = nil
 		steer.camFactor = 0
+		steer.leadX, steer.leadY, steer.leadZ = 0, 0, 0
 	end
 
 	local function aimCameraStep()
@@ -8573,7 +9608,13 @@ do
 		pcall(function()
 			local current = camera.CFrame
 			local position = current.Position
-			local want = part.Position - position
+			local target = part.Position
+			-- Aim Prediction shifts the look point ahead of a moving target.
+			local want = Vector3.new(
+				target.X + steer.leadX - position.X,
+				target.Y + steer.leadY - position.Y,
+				target.Z + steer.leadZ - position.Z
+			)
 			if want.Magnitude < 0.05 then
 				return
 			end
@@ -8653,7 +9694,10 @@ do
 					end
 				end
 			end
-			local screenPoint = camera:WorldToViewportPoint(part.Position)
+			local target = part.Position
+			local screenPoint = camera:WorldToViewportPoint(Vector3.new(
+				target.X + steer.leadX, target.Y + steer.leadY, target.Z + steer.leadZ
+			))
 			local dx = screenPoint.X - mousePos.X
 			local dy = screenPoint.Y - mousePos.Y
 			if math.abs(dx) <= 0.05 and math.abs(dy) <= 0.05 then
@@ -8955,6 +9999,15 @@ do
 		-- Steer first: the lock on the target must never depend on the drawing code below.
 		local factor = (100 - math.clamp(state.aimSmoothness, 0, 95)) / 100
 		local step = 1 - (1 - factor) ^ (math.max(dt, 0.001) * 60)
+		-- Aim Prediction: move the aim point ahead of a moving target by its speed.
+		steer.leadX, steer.leadY, steer.leadZ = 0, 0, 0
+		if state.aimLead then
+			local velocity = bestPart.AssemblyLinearVelocity
+			if velocity ~= nil then
+				local leadTime = math.max(0, state.aimLeadMs) / 1000
+				steer.leadX, steer.leadY, steer.leadZ = velocity.X * leadTime, velocity.Y * leadTime, velocity.Z * leadTime
+			end
+		end
 		aimSteer(camera, bestPart, math.clamp(step, 0.02, 1), rightMouseLook(), bestInfo.humanoid)
 
 		if state.aimHighlight then
@@ -8965,9 +10018,9 @@ do
 	end
 
 	-- --- Trigger Bot --------------------------------------------------------
-	-- A separate section for NPC training bots. It shares the eligibility rule
-	-- above but only accepts bots: never real players, never teammates. When an
-	-- eligible bot stays in the target area for the activation delay, XTRAA calls
+	-- NPC bots are always allowed. Other players only while Players Allowed is on,
+	-- and teammates are skipped while the Aimbot team check is on. When an eligible
+	-- target stays in the target area for the activation delay, XTRAA calls
 	-- Tool:Activate() on the equipped tool, then waits for the cooldown.
 	local TRIGGER_INPUT = {
 		F = { key = Enum.KeyCode.F, label = "F" },
@@ -8989,7 +10042,20 @@ do
 		targetSince = nil,
 		lastFire = -math.huge,
 		shots = 0,
+		burstLeft = nil,
 	}
+
+	-- Trigger Bot target rule: NPC bots always, other players only with Players
+	-- Allowed (playerEligible keeps the Aimbot team check).
+	local function triggerEligible(info, localTags)
+		if info == nil then
+			return false
+		end
+		if info.player ~= nil then
+			return state.triggerPlayers == true and playerEligible(info, localTags)
+		end
+		return npcEligible(info, true, localTags)
+	end
 
 	local function triggerKeyName()
 		if state.triggerKey == "None" then
@@ -9023,6 +10089,7 @@ do
 		triggerState.targetName = nil
 		triggerState.targetDistance = nil
 		triggerState.targetSince = nil
+		triggerState.burstLeft = nil
 	end
 
 	-- The pill at the top of the screen and the ring around the target area.
@@ -9077,6 +10144,7 @@ do
 		triggerState.clock = 0
 		triggerState.lastFire = -math.huge
 		triggerState.shots = 0
+		triggerState.burstLeft = nil
 		triggerClearTarget()
 		triggerIndicatorRefresh()
 	end
@@ -9117,6 +10185,7 @@ do
 				triggerState.clock = 0
 				triggerState.lastFire = -math.huge
 				triggerState.shots = 0
+				triggerState.burstLeft = nil
 				triggerClearTarget()
 				triggerIndicatorRefresh()
 			end
@@ -9147,7 +10216,7 @@ do
 			return
 		end
 
-		-- Closest eligible NPC bot to the crosshair inside the target area.
+		-- Closest eligible target to the crosshair inside the target area.
 		local centerX, centerY = viewportCenter(camera)
 		local cameraPos = camera.CFrame.Position
 		local area = state.triggerFov
@@ -9156,8 +10225,8 @@ do
 		local lockId = triggerState.targetId
 		local bestInfo, bestPart, bestScreen = nil, nil, math.huge
 		local lockInfo, lockPart, lockScreen = nil, nil, math.huge
-		for _, info in ipairs(otherEntities(false, true)) do
-			if npcEligible(info, true, localTags) then
+		for _, info in ipairs(otherEntities(state.triggerPlayers == true, true)) do
+			if triggerEligible(info, localTags) then
 				local part = aimPartFor(info)
 				if part ~= nil then
 					local distance = (part.Position - cameraPos).Magnitude
@@ -9194,19 +10263,35 @@ do
 		if triggerState.targetId ~= bestInfo.id then
 			triggerState.targetId = bestInfo.id
 			triggerState.targetSince = triggerState.clock
+			triggerState.burstLeft = nil
 		end
 		triggerState.targetName = bestInfo.name
 		triggerState.targetDistance = formatDistance((bestPart.Position - cameraPos).Magnitude)
 		local held = triggerState.targetSince and (triggerState.clock - triggerState.targetSince) or 0
 		local delay = math.max(0, state.triggerDelay) / 1000
 		local cooldown = math.max(0, state.triggerCooldown) / 1000
-		if held + 1e-6 >= delay and triggerState.clock - triggerState.lastFire + 1e-6 >= cooldown then
+		local burst = math.clamp(math.floor(state.triggerBurst or 1), 1, 5)
+		local burstPause = math.max(0, state.triggerBurstPause or 0) / 1000
+		if triggerState.burstLeft == nil then
+			triggerState.burstLeft = burst
+		end
+		local sinceFire = triggerState.clock - triggerState.lastFire
+		local burstReady = true
+		if triggerState.burstLeft <= 0 then
+			-- The burst is done: the next burst waits for the burst pause (and the cooldown).
+			burstReady = sinceFire + 1e-6 >= burstPause
+			if burstReady then
+				triggerState.burstLeft = burst
+			end
+		end
+		if held + 1e-6 >= delay and sinceFire + 1e-6 >= cooldown and burstReady then
 			local fired = pcall(function()
 				tool:Activate()
 			end)
 			if fired then
 				triggerState.lastFire = triggerState.clock
 				triggerState.shots = triggerState.shots + 1
+				triggerState.burstLeft = triggerState.burstLeft - 1
 				triggerState.status = "Firing"
 			else
 				triggerState.status = "Tracking"
@@ -10374,7 +11459,7 @@ local fpsFrames = 0
 local fpsElapsed = 0
 local uptimeAccumulator = 0
 local listAccumulator = 0
-V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0, ammoUi = 0, bots = 1, snow = 0 }
+V2.acc = { world = 0, inspector = 0, aimUi = 0, game = 0, ammoUi = 0, bots = 1, snow = 0, items = 1 }
 
 local renderErrorShown = false
 local renderErrorSeen = {}
@@ -10463,6 +11548,17 @@ local function onRender(dt)
 		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
 			renderErrorSeen[message] = true
 		renderErrorCount = renderErrorCount + 1
+			pcall(warn, "[XTRAA] Render loop error: " .. message)
+		end
+	end
+	-- Extras (skeleton, arrows, items, crosshair, hit markers, feed, movement) must
+	-- never stop the aimbot below.
+	local extrasOk, extrasProblem = pcall(V2.updateExtras, dt)
+	if not extrasOk then
+		local message = "Extras: " .. tostring(extrasProblem)
+		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+			renderErrorSeen[message] = true
+			renderErrorCount = renderErrorCount + 1
 			pcall(warn, "[XTRAA] Render loop error: " .. message)
 		end
 	end
