@@ -1597,6 +1597,26 @@ local function makeIcon(parent, kind, x, y, size, color, name)
 		addRotated(s * 0.235, s * 0.3, td, td, 45, 2)
 		addRotated(s * 0.5, s * 0.1, td, td, 45, 2)
 		addRotated(s * 0.765, s * 0.3, td, td, 45, 2)
+	elseif kind == "rocket" then
+		addRotated(s * 0.5, s * 0.5, s * 0.36, s * 0.7, 40, s * 0.18)
+		addRotated(s * 0.147, s * 0.517, s * 0.14, s * 0.24, 40, s * 0.06)
+		addRotated(s * 0.547, s * 0.851, s * 0.14, s * 0.24, 40, s * 0.06)
+		addRotated(s * 0.204, s * 0.852, s * 0.13, s * 0.16, 40, s * 0.06, mixColor(color, P.Gold, 0.65))
+	elseif kind == "wifi" then
+		addRing(s * 0.08, s * 0.14, s * 0.84, s * 0.84, s * 0.42, math.max(1.6, s * 0.11))
+		addRing(s * 0.27, s * 0.33, s * 0.46, s * 0.46, s * 0.23, math.max(1.6, s * 0.11))
+		addPart(s * 0.41, s * 0.47, s * 0.18, s * 0.18, s * 0.09)
+	elseif kind == "bolt" then
+		addRotated(s * 0.56, s * 0.28, s * 0.2, s * 0.52, 28, s * 0.05)
+		addRotated(s * 0.44, s * 0.72, s * 0.2, s * 0.52, 28, s * 0.05)
+		addPart(s * 0.28, s * 0.42, s * 0.44, s * 0.16, s * 0.04)
+	elseif kind == "clock" then
+		addRing(s * 0.07, s * 0.07, s * 0.86, s * 0.86, s * 0.43, math.max(1.6, s * 0.12))
+		addPart(s * 0.44, s * 0.25, s * 0.12, s * 0.32, s * 0.06)
+		addPart(s * 0.44, s * 0.44, s * 0.3, s * 0.12, s * 0.06)
+	elseif kind == "cube" then
+		addPart(s * 0.18, s * 0.3, s * 0.64, s * 0.6, s * 0.08)
+		addRotated(s * 0.5, s * 0.26, s * 0.34, s * 0.34, 45, s * 0.07)
 	else
 		addRotated(s * 0.5, s * 0.5, s * 0.68, s * 0.68, 45, s * 0.08)
 	end
@@ -3119,6 +3139,15 @@ do
 			end
 			setState("navCollapsed", foldedString(groupId, nil))
 		end,
+		-- Sidebar label of a page, used by the Recent Activity log.
+		pageLabel = function(tabId)
+			for _, def in ipairs(NAV_DEFS) do
+				if def.id == tabId then
+					return def.labelText or tabId
+				end
+			end
+			return tabId
+		end,
 		-- A page inside a folded category opens that category first.
 		ensureVisible = function(tabId)
 			local item = navItems[tabId]
@@ -3264,10 +3293,10 @@ end)()
 -- ============================================================================
 -- UI registries filled by the page builders (kept on V2 to stay under the local limit)
 -- ============================================================================
--- Widget handles that start empty (uptimeLabel, fpsLabel, tracerCountLabel,
--- emptyTracers, emptyTracersHint, tracerListFrame, fpsMarker, saveStatusLabel,
--- themeNameLabel, tracerPreviewLine, tracerPreviewDot, recentLabel,
--- lastListSignature) are added by the page builders.
+-- Widget handles that start empty (tracerCountLabel, emptyTracers,
+-- emptyTracersHint, tracerListFrame, saveStatusLabel, themeNameLabel,
+-- tracerPreviewLine, tracerPreviewDot, recentLabel, lastListSignature) are
+-- added by the page builders; dashboard runtime handles live on V2.overview.
 V2.reg = {
 	pages = {},
 	togglesByKey = {},
@@ -3276,10 +3305,7 @@ V2.reg = {
 	swatchesByKey = {},
 	extraControls = {},
 	themeButtons = {},
-	statLabels = {},
-	featurePills = {},
 	aboutValues = {},
-	fpsSegments = {},
 	preview = { parts = {}, summaryLabels = {} },
 	espRows = {},
 	tracerRows = {},
@@ -3348,174 +3374,751 @@ local function addToggleRow(card, key, rowY, titleText, descText, cardWidth)
 	return toggle
 end
 -- ============================================================================
--- Overview page
+-- Overview page: premium Christmas dashboard
+-- Welcome banner, four live status cards, Latest Update (read from
+-- CONFIG.UpdateHistory), Quick Actions, Recent Activity and the About panel.
 -- ============================================================================
 do
 	local page = createPage("overview")
 
-	-- Hero banner (Christmas dashboard header)
-	local hero = frame(page, "Hero", 0, 0, PAGE_W, 112, Color3.fromRGB(22, 15, 24), 18)
-	hero.ClipsDescendants = true
-	local heroGradient = new("UIGradient", hero, {
-		Color = colorPair(theme.Accent, theme.Accent2),
-		Rotation = 20,
-	})
-	table.insert(accentGradients, { gradient = heroGradient, kind = "hero" })
-	new("UIStroke", hero, { Thickness = 1.5, Transparency = 0.5, Color = P.Ice })
-	local heroGlow1 = frame(hero, "Glow1", -70, -110, 250, 250, P.White, 125, 0.86)
-	bindAccent(heroGlow1, "BackgroundColor3")
-	local heroGlow2 = frame(hero, "Glow2", 660, -90, 240, 240, P.White, 120, 0.88)
-	bindAccent2(heroGlow2, "BackgroundColor3")
+	local HERO_H = 96
+	local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 
-	-- Christmas artwork: snowflakes and the XTRAA mark on the right side of the banner.
-	makeIcon(hero, "snowflake", 632, 20, 24, Color3.fromRGB(120, 162, 200), "HeroFlakeA")
-	makeIcon(hero, "snowflake", 782, 64, 15, Color3.fromRGB(150, 132, 100), "HeroFlakeB")
-	makeIcon(hero, "snowflake", 560, 72, 12, Color3.fromRGB(96, 128, 160), "HeroFlakeC")
-	local spark1 = frame(hero, "Spark1", 608, 80, 6, 6, P.Snow, 2, 0.15)
-	spark1.Rotation = 45
-	local spark2 = frame(hero, "Spark2", 800, 22, 5, 5, P.Gold, 2, 0.25)
-	spark2.Rotation = 45
-	local spark3 = frame(hero, "Spark3", 752, 16, 4, 4, P.Snow, 2, 0.25)
-	spark3.Rotation = 45
-	makeLogoX(hero, 76, 690, 18, "HeroLogo")
+	local function truncateLabel(lbl)
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		return lbl
+	end
 
-	local editionPill = frame(hero, "EditionPill", 22, 16, 136, 20, P.Tile, 10, 0.25)
-	addStroke(editionPill, P.Gold, 0.55)
-	label(editionPill, "Text", CONFIG.Edition, 0, 0, 136, 20, 9, P.Gold, true, CENTER)
-
-	label(hero, "Welcome", "Welcome to", 22, 42, 140, 36, 25, P.Text, true)
-	local welcomeBrand = label(hero, "WelcomeBrand", CONFIG.Name .. " " .. CONFIG.Tag, 166, 42, 230, 36, 25, P.White, true)
-	welcomeBrand.Font = FONT_BLACK
-	addGradient(welcomeBrand, "duo", 0)
-	label(hero, "WelcomeSub", "The ultimate client for your Roblox experience.", 22, 80, 520, 18, 12, P.Subtext, false)
-
-	-- Client Information
-	local clientCard = makeCard(page, "ClientInfo", 0, 124, 444, 154, "Client Information", "info")
-	local logoTile = frame(clientCard, "LogoTile", 16, 42, 120, 96, P.Tile, 14)
-	addStroke(logoTile, P.Border, 0.86)
-	local tileGradient = new("UIGradient", logoTile, {
-		Color = colorPair(theme.Accent, theme.Accent2),
-		Rotation = 35,
-	})
-	table.insert(accentGradients, { gradient = tileGradient, kind = "hero" })
-	makeLogoX(logoTile, 76, 22, 10, "LogoTileMark")
-
-	local infoRows = {
-		{ labelText = "Version", valueText = "v" .. CONFIG.Version },
-		{ labelText = "Status", valueText = "Ready", status = true },
-		{ labelText = "Uptime", valueText = "00:00:00", key = "uptime" },
-		{ labelText = "Last Activity", valueText = "Client started", key = "recent" },
-	}
-	for index, rowDef in ipairs(infoRows) do
-		local ry = 42 + (index - 1) * 26
-		label(clientCard, "Label_" .. index, rowDef.labelText, 152, ry, 118, 20, 10, P.Muted, false)
-		if rowDef.status then
-			frame(clientCard, "ReadyDot", 318, ry + 6, 8, 8, P.Green, 4)
-			label(clientCard, "Value_" .. index, rowDef.valueText, 332, ry, 96, 20, 11, P.Green, true, RIGHT)
-		else
-			local value = label(clientCard, "Value_" .. index, rowDef.valueText, 268, ry, 160, 20, 10, P.Text, true, RIGHT)
-			value.TextTruncate = Enum.TextTruncate.AtEnd
-			if rowDef.key == "uptime" then
-				V2.reg.uptimeLabel = value
-			elseif rowDef.key == "recent" then
-				V2.reg.recentLabel = value
+	-- Soften snowflake icon parts (frames only) so they read as a background mark.
+	local function fadeIcon(parts, transparency)
+		for _, part in ipairs(parts) do
+			if part.property == "BackgroundColor3" then
+				part.object.BackgroundTransparency = transparency
 			end
 		end
-		if index < #infoRows then
-			divider(clientCard, "Line_" .. index, 152, ry + 23, 276, 0.94)
+	end
+
+	local function toneMark(instance, property, tone)
+		if tone == 1 then
+			bindAccent(instance, property)
+		elseif tone == 2 then
+			bindAccent2(instance, property)
+		else
+			instance[property] = P.Green
+		end
+		return instance
+	end
+
+	local function fmtDate(text)
+		local year, month, day = string.match(tostring(text or ""), "^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+		if year and MONTHS[tonumber(month) or 0] then
+			return MONTHS[tonumber(month)] .. " " .. tostring(tonumber(day)) .. ", " .. year
+		end
+		if tostring(text or "") ~= "" then
+			return tostring(text)
+		end
+		return "Date not set"
+	end
+
+	-- Newest release of CONFIG.UpdateHistory (same source as the What's New window).
+	-- A new release block pasted at the top of the list shows here with no other edits.
+	local function latestRelease()
+		local best, bestKey = nil, nil
+		for _, release in ipairs(CONFIG.UpdateHistory or {}) do
+			if type(release) == "table" then
+				local key = string.match(tostring(release.date or ""), "^%d%d%d%d%-%d%d%-%d%d$") or "0000-00-00"
+				if best == nil or key > bestKey then
+					best, bestKey = release, key
+				end
+			end
+		end
+		return best
+	end
+
+	-- ========================================================================
+	-- 1. Welcome banner: winter night scene, title, version badge, What's New?
+	-- ========================================================================
+	local hero = frame(page, "Hero", 0, 0, PAGE_W, HERO_H, Color3.fromRGB(10, 20, 38), 18)
+	hero.ClipsDescendants = true
+	new("UIGradient", hero, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(15, 30, 56)),
+			ColorSequenceKeypoint.new(0.55, Color3.fromRGB(9, 17, 32)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 9, 16)),
+		}),
+		Rotation = 14,
+	})
+	addStroke(hero, P.Border, 0.72, 1.2)
+	local heroWarm = frame(hero, "HeroGlowWarm", -90, -110, 260, 260, P.White, 130, 0.9)
+	bindAccent(heroWarm, "BackgroundColor3")
+	local heroCool = frame(hero, "HeroGlowCool", 470, -150, 340, 340, P.White, 170, 0.9)
+	bindAccent2(heroCool, "BackgroundColor3")
+
+	-- Winter night scenery: moon, pine silhouettes, Christmas tree, snowflakes.
+	frame(hero, "HeroMoonHalo", 578, -26, 96, 96, Color3.fromRGB(168, 204, 240), 48, 0.88)
+	frame(hero, "HeroMoon", 594, -10, 64, 64, Color3.fromRGB(214, 231, 249), 32, 0.2)
+	local heroPines = {
+		{ x = 338, y = 70, size = 24, color = Color3.fromRGB(15, 30, 48) },
+		{ x = 368, y = 60, size = 34, color = Color3.fromRGB(12, 25, 41) },
+		{ x = 404, y = 72, size = 20, color = Color3.fromRGB(18, 34, 54) },
+		{ x = 436, y = 62, size = 32, color = Color3.fromRGB(13, 27, 44) },
+		{ x = 470, y = 72, size = 22, color = Color3.fromRGB(18, 34, 54) },
+		{ x = 500, y = 66, size = 28, color = Color3.fromRGB(14, 29, 46) },
+		{ x = 676, y = 66, size = 28, color = Color3.fromRGB(14, 29, 46) },
+		{ x = 706, y = 72, size = 22, color = Color3.fromRGB(18, 34, 54) },
+		{ x = 728, y = 68, size = 26, color = Color3.fromRGB(13, 27, 44) },
+	}
+	for index, pine in ipairs(heroPines) do
+		makeIcon(hero, "tree", pine.x, pine.y, pine.size, pine.color, "HeroPine" .. index)
+	end
+	local treeGlow = frame(hero, "HeroTreeGlow", 592, 30, 74, 74, P.White, 37, 0.86)
+	bindAccent(treeGlow, "BackgroundColor3")
+	makeIcon(hero, "tree", 604, 40, 52, Color3.fromRGB(22, 92, 74), "HeroTree")
+	local heroLights = {
+		{ x = 622, y = 60, size = 5, color = P.Crimson },
+		{ x = 636, y = 68, size = 4, color = P.Gold },
+		{ x = 612, y = 70, size = 4, color = P.Crimson },
+		{ x = 628, y = 78, size = 5, color = P.Crimson },
+		{ x = 642, y = 82, size = 4, color = P.Gold },
+	}
+	for index, spec in ipairs(heroLights) do
+		frame(hero, "HeroLight" .. index, spec.x, spec.y, spec.size, spec.size, spec.color, spec.size / 2, 0.1)
+	end
+	local heroFlakes = {
+		{ x = 332, y = 10, size = 13 },
+		{ x = 492, y = 8, size = 10 },
+		{ x = 560, y = 62, size = 12 },
+		{ x = 668, y = 22, size = 9 },
+		{ x = 874, y = 70, size = 11 },
+		{ x = 520, y = 80, size = 8 },
+	}
+	for index, spec in ipairs(heroFlakes) do
+		local _, flakeParts = makeIcon(hero, "snowflake", spec.x, spec.y, spec.size, Color3.fromRGB(120, 162, 200), "HeroFlake" .. index)
+		fadeIcon(flakeParts, 0.42)
+	end
+
+	-- Title block on the left.
+	local heroBarGlow = frame(hero, "HeroBarGlow", 12, 16, 12, 62, P.White, 6, 0.86)
+	bindAccent(heroBarGlow, "BackgroundColor3")
+	local heroBar = frame(hero, "HeroAccentBar", 16, 18, 4, 58, P.White, 2)
+	bindAccent(heroBar, "BackgroundColor3")
+	local welcomeWord = label(hero, "Welcome", "Welcome", 30, 6, 148, 36, 28, P.White, true)
+	welcomeWord.Font = FONT_BLACK
+	local welcomeBack = label(hero, "WelcomeAccent", "Back!", 178, 6, 110, 36, 28, P.White, true)
+	welcomeBack.Font = FONT_BLACK
+	bindAccent(welcomeBack, "TextColor3")
+	label(hero, "WelcomeSub", "Enjoy your time with XTRAA V2", 31, 44, 300, 16, 11, P.Subtext, false)
+	local editionPill = frame(hero, "HeroEdition", 31, 65, 124, 17, P.Tile, 8, 0.3)
+	addStroke(editionPill, P.Gold, 0.6, 1)
+	label(editionPill, "Text", CONFIG.Edition, 0, 0, 124, 17, 8, P.Gold, true, CENTER)
+
+	-- Version badge and What's New? button on the right.
+	local whatsNewBtn = new("TextButton", hero, {
+		Name = "Button_overviewWhatsNew",
+		Text = "",
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		BackgroundColor3 = P.Tile,
+		BackgroundTransparency = 0.12,
+		Position = UDim2.fromOffset(PAGE_W - 16 - 110, 31),
+		Size = UDim2.fromOffset(110, 34),
+	})
+	addCorner(whatsNewBtn, 12)
+	local whatsNewStroke = addStroke(whatsNewBtn, P.Border, 0.84, 1.1)
+	local _, whatsNewIcon = makeIcon(whatsNewBtn, "info", 11, 11, 12, P.Icon, "Icon")
+	bindIcon(whatsNewIcon, true)
+	label(whatsNewBtn, "Label", "What's New?", 27, 0, 78, 34, 10, P.Text, true)
+	whatsNewBtn.MouseEnter:Connect(function()
+		if not destroyed then
+			animate(whatsNewBtn, 0.12, { BackgroundColor3 = P.TileHover, BackgroundTransparency = 0.04 })
+			animate(whatsNewStroke, 0.12, { Color = theme.Accent, Transparency = 0.4 })
+		end
+	end)
+	whatsNewBtn.MouseLeave:Connect(function()
+		if not destroyed then
+			animate(whatsNewBtn, 0.12, { BackgroundColor3 = P.Tile, BackgroundTransparency = 0.12 })
+			animate(whatsNewStroke, 0.12, { Color = P.Border, Transparency = 0.84 })
+		end
+	end)
+	whatsNewBtn.Activated:Connect(function()
+		if not destroyed and V2.changelog and V2.changelog.open then
+			V2.changelog.open()
+		end
+	end)
+	local versionBadge = frame(hero, "VersionBadge", PAGE_W - 16 - 110 - 8 - 92, 33, 92, 30, P.White, 15, 0.78)
+	bindAccent(versionBadge, "BackgroundColor3")
+	local versionStroke = addStroke(versionBadge, P.Border, 0.84, 1.1)
+	bindAccent(versionStroke, "Color")
+	versionStroke.Transparency = 0.45
+	bindAccent2(frame(versionBadge, "Dot", 12, 12, 6, 6, P.White, 3), "BackgroundColor3")
+	label(versionBadge, "Label", "v" .. CONFIG.Version, 0, 0, 92, 30, 12, P.White, true, CENTER)
+
+	-- Subtle falling snow inside the banner, driven by the window snow tick.
+	local heroSnow = {}
+	local heroSnowSpecs = {
+		{ x = 60, y = 0.1, size = 2, speed = 0.05, sway = 0.9, drift = 5, phase = 0.4 },
+		{ x = 130, y = 0.7, size = 3, speed = 0.07, sway = 0.7, drift = 7, phase = 1.8 },
+		{ x = 250, y = 0.4, size = 2, speed = 0.06, sway = 1.1, drift = 6, phase = 3.0 },
+		{ x = 360, y = 0.8, size = 3, speed = 0.045, sway = 0.8, drift = 6, phase = 4.2 },
+		{ x = 450, y = 0.2, size = 2, speed = 0.08, sway = 1.0, drift = 5, phase = 5.1 },
+		{ x = 540, y = 0.55, size = 3, speed = 0.055, sway = 0.6, drift = 8, phase = 0.9 },
+		{ x = 620, y = 0.15, size = 2, speed = 0.065, sway = 0.9, drift = 5, phase = 2.4 },
+		{ x = 760, y = 0.6, size = 3, speed = 0.05, sway = 0.8, drift = 7, phase = 3.7 },
+		{ x = 860, y = 0.3, size = 2, speed = 0.075, sway = 1.2, drift = 4, phase = 5.6 },
+	}
+	for index, spec in ipairs(heroSnowSpecs) do
+		local baseAlpha = 0.4 + (index % 3) * 0.1
+		local dot = frame(hero, "HeroSnow" .. index, spec.x, spec.y * HERO_H, spec.size, spec.size, P.Snow, math.floor(spec.size / 2 + 0.5), baseAlpha)
+		table.insert(heroSnow, {
+			frame = dot,
+			x = spec.x,
+			y = spec.y,
+			speed = spec.speed,
+			sway = spec.sway,
+			drift = spec.drift,
+			phase = spec.phase,
+			base = baseAlpha,
+		})
+	end
+	local heroSnowTime = 0
+	local baseSnowTick = V2.snowTick
+	V2.snowTick = function(dt, t)
+		if baseSnowTick then
+			baseSnowTick(dt, t)
+		end
+		if destroyed or not state.animations or V2.minimized or not SHELL.holder.Visible or not page.Visible then
+			return
+		end
+		heroSnowTime = heroSnowTime + dt
+		for _, flake in ipairs(heroSnow) do
+			flake.y = flake.y + flake.speed * dt
+			if flake.y > 1.04 then
+				flake.y = -0.04
+			end
+			local f = flake.frame
+			f.Position = UDim2.fromOffset(flake.x + math.sin(heroSnowTime * flake.sway + flake.phase) * flake.drift, flake.y * HERO_H)
+			f.BackgroundTransparency = math.clamp(flake.base + 0.15 * math.sin(heroSnowTime * 1.6 + flake.phase), 0.2, 0.85)
 		end
 	end
 
-	-- Quick Stats
-	local statsCard = makeCard(page, "QuickStats", 456, 124, 452, 154, "Quick Stats", "stats")
-	local statDefs = {
-		{ key = "players", labelText = "Players Detected", icon = "person" },
-		{ key = "esp", labelText = "ESP Active", icon = "eye" },
-		{ key = "tracers", labelText = "Tracers Active", icon = "target" },
-		{ key = "visuals", labelText = "Visuals Active", icon = "spark" },
+	-- ========================================================================
+	-- 2. Status cards: Client Status, Performance, Ping, Current Game.
+	--    Every value comes from live client data (no fixed numbers).
+	-- ========================================================================
+	local statusCards = {}
+	local statusDefs = {
+		{ key = "client", titleText = "Client Status", icon = "rocket", tone = 1, valueText = "Ready", hintText = "All systems online" },
+		{ key = "performance", titleText = "Performance", icon = "stats", tone = 2, valueText = "-- FPS", hintText = "Measuring..." },
+		{ key = "ping", titleText = "Ping", icon = "wifi", tone = 1, valueText = "--", hintText = "Checking connection..." },
+		{ key = "game", titleText = "Current Game", icon = "gamepad", tone = 2, valueText = "Loading...", hintText = "Reading game details..." },
 	}
-	for index, def in ipairs(statDefs) do
-		local tile = frame(statsCard, "Stat_" .. def.key, 14 + (index - 1) * 109, 44, 101, 96, P.Tile, 12)
-		new("UIGradient", tile, {
-			Color = colorPair(P.CardTop, P.Tile),
+	local STATUS_Y, STATUS_W, STATUS_H, STATUS_GAP = 104, 219, 62, 10
+	for index, def in ipairs(statusDefs) do
+		local warm = def.tone == 1
+		local card = frame(page, "StatusCard_" .. def.key, (index - 1) * (STATUS_W + STATUS_GAP), STATUS_Y, STATUS_W, STATUS_H, P.Card, 14)
+		card.ClipsDescendants = true
+		new("UIGradient", card, {
+			Color = colorPair(warm and Color3.fromRGB(46, 17, 25) or Color3.fromRGB(14, 28, 46), warm and Color3.fromRGB(15, 12, 18) or Color3.fromRGB(9, 13, 21)),
 			Rotation = 90,
 		})
-		addStroke(tile, P.Border, 0.88)
-		local _, iconParts = makeIcon(tile, def.icon, 41, 10, 18, P.Icon)
-		bindIcon(iconParts, def.key == "tracers")
-		label(tile, "Label", def.labelText, 2, 34, 97, 14, 10, P.Muted, false, CENTER)
-		V2.reg.statLabels[def.key] = label(tile, "Value", "0", 2, 52, 97, 30, 20, P.Muted, true, CENTER)
+		local stroke = addStroke(card, P.Border, 0.84, 1.2)
+		if warm then
+			bindAccent(stroke, "Color")
+		else
+			bindAccent2(stroke, "Color")
+		end
+		stroke.Transparency = 0.5
+		local glow = frame(card, "Glow", -24, -36, 112, 112, P.White, 56, 0.9)
+		if warm then
+			bindAccent(glow, "BackgroundColor3")
+		else
+			bindAccent2(glow, "BackgroundColor3")
+		end
+		local _, iconParts = makeIcon(card, def.icon, 14, 15, 30, P.Icon, "Icon")
+		if warm then
+			bindIcon(iconParts, false)
+		else
+			bindIcon(iconParts, true)
+		end
+		local _, flakeParts = makeIcon(card, "snowflake", STATUS_W - 30, 7, 20, Color3.fromRGB(120, 162, 200), "Flake")
+		fadeIcon(flakeParts, 0.55)
+		label(card, "Title", def.titleText, 54, 8, STATUS_W - 84, 14, 10, P.Subtext, false)
+		local value = truncateLabel(label(card, "Value", def.valueText, 54, 21, STATUS_W - 66, 22, 16, P.Text, true))
+		local hint = truncateLabel(label(card, "Hint", def.hintText, 54, 43, STATUS_W - 66, 13, 9, P.Muted, false))
+		statusCards[def.key] = { frame = card, value = value, hint = hint, stroke = stroke }
 	end
+	local clientDot = frame(statusCards.client.frame, "ReadyDot", 102, 29, 7, 7, P.Green, 3.5)
 
-	-- Performance
-	local perfCard = makeCard(page, "Performance", 0, 290, 444, 250, "Performance", "spark")
-	local fpsPill = frame(perfCard, "FpsPill", 344, 11, 84, 24, P.Tile, 12)
-	addStroke(fpsPill, P.Border, 0.9)
-	V2.reg.fpsLabel = label(fpsPill, "FpsLabel", "FPS: 60", 0, 0, 84, 24, 10, P.Text, true, CENTER)
+	-- ========================================================================
+	-- 3. Latest Update: the newest entry of CONFIG.UpdateHistory (the same list
+	--    that feeds the What's New window, so adding a release block is enough).
+	-- ========================================================================
+	local LU_W, LU_H = 572, 282
+	local latestPanel = frame(page, "LatestUpdate", 0, 174, LU_W, LU_H, P.Card, 16)
+	latestPanel.ClipsDescendants = true
+	new("UIGradient", latestPanel, {
+		Color = colorPair(P.CardTop, P.CardBottom),
+		Rotation = 90,
+	})
+	addStroke(latestPanel, P.Border, 0.82, 1.2)
+	local latestWarm = frame(latestPanel, "GlowWarm", -130, 110, 300, 300, P.White, 150, 0.93)
+	bindAccent(latestWarm, "BackgroundColor3")
+	local latestCool = frame(latestPanel, "GlowCool", 372, -110, 310, 310, P.White, 155, 0.9)
+	bindAccent2(latestCool, "BackgroundColor3")
 
-	local CX, CY, CW, CH = 46, 64, 382, 154
-	for _, level in ipairs({ 240, 180, 120, 60 }) do
-		local gy = CY + CH - (level / 240) * CH
-		label(perfCard, "Axis_" .. level, tostring(level), 8, gy - 8, 32, 16, 10, P.Muted, false, RIGHT)
-		frame(perfCard, "Grid_" .. level, CX, gy, CW, 1, P.Border, 0, 0.94)
-	end
-	frame(perfCard, "GridBase", CX, CY + CH, CW, 1, P.Border, 0, 0.9)
-	for index = 1, CONFIG.FpsSamples - 1 do
-		local segment = frame(perfCard, "FpsLine_" .. index, CX, CY, 1, 2, P.White, 0, 0, 0)
-		segment.AnchorPoint = Vector2.new(0.5, 0.5)
-		bindAccent(segment, "BackgroundColor3")
-		V2.reg.fpsSegments[index] = segment
-	end
-	V2.reg.fpsMarker = frame(perfCard, "FpsMarker", CX, CY, 6, 6, P.White, 3, 0, 0)
-	V2.reg.fpsMarker.AnchorPoint = Vector2.new(0.5, 0.5)
-	bindAccent2(V2.reg.fpsMarker, "BackgroundColor3")
+	local _, starParts = makeIcon(latestPanel, "star", 16, 10, 15, P.Icon, "LatestIcon")
+	bindIcon(starParts, false)
+	label(latestPanel, "Title", "Latest Update", 37, 7, 200, 22, 14, P.Text, true)
+	local newPill = frame(latestPanel, "NewPill", LU_W - 16 - 46, 10, 46, 20, P.White, 10)
+	bindAccent(newPill, "BackgroundColor3")
+	newPill.BackgroundTransparency = 0.1
+	addStroke(newPill, P.White, 0.72, 1)
+	label(newPill, "Text", "NEW", 0, 0, 46, 20, 9, P.White, true, CENTER)
 
-	-- Features Overview
-	local featuresCard = makeCard(page, "FeaturesOverview", 456, 290, 452, 250, "Features Overview", "gift")
-	local featureDefs = {
-		{ key = "esp", titleText = "Aimbot & ESP", descText = "Aim assist, boxes, health and names", icon = "crosshair", tab = "aimbotesp" },
-		{ key = "tracers", titleText = "Tracers", descText = "Lines from your start point to players", icon = "target", tab = "tracers" },
-		{ key = "visuals", titleText = "Visuals", descText = "Highlights, name tags and colors", icon = "eye", tab = "visuals" },
-		{ key = "world", titleText = "World Tweaks", descText = "Fullbright, clock, FOV and fog", icon = "globe", tab = "world" },
+	local latest = latestRelease()
+	local latestVersion = label(latestPanel, "Version", "v" .. tostring(latest and latest.version or CONFIG.Version), 16, 36, 62, 20, 15, P.White, true)
+	bindAccent(latestVersion, "TextColor3")
+	label(latestPanel, "Sep", "\u{2014}", 78, 38, 14, 18, 11, P.Faint, false)
+	truncateLabel(label(latestPanel, "Date", fmtDate(latest and latest.date), 92, 38, 180, 18, 11, P.Subtext, false))
+	truncateLabel(label(latestPanel, "ReleaseName", tostring(latest and latest.name or "No releases yet"), 16, 56, 336, 18, 12, P.Text, true))
+	local summaryLabel = label(latestPanel, "Summary", latest and type(latest.summary) == "string" and latest.summary or "", 16, 75, 336, 26, 10, P.Subtext, false)
+	summaryLabel.TextWrapped = true
+	summaryLabel.TextYAlignment = Enum.TextYAlignment.Top
+
+	-- New Features / Improvements / Bug Fixes for the newest release (up to two
+	-- notes each; "+N more" points to the full changelog).
+	local sectionSpecs = {
+		{ key = "features", title = "NEW FEATURES", tone = 0 },
+		{ key = "improvements", title = "IMPROVEMENTS", tone = 2 },
+		{ key = "fixes", title = "BUG FIXES", tone = 1 },
 	}
-	for index, def in ipairs(featureDefs) do
-		local ry = 44 + (index - 1) * 48
-		local rowButton = new("TextButton", featuresCard, {
-			Name = "FeatureRow_" .. def.key,
+	-- Notes wrap to two lines; with three sections on one release the cap drops
+	-- to one note each so the list always ends above the changelog button.
+	local sectionCount = 0
+	for _, spec in ipairs(sectionSpecs) do
+		local items = latest and latest[spec.key]
+		if type(items) == "table" and #items > 0 then
+			sectionCount = sectionCount + 1
+		end
+	end
+	local maxBullets = sectionCount >= 3 and 1 or 2
+	local NOTE_CHARS_PER_LINE = 56
+	local sy = 104
+	for _, spec in ipairs(sectionSpecs) do
+		local items = latest and latest[spec.key]
+		if type(items) == "table" and #items > 0 then
+			toneMark(frame(latestPanel, "Section_" .. spec.key .. "Mark", 16, sy + 4, 6, 6, P.White, 3), "BackgroundColor3", spec.tone)
+			toneMark(label(latestPanel, "Section_" .. spec.key, spec.title, 26, sy, 200, 13, 9, P.White, true), "TextColor3", spec.tone)
+			local extra = #items - maxBullets
+			if extra > 0 then
+				label(latestPanel, "Section_" .. spec.key .. "More", "+" .. tostring(extra) .. " more", 236, sy, 116, 13, 8, P.Faint, false, RIGHT)
+			end
+			sy = sy + 14
+			for itemIndex = 1, math.min(#items, maxBullets) do
+				local noteText = tostring(items[itemIndex])
+				local noteHeight = math.ceil(#noteText / NOTE_CHARS_PER_LINE) > 1 and 25 or 13
+				frame(latestPanel, "Section_" .. spec.key .. "Dot" .. itemIndex, 23, sy + 4, 4, 4, P.Faint, 2)
+				local note = label(latestPanel, "Section_" .. spec.key .. "Note" .. itemIndex, noteText, 31, sy, 321, noteHeight, 10, P.Subtext, false)
+				note.TextWrapped = true
+				note.TextTruncate = Enum.TextTruncate.AtEnd
+				sy = sy + noteHeight + 1
+			end
+			sy = sy + 3
+		end
+	end
+
+	-- Snowy night artwork on the right side of the panel (custom X logo kept).
+	local latestLogoGlow = frame(latestPanel, "LatestLogoGlow", 410, 82, 124, 124, P.White, 62, 0.86)
+	bindAccent(latestLogoGlow, "BackgroundColor3")
+	local latestLogoGlowIce = frame(latestPanel, "LatestLogoGlowIce", 452, 118, 84, 84, P.White, 42, 0.88)
+	bindAccent2(latestLogoGlowIce, "BackgroundColor3")
+	local artworkPines = {
+		{ x = 362, y = 186, size = 38, color = Color3.fromRGB(15, 33, 50) },
+		{ x = 392, y = 200, size = 24, color = Color3.fromRGB(20, 41, 60) },
+		{ x = 514, y = 190, size = 34, color = Color3.fromRGB(15, 33, 50) },
+		{ x = 538, y = 204, size = 22, color = Color3.fromRGB(20, 41, 60) },
+		{ x = 486, y = 206, size = 22, color = Color3.fromRGB(18, 37, 55) },
+	}
+	for index, pine in ipairs(artworkPines) do
+		makeIcon(latestPanel, "tree", pine.x, pine.y, pine.size, pine.color, "LatestPine" .. index)
+	end
+	frame(latestPanel, "LatestSnowHill", 352, 214, 210, 44, Color3.fromRGB(186, 212, 238), 22, 0.82)
+	frame(latestPanel, "LatestSnowHillSmall", 496, 228, 84, 30, Color3.fromRGB(166, 196, 228), 15, 0.84)
+	makeLogoX(latestPanel, 90, 422, 92, "LatestLogo")
+	local artFlakes = {
+		{ x = 380, y = 66, size = 22 },
+		{ x = 534, y = 82, size = 14 },
+		{ x = 552, y = 136, size = 10 },
+		{ x = 356, y = 122, size = 9 },
+	}
+	for index, spec in ipairs(artFlakes) do
+		local _, flakeParts = makeIcon(latestPanel, "snowflake", spec.x, spec.y, spec.size, Color3.fromRGB(120, 162, 200), "LatestFlake" .. index)
+		fadeIcon(flakeParts, 0.38)
+	end
+	local artSparks = {
+		{ x = 494, y = 70, size = 4, color = P.Snow },
+		{ x = 540, y = 158, size = 3, color = P.Gold },
+		{ x = 372, y = 172, size = 3, color = P.Snow },
+		{ x = 506, y = 216, size = 4, color = P.Crimson },
+	}
+	for index, spec in ipairs(artSparks) do
+		local spark = frame(latestPanel, "LatestSpark" .. index, spec.x, spec.y, spec.size, spec.size, spec.color, spec.size / 2, 0.25)
+		spark.Rotation = 45
+	end
+
+	local changelogButton = makeButton(latestPanel, LU_W - 16 - 156, 246, 156, 26, "View Full Changelog", "secondary", function()
+		if not destroyed and V2.changelog and V2.changelog.open then
+			V2.changelog.open()
+		end
+	end, "Button_viewChangelog")
+	local changelogStroke = changelogButton:FindFirstChildOfClass("UIStroke")
+	if changelogStroke then
+		bindAccent(changelogStroke, "Color")
+		changelogStroke.Transparency = 0.45
+	end
+
+	-- ========================================================================
+	-- 4. Quick Actions: navigation shortcuts (open the matching page).
+	-- ========================================================================
+	local QA_X, QA_Y, QA_W, QA_H = 582, 174, 326, 158
+	local quickPanel = frame(page, "QuickActions", QA_X, QA_Y, QA_W, QA_H, P.Card, 16)
+	quickPanel.ClipsDescendants = true
+	new("UIGradient", quickPanel, {
+		Color = colorPair(P.CardTop, P.CardBottom),
+		Rotation = 90,
+	})
+	addStroke(quickPanel, P.Border, 0.82, 1.2)
+	local quickCool = frame(quickPanel, "GlowCool", 196, -130, 280, 280, P.White, 140, 0.92)
+	bindAccent2(quickCool, "BackgroundColor3")
+	local _, boltParts = makeIcon(quickPanel, "bolt", 13, 10, 15, P.Icon, "QuickIcon")
+	bindIcon(boltParts, false)
+	label(quickPanel, "Title", "Quick Actions", 34, 6, 200, 22, 14, P.Text, true)
+
+	local quickActions = {
+		{ tab = "aimbotesp", titleText = "Aimbot & ESP", icon = "crosshair" },
+		{ tab = "triggerbot", titleText = "Trigger Bot", icon = "bolt" },
+		{ tab = "tracers", titleText = "Tracers", icon = "tracer" },
+		{ tab = "visuals", titleText = "Visuals", icon = "eye" },
+		{ tab = "players", titleText = "Players", icon = "users" },
+		{ tab = "misc", titleText = "Misc", icon = "cube" },
+	}
+	for index, def in ipairs(quickActions) do
+		local col = (index - 1) % 3
+		local row = math.floor((index - 1) / 3)
+		local btn = new("TextButton", quickPanel, {
+			Name = "QuickAction_" .. def.tab,
 			Text = "",
 			AutoButtonColor = false,
 			Selectable = false,
 			Active = true,
 			BorderSizePixel = 0,
 			BackgroundColor3 = P.Tile,
-			Position = UDim2.fromOffset(12, ry),
-			Size = UDim2.fromOffset(428, 44),
+			BackgroundTransparency = 0.15,
+			Position = UDim2.fromOffset(12 + col * 103, 36 + row * 58),
+			Size = UDim2.fromOffset(95, 52),
 		})
-		addCorner(rowButton, 11)
-		local _, rowIconParts = makeIcon(rowButton, def.icon, 14, 14, 16, P.Icon)
-		bindIcon(rowIconParts, def.key == "tracers" or def.key == "world")
-		label(rowButton, "Title", def.titleText, 40, 5, 200, 17, 12, P.Text, true)
-		label(rowButton, "Desc", def.descText, 40, 23, 300, 14, 10, P.Muted, false)
-		local pill = frame(rowButton, "Pill", 362, 11, 56, 22, P.Tile, 11)
-		local pillStroke = addStroke(pill, P.Border, 0.9)
-		local pillText = label(pill, "Text", "Ready", 0, 0, 56, 22, 10, P.Subtext, true, CENTER)
-		V2.reg.featurePills[def.key] = { pill = pill, text = pillText, stroke = pillStroke }
-		rowButton.MouseEnter:Connect(function()
+		addCorner(btn, 10)
+		local btnStroke = addStroke(btn, P.Border, 0.88, 1)
+		local _, iconParts = makeIcon(btn, def.icon, 39, 8, 16, P.Icon, "Icon")
+		bindIcon(iconParts, false)
+		local btnTitle = label(btn, "Title", def.titleText, 2, 29, 91, 16, 9, P.Subtext, true, CENTER)
+		btn.MouseEnter:Connect(function()
 			if not destroyed then
-				animate(rowButton, 0.12, { BackgroundColor3 = P.RowHover })
+				animate(btn, 0.12, { BackgroundColor3 = P.TileHover, BackgroundTransparency = 0.02 })
+				animate(btnStroke, 0.12, { Color = theme.Accent, Transparency = 0.25 })
+				animate(btnTitle, 0.12, { TextColor3 = P.White })
 			end
 		end)
-		rowButton.MouseLeave:Connect(function()
+		btn.MouseLeave:Connect(function()
 			if not destroyed then
-				animate(rowButton, 0.12, { BackgroundColor3 = P.Tile })
+				animate(btn, 0.12, { BackgroundColor3 = P.Tile, BackgroundTransparency = 0.15 })
+				animate(btnStroke, 0.12, { Color = P.Border, Transparency = 0.88 })
+				animate(btnTitle, 0.12, { TextColor3 = P.Subtext })
 			end
 		end)
-		rowButton.Activated:Connect(function()
+		btn.Activated:Connect(function()
 			if not destroyed then
 				selectTab(def.tab)
 			end
 		end)
 	end
+
+	-- ========================================================================
+	-- 5. Recent Activity: real client events with a clear button.
+	-- ========================================================================
+	local RA_X, RA_Y, RA_W, RA_H = 582, 340, 326, 116
+	local ACTIVITY_ROW_H = 22
+	local activityPanel = frame(page, "RecentActivity", RA_X, RA_Y, RA_W, RA_H, P.Card, 16)
+	activityPanel.ClipsDescendants = true
+	new("UIGradient", activityPanel, {
+		Color = colorPair(P.CardTop, P.CardBottom),
+		Rotation = 90,
+	})
+	addStroke(activityPanel, P.Border, 0.82, 1.2)
+	local activityWarm = frame(activityPanel, "GlowWarm", -110, -150, 260, 260, P.White, 130, 0.94)
+	bindAccent(activityWarm, "BackgroundColor3")
+	local _, clockParts = makeIcon(activityPanel, "clock", 13, 10, 15, P.Icon, "ActivityIcon")
+	bindIcon(clockParts, false)
+	label(activityPanel, "Title", "Recent Activity", 34, 6, 180, 22, 14, P.Text, true)
+	local clearBtn = new("TextButton", activityPanel, {
+		Name = "Button_clearActivity",
+		Text = "Clear",
+		Font = FONT_BOLD,
+		TextSize = 9,
+		TextColor3 = P.Subtext,
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		BackgroundColor3 = P.Tile,
+		BackgroundTransparency = 0.1,
+		Position = UDim2.fromOffset(RA_W - 10 - 50, 7),
+		Size = UDim2.fromOffset(50, 20),
+	})
+	addCorner(clearBtn, 10)
+	addStroke(clearBtn, P.Border, 0.86, 1)
+	clearBtn.MouseEnter:Connect(function()
+		if not destroyed then
+			animate(clearBtn, 0.12, { BackgroundColor3 = P.TileHover, TextColor3 = P.White })
+		end
+	end)
+	clearBtn.MouseLeave:Connect(function()
+		if not destroyed then
+			animate(clearBtn, 0.12, { BackgroundColor3 = P.Tile, TextColor3 = P.Subtext })
+		end
+	end)
+	local activityList = new("ScrollingFrame", activityPanel, {
+		Name = "ActivityList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = P.Border,
+		ScrollBarImageTransparency = 0.6,
+		AutomaticCanvasSize = Enum.AutomaticSize.None,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Position = UDim2.fromOffset(10, 34),
+		Size = UDim2.fromOffset(306, 72),
+	})
+	local activityEmpty = label(activityPanel, "ActivityEmpty", "No recent activity yet.", 16, 58, 294, 18, 10, P.Muted, false, CENTER)
+	local activityRows = {}
+
+	-- ========================================================================
+	-- 6. About XTRAA: full-width brand panel with logo, status and tagline.
+	-- ========================================================================
+	local ABOUT_H = 72
+	local about = frame(page, "AboutXtraa", 0, 464, PAGE_W, ABOUT_H, P.Card, 16)
+	about.ClipsDescendants = true
+	new("UIGradient", about, {
+		Color = colorPair(P.CardTop, P.CardBottom),
+		Rotation = 90,
+	})
+	addStroke(about, P.Border, 0.82, 1.2)
+	local aboutWarm = frame(about, "GlowWarm", -100, -130, 280, 280, P.White, 140, 0.93)
+	bindAccent(aboutWarm, "BackgroundColor3")
+	local aboutCool = frame(about, "GlowCool", 690, -120, 300, 300, P.White, 150, 0.92)
+	bindAccent2(aboutCool, "BackgroundColor3")
+	makeLogoX(about, 42, 16, 15, "AboutLogo")
+	label(about, "AboutTag", "ABOUT XTRAA", 68, 8, 200, 12, 8, P.Muted, true)
+	label(about, "AboutBrand", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2013}", 68, 21, 100, 22, 15, P.White, true)
+	local aboutEdition = label(about, "AboutEdition", CONFIG.Edition, 170, 21, 180, 22, 15, P.White, true)
+	bindAccent(aboutEdition, "TextColor3")
+	label(about, "AboutDesc", "A powerful and clean Roblox client.", 68, 44, 260, 14, 10, P.Muted, false)
+
+	label(about, "AboutStatusTag", "CLIENT STATUS", 350, 10, 140, 12, 8, P.Faint, true)
+	local aboutStatusDot = frame(about, "AboutStatusDot", 350, 35, 7, 7, P.Green, 3.5)
+	local aboutStatusValue = label(about, "AboutStatusValue", "Ready", 361, 26, 120, 18, 12, P.Green, true)
+	local aboutStatusSub = label(about, "AboutStatusSub", "All systems online", 361, 44, 140, 12, 9, P.Muted, false)
+	frame(about, "AboutDiv1", 512, 14, 1, 44, P.Border, 0, 0.86)
+	label(about, "AboutTagline1", "Built for better gameplay.", 528, 20, 178, 15, 10, P.Subtext, false, CENTER)
+	label(about, "AboutTagline2", "Enjoy the holidays!", 528, 36, 178, 15, 10, P.Subtext, false, CENTER)
+	frame(about, "AboutDiv2", 720, 14, 1, 44, P.Border, 0, 0.86)
+	local aboutFlakes = {
+		{ x = 738, y = 12, size = 20 },
+		{ x = 764, y = 40, size = 12 },
+		{ x = 792, y = 10, size = 16 },
+		{ x = 824, y = 38, size = 10 },
+		{ x = 856, y = 12, size = 22 },
+		{ x = 884, y = 42, size = 9 },
+	}
+	for index, spec in ipairs(aboutFlakes) do
+		local _, flakeParts = makeIcon(about, "snowflake", spec.x, spec.y, spec.size, Color3.fromRGB(120, 162, 200), "AboutFlake" .. index)
+		fadeIcon(flakeParts, 0.42)
+	end
+
+	-- ========================================================================
+	-- Live data for the dashboard: clock, activity log and status helpers.
+	-- ========================================================================
+	V2.activity = { entries = {}, max = 30 }
+	V2.clockSeconds = V2.clockSeconds or 0
+	local lastPingCheck = -1
+
+	local function toneColor(tone)
+		if tone == "ok" then
+			return P.Green
+		elseif tone == "nav" then
+			return P.Ice
+		end
+		return theme.Accent
+	end
+
+	local function agoText(at)
+		local diff = math.max(0, math.floor((V2.clockSeconds or 0) - (tonumber(at) or 0)))
+		if diff < 5 then
+			return "Just now"
+		elseif diff < 60 then
+			return tostring(diff) .. "s ago"
+		elseif diff < 3600 then
+			return tostring(math.floor(diff / 60)) .. "m ago"
+		end
+		return tostring(math.floor(diff / 3600)) .. "h ago"
+	end
+
+	local function renderActivity()
+		for _, row in ipairs(activityRows) do
+			row.frame:Destroy()
+		end
+		table.clear(activityRows)
+		local entries = V2.activity.entries
+		for index, entry in ipairs(entries) do
+			local rowFrame = frame(activityList, "ActivityRow_" .. index, 0, (index - 1) * ACTIVITY_ROW_H, 300, ACTIVITY_ROW_H, P.Card, 0, 1)
+			local dot = frame(rowFrame, "Dot", 6, 8, 6, 6, P.White, 3)
+			dot.BackgroundColor3 = toneColor(entry.tone)
+			truncateLabel(label(rowFrame, "Text", tostring(entry.text), 18, 0, 184, ACTIVITY_ROW_H, 10, P.Subtext, false))
+			local timeLabel = label(rowFrame, "Time", agoText(entry.at), 206, 0, 74, ACTIVITY_ROW_H, 9, P.Faint, false, RIGHT)
+			table.insert(activityRows, { frame = rowFrame, dot = dot, time = timeLabel, tone = entry.tone })
+		end
+		activityList.CanvasSize = UDim2.fromOffset(0, #entries * ACTIVITY_ROW_H)
+		activityList.CanvasPosition = Vector2.new(0, 0)
+		activityEmpty.Visible = #entries == 0
+	end
+
+	local function refreshClientStatus()
+		local visualsOn = state.highlightsEnabled or state.nameTagsEnabled
+		local worldOn = V2.worldActive and V2.worldActive() or false
+		local active = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled or state.triggerEnabled or state.infAmmo
+		local tone = active and P.Ice or P.Green
+		local valueText = active and "Active" or "Ready"
+		local hintText = active and "Features running now" or "All systems online"
+		for _, entry in ipairs({
+			{ value = statusCards.client.value, hint = statusCards.client.hint, dot = clientDot },
+			{ value = aboutStatusValue, hint = aboutStatusSub, dot = aboutStatusDot },
+		}) do
+			if entry.value then
+				entry.value.Text = valueText
+				entry.value.TextColor3 = tone
+			end
+			if entry.hint then
+				entry.hint.Text = hintText
+			end
+			if entry.dot then
+				entry.dot.BackgroundColor3 = tone
+			end
+		end
+		for _, row in ipairs(activityRows) do
+			row.dot.BackgroundColor3 = toneColor(row.tone)
+		end
+	end
+
+	-- Network ping from the Roblox client; "--" when the API gives no value.
+	local function refreshPing()
+		local ok, value = pcall(function()
+			return player:GetNetworkPing()
+		end)
+		local ms = nil
+		if ok and type(value) == "number" and value > 0 then
+			ms = math.floor(value * 1000 + 0.5)
+		end
+		local pingValue = statusCards.ping.value
+		local pingHint = statusCards.ping.hint
+		if ms then
+			pingValue.Text = tostring(ms) .. " MS"
+			if ms < 100 then
+				pingHint.Text = "Stable Connection"
+			elseif ms < 250 then
+				pingHint.Text = "Fair Connection"
+			else
+				pingHint.Text = "High Latency"
+			end
+		else
+			pingValue.Text = "--"
+			pingHint.Text = "Ping not available"
+		end
+	end
+
+	V2.logEvent = function(text, tone)
+		if destroyed or type(text) ~= "string" or text == "" then
+			return
+		end
+		local entries = V2.activity.entries
+		table.insert(entries, 1, { text = text, tone = tone or "info", at = V2.clockSeconds or 0 })
+		while #entries > V2.activity.max do
+			table.remove(entries)
+		end
+		renderActivity()
+	end
+
+	V2.overview = {
+		refreshStatus = refreshClientStatus,
+		setFps = function(rounded, raw, seed)
+			if seed then
+				-- The 60 FPS seed at load is not a measurement: keep "Measuring..." until real frames arrive.
+				return
+			end
+			local value = statusCards.performance.value
+			local hint = statusCards.performance.hint
+			value.Text = tostring(rounded) .. " FPS"
+			local ms
+			if type(raw) == "number" and raw > 0 then
+				ms = 1000 / raw
+			else
+				ms = 1000 / math.max(1, rounded)
+			end
+			hint.Text = string.format("~ %d ms", math.max(1, math.floor(ms + 0.5)))
+		end,
+		onGame = function(nameText, fetched, hasPlace)
+			local value = statusCards.game.value
+			local hint = statusCards.game.hint
+			if fetched then
+				value.Text = tostring(nameText)
+				hint.Text = "In Experience"
+			elseif hasPlace then
+				value.Text = "Loading..."
+				hint.Text = "Reading game details..."
+			else
+				value.Text = tostring(nameText)
+				hint.Text = "No game data"
+			end
+		end,
+		tick = function(seconds)
+			if destroyed then
+				return
+			end
+			local entries = V2.activity.entries
+			for index, row in ipairs(activityRows) do
+				local entry = entries[index]
+				if entry and row.time then
+					row.time.Text = agoText(entry.at)
+				end
+			end
+			if page.Visible and (lastPingCheck < 0 or seconds - lastPingCheck >= 0.99) then
+				lastPingCheck = seconds
+				refreshPing()
+			end
+		end,
+	}
+	clearBtn.Activated:Connect(function()
+		if destroyed then
+			return
+		end
+		V2.activity.entries = {}
+		renderActivity()
+	end)
+	renderActivity()
+	refreshClientStatus()
+	refreshPing()
 end
 
 -- ============================================================================
@@ -5668,6 +6271,7 @@ do
 
 	-- Used by setMinimized: folds the What's New window away together with the full window.
 	V2.changelog = {
+		open = openChangelog,
 		close = closeChangelog,
 	}
 
@@ -5732,6 +6336,7 @@ finishLoading = function()
 	loadingActive = false
 	loaded = true
 	loadedSeconds = 0
+	V2.clockSeconds = 0
 
 	revealApp()
 	if state.animations and LOADING.fadeOut then
@@ -5756,7 +6361,10 @@ finishLoading = function()
 	refreshPlayerLists(true)
 	refreshBotCharacters()
 	if updateFps then
-		updateFps(60)
+		updateFps(60, true)
+	end
+	if V2.logEvent then
+		V2.logEvent("Client loaded successfully", "ok")
 	end
 	if state.welcomeToast then
 		task.delay(state.animations and 0.6 or 0.05, function()
@@ -7314,13 +7922,6 @@ end
 -- UI refresh functions: status, theme buttons, previews, save status, FPS
 -- ============================================================================
 refreshStatusUi = function()
-	local otherCount = 0
-	for _, otherPlayer in ipairs(Players:GetPlayers()) do
-		if otherPlayer ~= player then
-			otherCount = otherCount + 1
-		end
-	end
-
 	local visualsOn = state.highlightsEnabled or state.nameTagsEnabled
 	local worldOn = V2.worldActive()
 	local anyOn = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled or state.triggerEnabled or state.infAmmo
@@ -7337,38 +7938,6 @@ refreshStatusUi = function()
 		SHELL.miniHalo.BackgroundColor3 = dotColor
 	end
 
-	if V2.reg.statLabels.players then
-		V2.reg.statLabels.players.Text = tostring(otherCount)
-		V2.reg.statLabels.players.TextColor3 = P.Text
-	end
-	if V2.reg.statLabels.esp then
-		V2.reg.statLabels.esp.Text = state.espEnabled and "On" or "Off"
-		V2.reg.statLabels.esp.TextColor3 = state.espEnabled and theme.Accent or P.Muted
-	end
-	if V2.reg.statLabels.tracers then
-		V2.reg.statLabels.tracers.Text = state.tracersEnabled and "On" or "Off"
-		V2.reg.statLabels.tracers.TextColor3 = state.tracersEnabled and theme.Accent2 or P.Muted
-	end
-	if V2.reg.statLabels.visuals then
-		V2.reg.statLabels.visuals.Text = visualsOn and "On" or "Off"
-		V2.reg.statLabels.visuals.TextColor3 = visualsOn and theme.AccentSoft or P.Muted
-	end
-
-	local function stylePill(entry, on, onColor)
-		if not entry then
-			return
-		end
-		entry.pill.BackgroundColor3 = on and onColor or P.Tile
-		entry.pill.BackgroundTransparency = on and 0.12 or 0
-		entry.stroke.Color = on and onColor or P.Border
-		entry.stroke.Transparency = on and 0.35 or 0.9
-		entry.text.Text = on and "On" or "Off"
-		entry.text.TextColor3 = on and P.White or P.Subtext
-	end
-	stylePill(V2.reg.featurePills.esp, state.espEnabled or state.aimbotEnabled, theme.Accent)
-	stylePill(V2.reg.featurePills.tracers, state.tracersEnabled, theme.Accent2)
-	stylePill(V2.reg.featurePills.visuals, visualsOn, theme.Accent)
-	stylePill(V2.reg.featurePills.world, worldOn, theme.Accent2)
 	V2.refreshInspectRows()
 
 	if V2.reg.aboutValues.theme then
@@ -7376,6 +7945,9 @@ refreshStatusUi = function()
 	end
 	if V2.reg.aboutValues.scale then
 		V2.reg.aboutValues.scale.Text = tostring(state.uiScale) .. "%"
+	end
+	if V2.overview and V2.overview.refreshStatus then
+		V2.overview.refreshStatus()
 	end
 end
 
@@ -7508,13 +8080,17 @@ V2.activityText = function(key, value)
 	return name .. " changed"
 end
 V2.logActivity = function(key, value)
-	if not V2.reg.recentLabel then
+	local text = V2.activityText(key, value)
+	if not text then
 		return
 	end
-	local text = V2.activityText(key, value)
-	if text then
+	if V2.reg.recentLabel then
 		V2.reg.recentLabel.Text = text
 		V2.reg.recentLabel.TextColor3 = P.Ice
+	end
+	if loaded and V2.logEvent then
+		local interfaceUpdate = key == "theme" or key == "uiScale" or key == "animations"
+		V2.logEvent(text, interfaceUpdate and "nav" or "change")
 	end
 end
 
@@ -7723,70 +8299,14 @@ table.insert(themeRefreshers, function()
 end)
 
 -- ============================================================================
--- Live FPS graph
+-- Live FPS counter (feeds the Overview performance card)
 -- ============================================================================
-local FPS_N = CONFIG.FpsSamples
-local FPS_CX, FPS_CY, FPS_CW, FPS_CH = 46, 64, 382, 154
-local fpsHistory = {}
-for index = 1, FPS_N do
-	fpsHistory[index] = 60
-end
-
-local function fpsToY(value)
-	return FPS_CY + FPS_CH - (math.clamp(value, 0, 240) / 240) * FPS_CH
-end
-
-local function redrawFpsChart()
-	if not V2.reg.fpsSegments[1] then
-		return
-	end
-	local stepX = FPS_CW / (FPS_N - 1)
-	for index = 1, FPS_N - 1 do
-		local x1 = FPS_CX + (index - 1) * stepX
-		local y1 = fpsToY(fpsHistory[index])
-		local x2 = FPS_CX + index * stepX
-		local y2 = fpsToY(fpsHistory[index + 1])
-		local dx, dy = x2 - x1, y2 - y1
-		local length = math.sqrt(dx * dx + dy * dy)
-		local segment = V2.reg.fpsSegments[index]
-		if segment then
-			segment.Size = UDim2.fromOffset(length + 1, 2)
-			segment.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
-			segment.Rotation = math.deg(math.atan2(dy, dx))
-		end
-	end
-	if V2.reg.fpsMarker then
-		V2.reg.fpsMarker.Position = UDim2.fromOffset(FPS_CX + FPS_CW, fpsToY(fpsHistory[FPS_N]))
-	end
-end
-
-updateFps = function(fps)
+updateFps = function(fps, seed)
 	local rounded = math.clamp(math.floor(fps + 0.5), 0, 999)
-	for index = 1, FPS_N - 1 do
-		fpsHistory[index] = fpsHistory[index + 1]
-	end
-	fpsHistory[FPS_N] = rounded
-	if V2.reg.fpsLabel then
-		local fpsText = "FPS: " .. tostring(rounded)
-		if V2.reg.fpsLabel.Text ~= fpsText then
-			V2.reg.fpsLabel.Text = fpsText
-		end
-	end
-	-- The chart lives on the Overview page: skip its 39 segment updates while that page is closed.
-	local overview = V2.reg.pages and V2.reg.pages.overview
-	if overview == nil or overview.Visible then
-		redrawFpsChart()
+	if V2.overview and V2.overview.setFps then
+		V2.overview.setFps(rounded, fps, seed)
 	end
 end
-
-local function refreshUptime()
-	if V2.reg.uptimeLabel then
-		V2.reg.uptimeLabel.Text = formatUptime(loadedSeconds)
-	end
-end
-
-redrawFpsChart()
-refreshUptime()
 -- ============================================================================
 -- Player data and ESP / Tracers / Highlights / Name tags
 -- ============================================================================
@@ -11525,6 +12045,9 @@ do
 			creatorText = "Creator details are not available"
 		end
 		setText(ui.creator, creatorText)
+		if V2.overview and V2.overview.onGame then
+			V2.overview.onGame(nameText, gameInfo.fetched, placeId ~= nil)
+		end
 		setText(ui.placeId, placeId and tostring(placeId) or "--")
 		setText(ui.jobId, jobId ~= "" and jobId or "--")
 		if maxPlayers then
@@ -12165,6 +12688,10 @@ selectTab = function(tabId)
 		V2.nav.ensureVisible(tabId)
 	end
 	refreshNav()
+	if loaded and V2.logEvent then
+		local pageLabel = (V2.nav and V2.nav.pageLabel and V2.nav.pageLabel(tabId)) or tostring(tabId)
+		V2.logEvent("Switched to " .. tostring(pageLabel), "nav")
+	end
 end
 
 saveSettings = function(silent)
@@ -12177,6 +12704,13 @@ saveSettings = function(silent)
 		lastSaveMessage = "Saved for this session (no file access)."
 	end
 	refreshSaveStatus()
+	if V2.logEvent then
+		if fileOk then
+			V2.logEvent("Settings saved to " .. CONFIG.ConfigFile, "change")
+		else
+			V2.logEvent("Settings saved for this session", "change")
+		end
+	end
 	if not silent then
 		notify("Settings saved.", theme.Accent)
 	end
@@ -12199,6 +12733,9 @@ resetSettings = function()
 	if loaded then
 		updateESP()
 		notify("Settings reset to defaults.", theme.Accent2)
+	end
+	if loaded and V2.logEvent then
+		V2.logEvent("Settings reset to defaults", "change")
 	end
 end
 
@@ -12485,7 +13022,10 @@ local function onRender(dt)
 		local whole = math.floor(uptimeAccumulator)
 		uptimeAccumulator = uptimeAccumulator - whole
 		loadedSeconds = loadedSeconds + whole
-		refreshUptime()
+		V2.clockSeconds = loadedSeconds
+		if V2.overview and V2.overview.tick then
+			V2.overview.tick(loadedSeconds)
+		end
 	end
 
 	V2.snowTime = (V2.snowTime or 0) + dt
@@ -12629,7 +13169,6 @@ end))
 -- ============================================================================
 applyStateToUi()
 selectTab("overview")
-refreshUptime()
 if state.startMinimized then
 	setMinimized(true)
 end
