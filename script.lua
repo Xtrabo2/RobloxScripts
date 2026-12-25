@@ -22,9 +22,11 @@
 	  Click the floating bar ... restore the full window (drag it to move)
 	  Square button ...... maximize to fill the screen, or restore the window
 	  x .................. close XTRAA, stop every visual and restore lighting
+	  What's New button .. open the Update History window (every release, newest first)
 
-	Twelve tabs: Overview, Games, Aimbot & ESP, Trigger Bot, Tracers, Visuals, Players,
-	World, Misc, Extras, Interface, Settings. Aimbot and ESP share one page with two panels.
+	Twelve tabs in five collapsible sidebar groups: MAIN (Overview, Games), COMBAT
+	(Aimbot & ESP, Trigger Bot), VISUALS (Tracers, Visuals, Players, World), UTILITIES
+	(Misc, Extras) and OTHER (Interface, Settings). Aimbot and ESP share one page.
 	Everything is client-side: ESP, tracers, highlights, name tags, aimbot, trigger
 	bot, player inspector, infinite ammo and world tweaks run only on your screen.
 
@@ -139,13 +141,216 @@ local CONFIG = {
 	Name = "XTRAA",
 	Tag = "V2",
 	Edition = "Christmas Edition",
-	Version = "2.0.0",
+	Version = "2.6.0",
 	Subtitle = "The Ultimate Visualizing Client",
 	LoadingSeconds = 7,          -- 5 to 10 seconds. With animations off it runs 2 s shorter (minimum 5).
 	ConfigFile = "XTRAA.cfg",    -- Xeno workspace file for saved settings (writefile/readfile)
 	ToggleKey = Enum.KeyCode.RightShift,
 	FpsSamples = 26,             -- points on the live FPS graph
 	ScreenEdge = 10,             -- gap kept between the window and the screen edge
+}
+
+-- ============================================================================
+-- UPDATE HISTORY - edit this list to add future releases
+-- ============================================================================
+-- The "What's New" window reads this list. To add a new release:
+--   1. Copy the first release block below and paste the copy above it.
+--   2. Change version, date, name, summary and the notes.
+--   3. Set CONFIG.Version above to the same version number.
+--   4. Leave every older block as it is, so older release notes stay in the history.
+--
+-- Fields in one release block:
+--   version      = "2.7.0"          -- shown as v2.7.0
+--   date         = "2026-12-26"     -- YYYY-MM-DD, shown as December 26, 2026
+--   name         = "Short title"    -- release title
+--   summary      = "One sentence."  -- optional line under the title (or nil)
+--   features     = { "..." }        -- New Features section   (nil or {} hides it)
+--   improvements = { "..." }        -- Improvements section   (nil or {} hides it)
+--   fixes        = { "..." }        -- Bug Fixes section      (nil or {} hides it)
+--
+-- The window sorts releases by date (newest first) and marks the newest one as
+-- the latest release. One short line per note reads best.
+CONFIG.UpdateHistory = {
+	{
+		version = "2.6.0",
+		date = "2026-12-25",
+		name = "Update History & What's New",
+		summary = "Every XTRAA V2 release now has a home inside the client.",
+		features = {
+			"\"What's New\" button in the header, right next to the version number.",
+			"Update History window with the newest release on top and older releases below.",
+			"Each release card lists New Features, Improvements and Bug Fixes in their own group.",
+			"Version number, release name and release date on every card; the latest release is marked LATEST.",
+			"Smooth open and close animation, and a scrollable list that reaches every older update.",
+		},
+		improvements = {
+			"Release notes live in one editable list (CONFIG.UpdateHistory) that keeps all older releases.",
+			"Releases sort by date, so a new entry always lands on top as the latest release.",
+			"Window follows the Christmas Edition: dark rounded panels, red accents, icy borders, subtle snowflakes.",
+		},
+	},
+	{
+		version = "2.5.0",
+		date = "2026-12-25",
+		name = "Sidebar & UI Organization",
+		summary = "A calmer sidebar and page layouts shaped around each page's purpose.",
+		features = {
+			"Sidebar is split into five clickable groups: MAIN, COMBAT, VISUALS, UTILITIES and OTHER.",
+			"Click a group heading to fold or open its pages; folded groups are saved in XTRAA.cfg.",
+			"New page header: icon badge, title, subtitle, group tag and edition pill on every standard page.",
+			"New layouts: 2 x 2 Misc grid, large Tracers preview stage, full-width World strip, two-column Lighting.",
+		},
+		improvements = {
+			"Page list scrolls on its own, so rows never slide under the fixed XTRAA brand card.",
+			"Smaller 16 px navigation icons and a separator line above the brand card.",
+			"Smooth fold, open and marker animations; the sidebar keeps its layout at every window scale.",
+			"Choosing a page inside a folded group opens that group first and scrolls its row into view.",
+		},
+	},
+	{
+		version = "2.4.0",
+		date = "2026-12-25",
+		name = "Extras & More Tools",
+		summary = "A new Extras page with on-screen tools, combat helpers and local player movement.",
+		features = {
+			"Extras page with three cards: Visual Extras, Combat & Server and Local Player.",
+			"Skeleton ESP, off-screen arrows and Item ESP for tools, items and drops.",
+			"Custom crosshair with a size slider, hit markers and a kill feed.",
+			"Aim Prediction (aim lead) with a lead time setting for moving targets.",
+			"Trigger Bot can fire at players too, with burst shots and a burst pause setting.",
+			"Walk Speed, Jump Power and Noclip for your character. Save Position, Teleport Back, Teleport to Nearest Player.",
+			"Rejoin Server button that reuses the current Place ID and Job ID.",
+		},
+	},
+	{
+		version = "2.3.1",
+		date = "2026-12-25",
+		name = "ESP Position Fix",
+		summary = "ESP markers now stay on the real character in round-based games.",
+		improvements = {
+			"ESP markers follow the current replicated character position on every frame.",
+		},
+		fixes = {
+			"ESP no longer leaves markers at old positions when a round ends.",
+			"Character references refresh after a respawn, so markers recover by themselves.",
+			"Markers are removed when a character disappears and return when it loads again.",
+			"Old round positions no longer carry over, so markers stop freezing and jumping.",
+		},
+	},
+	{
+		version = "2.3.0",
+		date = "2026-12-25",
+		name = "Trigger Bot & Fixes",
+		summary = "Trigger Bot for NPC training bots, plus fixes for aimbot targeting and Infinite Ammo.",
+		features = {
+			"Trigger Bot page: enable switch, activation key, target area, delay, cooldown and max range.",
+			"Line of Sight check, Players Allowed switch and a Trigger Status card with live target info.",
+		},
+		improvements = {
+			"Infinite Ammo refills controller, attribute and text ammo on tools, your player and character.",
+			"Server Sync (Developer) rewrites ammo numbers in your own gun remotes so the server stays full.",
+		},
+		fixes = {
+			"Target Bots for the aimbot now picks only NPC bots and never locks onto teammates.",
+			"Invalid targets are dropped at once, so aim tracking stops on the same frame.",
+			"Infinite Ammo now works and turns off cleanly to give the game normal ammo control again.",
+		},
+	},
+	{
+		version = "2.2.1",
+		date = "2026-12-24",
+		name = "Aimbot & ESP Page",
+		summary = "Aimbot and ESP share one page with two matching panels.",
+		improvements = {
+			"Aimbot panel on the left and ESP panel on the right, both 448 x 440.",
+			"Every setting has its own icon, title, short description and aligned control.",
+			"Aimbot & ESP is one sidebar button; Tracers, Visuals, Players, World and Games stay separate.",
+		},
+	},
+	{
+		version = "2.2.0",
+		date = "2026-12-24",
+		name = "Aim Assist",
+		summary = "The Aimbot page became a working aim assist.",
+		features = {
+			"Enable switch, FOV circle, smoothness and maximum distance settings.",
+			"Aim key, target part and toggle mode selectors (hold the key or press it once).",
+			"Team check, wall check, FOV circle and target highlight switches.",
+		},
+		improvements = {
+			"Every aim setting updates at once and saves to XTRAA.cfg with the rest of the configuration.",
+		},
+	},
+	{
+		version = "2.1.2",
+		date = "2026-12-24",
+		name = "Minimized Bar Fix",
+		summary = "The small floating bar can now be moved like a normal window.",
+		improvements = {
+			"The bar follows the pointer smoothly while it moves.",
+		},
+		fixes = {
+			"The minimized bar can be dragged from anywhere on the bar.",
+			"A click without moving still restores the window, and a drag never restores or closes it.",
+			"The bar stays inside the visible screen area while it moves.",
+		},
+	},
+	{
+		version = "2.1.1",
+		date = "2026-12-24",
+		name = "Sidebar & Games Tab",
+		summary = "A Games tab of its own and a clearer sidebar order.",
+		features = {
+			"Games tab directly below Overview: current game, server details and saved games.",
+		},
+		improvements = {
+			"Games and Overview sit under MAIN, feature pages under FEATURES, Interface and Settings under OTHER.",
+			"Category labels, dividers and a recognizable icon for every tab.",
+		},
+	},
+	{
+		version = "2.1.0",
+		date = "2026-12-24",
+		name = "Christmas Edition",
+		summary = "A complete Christmas visual makeover of XTRAA V2.",
+		features = {
+			"Christmas palette: deep red, evergreen, icy blue, silver and gold on dark charcoal panels.",
+			"New XTRAA logo: angular X symbol with red and icy-blue gradient, silver highlights, matching wordmark.",
+			"Overview dashboard: welcome banner, client information, quick stats, FPS graph and feature shortcuts.",
+			"Christmas loading screen with a large logo, falling snow, progress bar and changing messages.",
+			"Minimized mode folds the client into a small floating Christmas bar.",
+		},
+		improvements = {
+			"Sidebar, panels, toggles, sliders and icons redesigned with rounded corners, frosted borders and snowflakes.",
+			"Smooth hover, selected-tab and minimize animations across the window.",
+		},
+	},
+	{
+		version = "2.0.0",
+		date = "2026-12-23",
+		name = "XTRAA V2",
+		summary = "XTRAA grows into a full client with a loading screen, sidebar pages and saved settings.",
+		features = {
+			"XTRAA V2 window with top bar, eight sidebar tabs and footer, built as one Lua script for Xeno.",
+			"7-second loading screen with XTRAA logo, animated progress bar and changing loading messages.",
+			"Overview dashboard, Player ESP, Tracers, Visuals, Players, World, Interface and Settings pages.",
+			"ESP with names, distances and health bars; tracers, highlights, name tags and world tweaks.",
+			"Settings save to XTRAA.cfg; console API getgenv().XTRAA for tabs, features and notifications.",
+			"Draggable window with minimize, maximize and close buttons; Right Shift hides and shows the client.",
+		},
+		improvements = {
+			"Smooth animations for buttons, tabs, toggles and panels; the interface scales to different screen sizes.",
+		},
+	},
+	{
+		version = "1.0.0",
+		date = "2026-12-23",
+		name = "XTRAA First Release",
+		summary = "The first XTRAA build for Xeno.",
+		features = {
+			"First XTRAA script: a simple GUI that opens when you run it in Xeno.",
+		},
+	},
 }
 
 local SWATCHES = {
@@ -357,6 +562,7 @@ local function defaultState()
 		theme = "Christmas",
 		startMinimized = false,
 		welcomeToast = true,
+		navCollapsed = "",             -- folded sidebar categories, e.g. "COMBAT,VISUALS"
 	}
 end
 
@@ -376,7 +582,7 @@ local SAVE_KEYS = {
 	"worldFogEnabled", "worldFogStart", "worldFogEnd",
 	"moveWalkEnabled", "moveWalkSpeed", "moveJumpEnabled", "moveJumpPower", "moveNoclip",
 	"infAmmo", "infAmmoSync",
-	"uiScale", "animations", "theme", "startMinimized", "welcomeToast",
+	"uiScale", "animations", "theme", "startMinimized", "welcomeToast", "navCollapsed",
 }
 
 local BOOL_KEYS = {}
@@ -501,6 +707,14 @@ local function parseState(text)
 					off[tonumber(idText)] = true
 				end
 				result.tracersOff = off
+			elseif key == "navCollapsed" then
+				local kept = {}
+				for name in string.gmatch(string.upper(value), "%u+") do
+					if name == "MAIN" or name == "COMBAT" or name == "VISUALS" or name == "UTILITIES" or name == "OTHER" then
+						table.insert(kept, name)
+					end
+				end
+				result.navCollapsed = table.concat(kept, ",")
 			end
 		end
 	end
@@ -1370,6 +1584,9 @@ local function makeIcon(parent, kind, x, y, size, color, name)
 	elseif kind == "save" then
 		addRing(s * 0.05, s * 0.05, s * 0.9, s * 0.9, s * 0.16, 1.8)
 		addPart(s * 0.3, s * 0.52, s * 0.4, s * 0.24, 1.5)
+	elseif kind == "tracer" then
+		addRotated(s * 0.36, s * 0.6, s * 0.78, math.max(2, s * 0.11), -32, math.max(1, s * 0.055))
+		addRotated(s * 0.74, s * 0.24, s * 0.26, s * 0.26, 0, s * 0.13)
 	elseif kind == "crown" then
 		local bw = s * 0.15
 		addPart(s * 0.12, s * 0.68, s * 0.76, s * 0.2, s * 0.08)
@@ -2551,134 +2768,380 @@ addGradient(sideStrip, "duo", 0)
 local navMarker = frame(sidebar, "NavMarker", 4, 17, 3, 22, P.White, 1.5, 0, 5)
 addGradient(navMarker, "duo", 90)
 
+-- Sidebar navigation: every page sits in one collapsible category. The five groups
+-- match the page types, so the list can grow without crowding the brand card.
 local NAV_DEFS = {
-	{ id = "overview", labelText = "Overview", icon = "grid" },
-	{ id = "games", labelText = "Games", icon = "gamepad" },
-	{ heading = "FEATURES" },
-	{ id = "aimbotesp", labelText = "Aimbot & ESP", icon = "crosshair" },
-	{ id = "triggerbot", labelText = "Trigger Bot", icon = "target" },
-	{ id = "tracers", labelText = "Tracers", icon = "target" },
-	{ id = "visuals", labelText = "Visuals", icon = "eye" },
-	{ id = "players", labelText = "Players", icon = "users" },
-	{ id = "world", labelText = "World", icon = "globe" },
-	{ id = "misc", labelText = "Misc", icon = "gift" },
-	{ id = "extras", labelText = "Extras", icon = "spark" },
-	{ heading = "OTHER" },
-	{ id = "interface", labelText = "Interface", icon = "window" },
-	{ id = "settings", labelText = "Settings", icon = "sliders" },
+	{ id = "overview", labelText = "Overview", icon = "grid", group = "MAIN" },
+	{ id = "games", labelText = "Games", icon = "gamepad", group = "MAIN" },
+	{ id = "aimbotesp", labelText = "Aimbot & ESP", icon = "crosshair", group = "COMBAT" },
+	{ id = "triggerbot", labelText = "Trigger Bot", icon = "target", group = "COMBAT" },
+	{ id = "tracers", labelText = "Tracers", icon = "tracer", group = "VISUALS" },
+	{ id = "visuals", labelText = "Visuals", icon = "eye", group = "VISUALS" },
+	{ id = "players", labelText = "Players", icon = "users", group = "VISUALS" },
+	{ id = "world", labelText = "World", icon = "globe", group = "VISUALS" },
+	{ id = "misc", labelText = "Misc", icon = "gift", group = "UTILITIES" },
+	{ id = "extras", labelText = "Extras", icon = "spark", group = "UTILITIES" },
+	{ id = "interface", labelText = "Interface", icon = "window", group = "OTHER" },
+	{ id = "settings", labelText = "Settings", icon = "sliders", group = "OTHER" },
 }
 local navItems = {}
 
 do
-	-- Grouped sidebar: items are 30 px high with 2 px gaps and each category heading
-	-- takes 17 px, so all twelve tabs fit above the brand card.
-	local navY = 10
-	for _, def in ipairs(NAV_DEFS) do
-		if def.heading then
-			-- Subtle category label with a thin divider line on each side.
-			label(sidebar, "NavHeading_" .. def.heading, def.heading, 64, navY + 1, 82, 14, 9, P.Faint, true, CENTER)
-			frame(sidebar, "NavHeadingLineL_" .. def.heading, 20, navY + 8, 40, 1, P.Border, 0, 0.9)
-			frame(sidebar, "NavHeadingLineR_" .. def.heading, 150, navY + 8, 40, 1, P.Border, 0, 0.9)
-			navY = navY + 17
-		else
-			local ny = navY
-			local button = new("TextButton", sidebar, {
-				Name = "Nav_" .. def.id,
-				Text = "",
-				AutoButtonColor = false,
-				Selectable = false,
-				Active = true,
-				BorderSizePixel = 0,
-				BackgroundColor3 = P.White,
-				BackgroundTransparency = 1,
-				Position = UDim2.fromOffset(12, ny),
-				Size = UDim2.fromOffset(186, 30),
-			})
-			addCorner(button, 10)
-			local gradient = new("UIGradient", button, {
-				Color = colorPair(theme.Accent, theme.AccentDark),
-				Rotation = 0,
-			})
-			table.insert(accentGradients, { gradient = gradient, kind = "dark" })
-			local _, iconParts = makeIcon(button, def.icon, 13, 5, 20, P.Icon)
-			local textLabel = label(button, "Label", def.labelText, 44, 0, 118, 30, 13, P.Subtext, true)
-			local _, flakeParts = makeIcon(button, "snowflake", 161, 9, 12, P.Muted, "Flake")
-			local item = {
-				id = def.id,
-				button = button,
-				iconParts = iconParts,
-				flakeParts = flakeParts,
-				label = textLabel,
-				hovered = false,
-				y = ny,
-			}
-			navItems[def.id] = item
+	local NAV_GROUPS = {
+		{ id = "MAIN" },
+		{ id = "COMBAT" },
+		{ id = "VISUALS" },
+		{ id = "UTILITIES" },
+		{ id = "OTHER" },
+	}
+	local NAV_ITEM_H, NAV_ITEM_PITCH = 30, 32
+	local NAV_CAT_H, NAV_GROUP_GAP, NAV_TOP = 24, 6, 4
+	local NAV_SCROLL_H = 412
 
-			button.Activated:Connect(function()
-				if destroyed then
-					return
+	-- The navigation list scrolls on its own, so any number of pages fits above the
+	-- brand card. The brand card is a direct child of the sidebar and never moves.
+	local navScroll = new("ScrollingFrame", sidebar, {
+		Name = "NavScroll",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 8),
+		Size = UDim2.fromOffset(210, NAV_SCROLL_H),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		CanvasPosition = Vector2.new(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.4,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollingEnabled = true,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Active = true,
+		Selectable = false,
+	})
+	navMarker.Parent = navScroll
+	-- Thin line that separates the scrolling list from the fixed brand card.
+	frame(sidebar, "NavSep", 16, 423, 178, 1, P.Border, 0, 0.8)
+	table.insert(themeRefreshers, function()
+		navScroll.ScrollBarImageColor3 = theme.AccentSoft
+	end)
+
+	local function collapsedSet()
+		local text = "," .. tostring(state.navCollapsed or "") .. ","
+		local set = {}
+		for _, group in ipairs(NAV_GROUPS) do
+			if string.find(text, "," .. group.id .. ",", 1, true) ~= nil then
+				set[group.id] = true
+			end
+		end
+		return set
+	end
+
+	local function buildLayout()
+		local collapsed = collapsedSet()
+		local y = NAV_TOP
+		local positions, catPositions = {}, {}
+		for _, group in ipairs(NAV_GROUPS) do
+			catPositions[group.id] = y
+			y = y + NAV_CAT_H + 2
+			if not collapsed[group.id] then
+				for _, def in ipairs(NAV_DEFS) do
+					if def.group == group.id then
+						positions[def.id] = y
+						y = y + NAV_ITEM_PITCH
+					end
 				end
-				selectTab(def.id)
-			end)
-			button.MouseEnter:Connect(function()
-				if destroyed then
-					return
-				end
-				item.hovered = true
-				if currentTab ~= def.id then
-					animate(button, 0.14, { BackgroundTransparency = 0.88 })
-					item.label.TextColor3 = P.Text
-					setIconColor(item.iconParts, P.Text)
-					setIconColor(item.flakeParts, P.Snow)
-				end
-			end)
-			button.MouseLeave:Connect(function()
-				if destroyed then
-					return
-				end
-				item.hovered = false
-				if currentTab ~= def.id then
-					animate(button, 0.14, { BackgroundTransparency = 1 })
-					item.label.TextColor3 = P.Subtext
-					setIconColor(item.iconParts, theme.AccentSoft)
-					setIconColor(item.flakeParts, P.Muted)
-				end
-			end)
-			navY = navY + 30 + 2
+			end
+			y = y + NAV_GROUP_GAP
+		end
+		return positions, catPositions, y
+	end
+
+	local navLayoutSig = nil
+	local applyNavLayout
+	local refreshNavCore
+
+	-- Category headings: a small uppercase name, a thin line and a chevron. A click
+	-- folds or unfolds the pages below; the rows slide with a short animation.
+	for _, group in ipairs(NAV_GROUPS) do
+		local button = new("TextButton", navScroll, {
+			Name = "NavCat_" .. group.id,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(10, 0),
+			Size = UDim2.fromOffset(190, NAV_CAT_H),
+		})
+		addCorner(button, 8)
+		local nameLabel = label(button, "Label", group.id, 10, 0, 82, NAV_CAT_H, 9, P.Faint, true)
+		local line = frame(button, "Line", 96, math.floor(NAV_CAT_H * 0.5), 68, 1, P.Border, 0, 0.94)
+		local chevron = label(button, "Chevron", "\u{25BE}", 166, 0, 18, NAV_CAT_H, 11, P.Faint, true, CENTER)
+		local cat = { id = group.id, button = button, label = nameLabel, line = line, chevron = chevron, hovered = false }
+		navItems["cat_" .. group.id] = cat
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			V2.nav.toggleGroup(group.id)
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			cat.hovered = true
+			animate(button, 0.12, { BackgroundTransparency = 0.72 })
+			refreshNavCore(false)
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			cat.hovered = false
+			animate(button, 0.12, { BackgroundTransparency = 1 })
+			refreshNavCore(false)
+		end)
+	end
+
+	-- Page buttons: compact rows with a small icon and a 12 pt label.
+	for _, def in ipairs(NAV_DEFS) do
+		local button = new("TextButton", navScroll, {
+			Name = "Nav_" .. def.id,
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.White,
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(12, 0),
+			Size = UDim2.fromOffset(186, NAV_ITEM_H),
+			Visible = false,
+		})
+		addCorner(button, 10)
+		local gradient = new("UIGradient", button, {
+			Color = colorPair(theme.Accent, theme.AccentDark),
+			Rotation = 0,
+		})
+		table.insert(accentGradients, { gradient = gradient, kind = "dark" })
+		local _, iconParts = makeIcon(button, def.icon, 13, 7, 16, P.Icon)
+		local textLabel = label(button, "Label", def.labelText, 38, 0, 138, NAV_ITEM_H, 12, P.Subtext, true)
+		local item = {
+			id = def.id,
+			group = def.group,
+			button = button,
+			iconParts = iconParts,
+			label = textLabel,
+			hovered = false,
+			y = 0,
+		}
+		navItems[def.id] = item
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			selectTab(def.id)
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			item.hovered = true
+			if currentTab ~= def.id then
+				animate(button, 0.14, { BackgroundTransparency = 0.88 })
+				item.label.TextColor3 = P.Text
+				setIconColor(item.iconParts, P.Text)
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			item.hovered = false
+			if currentTab ~= def.id then
+				animate(button, 0.14, { BackgroundTransparency = 1 })
+				item.label.TextColor3 = P.Subtext
+				setIconColor(item.iconParts, theme.AccentSoft)
+			end
+		end)
+	end
+
+	-- Scroll the list only when the selected page is outside the visible part.
+	local function revealActive(smooth)
+		local item = currentTab and navItems[currentTab] or nil
+		if item == nil or item.button.Visible ~= true then
+			return
+		end
+		local scrollY = 0
+		local posOk, pos = pcall(function()
+			return navScroll.CanvasPosition.Y
+		end)
+		if posOk and type(pos) == "number" then
+			scrollY = pos
+		end
+		local top = item.y
+		local bottom = item.y + NAV_ITEM_H
+		local target = nil
+		if top - 6 < scrollY then
+			target = math.max(0, top - 8)
+		elseif bottom + 6 > scrollY + NAV_SCROLL_H then
+			target = bottom + 8 - NAV_SCROLL_H
+		end
+		if target == nil then
+			return
+		end
+		if smooth and state.animations then
+			animate(navScroll, 0.2, { CanvasPosition = Vector2.new(0, target) })
+		else
+			navScroll.CanvasPosition = Vector2.new(0, target)
 		end
 	end
-end
 
-refreshNav = function()
-	local activeItem = nil
-	for _, def in ipairs(NAV_DEFS) do
-		if def.id then
+	refreshNavCore = function(smooth)
+		local collapsed = collapsedSet()
+		local activeItem = nil
+		local activeGroup = nil
+		for _, def in ipairs(NAV_DEFS) do
 			local item = navItems[def.id]
-			local active = currentTab == def.id
-			if active then
+			if currentTab == def.id then
 				activeItem = item
+				activeGroup = def.group
 				item.button.BackgroundTransparency = 0
 				item.label.TextColor3 = P.White
 				setIconColor(item.iconParts, P.White)
-				setIconColor(item.flakeParts, P.Snow)
 			else
 				item.button.BackgroundTransparency = item.hovered and 0.88 or 1
 				item.label.TextColor3 = item.hovered and P.Text or P.Subtext
 				setIconColor(item.iconParts, item.hovered and P.Text or theme.AccentSoft)
-				setIconColor(item.flakeParts, item.hovered and P.Snow or P.Muted)
 			end
 		end
+		for _, group in ipairs(NAV_GROUPS) do
+			local cat = navItems["cat_" .. group.id]
+			local open = not collapsed[group.id]
+			cat.chevron.Text = open and "\u{25BE}" or "\u{25B8}"
+			if activeGroup == group.id then
+				-- The selected page: bright when open, accent tint when folded away.
+				cat.label.TextColor3 = open and P.Text or theme.AccentSoft
+				cat.chevron.TextColor3 = open and P.Subtext or theme.AccentSoft
+			else
+				cat.label.TextColor3 = cat.hovered and P.Subtext or P.Faint
+				cat.chevron.TextColor3 = cat.hovered and P.Subtext or P.Faint
+			end
+		end
+		if activeItem == nil or activeItem.button.Visible ~= true then
+			if navMarker.Visible ~= false then
+				navMarker.Visible = false
+			end
+			return
+		end
+		navMarker.Visible = true
+		local target = UDim2.fromOffset(4, activeItem.y + 4)
+		if smooth ~= false and state.animations then
+			animate(navMarker, 0.22, { Position = target }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		else
+			navMarker.Position = target
+		end
+		if smooth ~= false then
+			revealActive(true)
+		end
 	end
-	if not activeItem then
-		return
+
+	applyNavLayout = function(smooth)
+		local positions, catPositions, total = buildLayout()
+		local collapsed = collapsedSet()
+		local duration = (smooth and state.animations) and 0.2 or 0
+		for _, group in ipairs(NAV_GROUPS) do
+			local cat = navItems["cat_" .. group.id]
+			local target = UDim2.fromOffset(10, catPositions[group.id])
+			if duration > 0 then
+				animate(cat.button, duration, { Position = target })
+			else
+				cat.button.Position = target
+			end
+		end
+		for _, def in ipairs(NAV_DEFS) do
+			local item = navItems[def.id]
+			local foldedY = catPositions[def.group] + NAV_CAT_H + 2
+			local open = not collapsed[def.group]
+			item.y = positions[def.id] or foldedY
+			if open then
+				if item.button.Visible ~= true then
+					-- Unfolding: start at the folded spot so the row slides into place.
+					item.button.Position = UDim2.fromOffset(12, foldedY)
+					item.button.Visible = true
+				end
+				local target = UDim2.fromOffset(12, item.y)
+				if duration > 0 then
+					animate(item.button, duration, { Position = target })
+				else
+					item.button.Position = target
+				end
+			else
+				item.button.Visible = false
+				item.button.Position = UDim2.fromOffset(12, foldedY)
+			end
+		end
+		if duration > 0 then
+			animate(navScroll, duration, { CanvasSize = UDim2.fromOffset(0, total) })
+		else
+			navScroll.CanvasSize = UDim2.fromOffset(0, total)
+		end
+		navLayoutSig = tostring(state.navCollapsed or "")
+		refreshNavCore(smooth)
 	end
-	local target = UDim2.fromOffset(4, activeItem.y + 6)
-	if state.animations then
-		animate(navMarker, 0.22, { Position = target }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-	else
-		navMarker.Position = target
+
+	-- One helper builds the folded id string. A group id flips that group; an open id
+	-- opens that group and leaves the other groups as they are.
+	local function foldedString(flipId, openId)
+		local collapsed = collapsedSet()
+		local ids = {}
+		for _, group in ipairs(NAV_GROUPS) do
+			local folded = collapsed[group.id] == true
+			if group.id == flipId then
+				folded = not folded
+			elseif group.id == openId then
+				folded = false
+			end
+			if folded then
+				table.insert(ids, group.id)
+			end
+		end
+		return table.concat(ids, ",")
 	end
+
+	-- setState refreshes the sidebar for "navCollapsed" (see the setState branch).
+	V2.nav = {
+		toggleGroup = function(groupId)
+			if destroyed then
+				return
+			end
+			setState("navCollapsed", foldedString(groupId, nil))
+		end,
+		-- A page inside a folded category opens that category first.
+		ensureVisible = function(tabId)
+			local item = navItems[tabId]
+			if item == nil or collapsedSet()[item.group] ~= true then
+				return
+			end
+			setState("navCollapsed", foldedString(nil, item.group))
+		end,
+	}
+
+	refreshNav = function(smooth)
+		local sig = tostring(state.navCollapsed or "")
+		if sig ~= navLayoutSig then
+			-- The folded categories changed (click, API or Reset): move the rows first.
+			applyNavLayout(smooth ~= false)
+			return
+		end
+		refreshNavCore(smooth)
+	end
+
+	applyNavLayout(false)
 end
+
 table.insert(themeRefreshers, function()
 	refreshNav()
 end)
@@ -2748,6 +3211,44 @@ return {
 	maximize = maximizeButton,
 	minimize = minimizeButton,
 	close = closeButton,
+	-- "What's New" button: sits against the status pill (version number), right of the header.
+	-- Built inside an IIFE so it adds no top-level local (the local budget stays at 195).
+	whatsNew = (function()
+		local button = new("TextButton", header, {
+			Name = "Button_whatsNew",
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			BackgroundTransparency = 0.25,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -396, 0, 18),
+			Size = UDim2.fromOffset(112, 42),
+			ZIndex = 2,
+		})
+		addCorner(button, 12)
+		local stroke = addStroke(button, P.Border, 0.84)
+		local _, parts = makeIcon(button, "spark", 14, 14, 14, P.Icon)
+		bindIcon(parts, false)
+		label(button, "Label", "What's New", 33, 0, 72, 42, 11, P.Text, true)
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			animate(button, 0.12, { BackgroundColor3 = P.TileHover, BackgroundTransparency = 0.05 })
+			animate(stroke, 0.12, { Color = theme.Accent, Transparency = 0.4 })
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			animate(button, 0.12, { BackgroundColor3 = P.Tile, BackgroundTransparency = 0.25 })
+			animate(stroke, 0.12, { Color = P.Border, Transparency = 0.84 })
+		end)
+		return button
+	end)(),
 	body = bodyArea,
 	status = sideStatusLabel,
 	content = content,
@@ -2806,13 +3307,30 @@ local function createPage(id)
 	return page
 end
 
-local function createStandardPage(id, titleValue, subtitleValue)
+-- Every page has its own header: a small accent badge with the page icon, the title,
+-- a one-line subtitle, a short accent line and a tag that shows the sidebar category.
+-- The Christmas Edition pill stays on the right of every page.
+local function createStandardPage(id, titleValue, subtitleValue, iconKind, tagText)
 	local page = createPage(id)
+	local badge = frame(page, "PageBadge", 0, 5, 38, 38, P.Tile, 12)
+	local badgeGradient = new("UIGradient", badge, {
+		Color = colorPair(theme.Accent, theme.AccentDark),
+		Rotation = 40,
+	})
+	table.insert(accentGradients, { gradient = badgeGradient, kind = "dark" })
+	local badgeStroke = addStroke(badge, P.Border, 0.6, 1.2)
+	bindAccent(badgeStroke, "Color")
+	makeIcon(badge, iconKind or "spark", 9, 9, 20, P.White)
+	label(page, "PageTitle", titleValue, 48, 2, 560, 28, 22, P.Text, true)
+	label(page, "PageSubtitle", subtitleValue, 49, 30, 560, 16, 11, P.Subtext, false)
+	local accentLine = frame(page, "PageAccentLine", 49, 50, 46, 2, P.White, 1)
+	addGradient(accentLine, "duo", 0)
+	if tagText then
+		label(page, "PageTag", tagText, PAGE_W - 290, 10, 130, 16, 9, P.Faint, true, RIGHT)
+	end
 	local pill = frame(page, "PagePill", PAGE_W - 150, 5, 148, 26, P.Tile, 13, 0.2)
 	addStroke(pill, P.Gold, 0.55, 1)
 	label(pill, "Label", CONFIG.Edition, 0, 0, 148, 26, 9, P.Gold, true, CENTER)
-	label(page, "PageTitle", titleValue, 2, 0, 600, 28, 21, P.Text, true)
-	label(page, "PageSubtitle", subtitleValue, 2, 29, 720, 16, 11, P.Subtext, false)
 	local body = frame(page, "Body", 0, 54, PAGE_W, BODY_H, P.Card, 0, 1)
 	return page, body
 end
@@ -3004,7 +3522,7 @@ end
 -- Games page (current game info and saved games)
 -- ============================================================================
 do
-	local _, body = createStandardPage("games", "Games", "Your current game, this server's details and a quick list of games you save.")
+	local _, body = createStandardPage("games", "Games", "Your current game, this server's details and a quick list of games you save.", "gamepad", "MAIN")
 
 	local gameCard = makeCard(body, "Card_CurrentGame", 0, 0, 516, 270, "Current Game", "gamepad")
 	local banner = frame(gameCard, "GameBanner", 16, 42, 484, 64, P.Row, 12)
@@ -3827,7 +4345,7 @@ end
 -- other players)
 -- ============================================================================
 do
-	local _, body = createStandardPage("triggerbot", "Trigger Bot", "Automatic fire at targets in your target area: NPC bots, and other players when allowed.")
+	local _, body = createStandardPage("triggerbot", "Trigger Bot", "Automatic fire at targets in your target area: NPC bots, and other players when allowed.", "target", "COMBAT")
 
 	-- Left card: Trigger Bot controls.
 	local triggerCard = makeCard(body, "Card_Trigger", 0, 0, 516, 486, "Trigger Bot", "target")
@@ -3973,24 +4491,65 @@ end
 -- Tracers page
 -- ============================================================================
 do
-	local _, body = createStandardPage("tracers", "Tracers", "Draw lines from a fixed point on your screen toward highlighted players.")
+	local _, body = createStandardPage("tracers", "Tracers", "Draw lines from a fixed point on your screen toward highlighted players.", "tracer", "VISUALS")
 
-	local controls = makeCard(body, "Card_TracerControls", 0, 0, 516, 262, "Tracer Controls", "target")
-	addToggleRow(controls, "tracersEnabled", 42, "Enable Tracers", "Draw lines from a fixed start point to each player", 516)
-	divider(controls, "Div1", 16, 82, 484, 0.93)
-	label(controls, "StartLabel", "Start Position", 16, 90, 180, 17, 12, P.Text, true)
-	label(controls, "StartDesc", "Where the lines begin on your screen", 16, 107, 250, 14, 10, P.Muted, false)
-	V2.reg.segmentsByKey.tracerStart = makeSegmented(controls, 266, 92, 234, 30, {
+	-- Top row: a large preview stage on the left and the per-player switch list on the right.
+	local previewCard = makeCard(body, "Card_TracerPreview", 0, 0, 516, 262, "Live Preview", "tracer")
+	local previewFrame = frame(previewCard, "Preview", 16, 44, 484, 150, P.Dark, 10)
+	addStroke(previewFrame, P.Border, 0.9)
+	previewFrame.ClipsDescendants = true
+	label(previewFrame, "PreviewTag", "PREVIEW", 12, 8, 80, 12, 9, P.Faint, true)
+	label(previewFrame, "TargetTag", "TARGET", 404, 8, 68, 12, 9, P.Faint, true, RIGHT)
+	frame(previewFrame, "GridH", 0, 75, 484, 1, P.Border, 0, 0.95)
+	frame(previewFrame, "GridV", 242, 0, 1, 150, P.Border, 0, 0.95)
+	V2.reg.tracerPreviewStart = frame(previewFrame, "StartDot", 0, 0, 9, 9, P.White, 4.5, 0, 0)
+	V2.reg.tracerPreviewStart.AnchorPoint = Vector2.new(0.5, 0.5)
+	V2.reg.tracerPreviewLine = frame(previewFrame, "Line", 0, 0, 10, state.tracerThickness, P.White, 0, 0, 0)
+	V2.reg.tracerPreviewLine.AnchorPoint = Vector2.new(0.5, 0.5)
+	V2.reg.tracerPreviewDot = frame(previewFrame, "EndDot", 0, 0, 7, 7, P.White, 3.5, 0, 0)
+	V2.reg.tracerPreviewDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	label(previewCard, "PreviewNote", "The stage follows your start point, line color and thickness.", 16, 204, 484, 16, 10, P.Muted, false)
+	label(previewCard, "Hint", "Every line ends at the on-screen position of its target.", 16, 226, 484, 16, 10, P.Faint, false, CENTER)
+
+	local playersCard = makeCard(body, "Card_PlayerTracers", 528, 0, 380, 262, "Player Tracers", "target")
+	local countPill = frame(playersCard, "CountPill", 300, 10, 64, 22, P.White, 11, 0.84)
+	bindAccent(countPill, "BackgroundColor3")
+	V2.reg.tracerCountLabel = label(countPill, "Count", "0 / 0 on", 0, 0, 64, 22, 10, P.Text, true, CENTER)
+	label(playersCard, "Sub", "Turn tracers on or off for each player", 16, 33, 340, 14, 10, P.Muted, false)
+	V2.reg.tracerListFrame = new("ScrollingFrame", playersCard, {
+		Name = "TracerList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 54),
+		Size = UDim2.fromOffset(356, 196),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.35,
+		Active = true,
+		ClipsDescendants = true,
+	})
+	V2.reg.emptyTracers = label(playersCard, "EmptyTitle", "No other players found", 24, 122, 332, 20, 12, P.Subtext, true, CENTER)
+	V2.reg.emptyTracersHint = label(playersCard, "EmptyHint", "Each other player in the server gets a tracer switch here.", 24, 146, 332, 34, 10, P.Muted, false, CENTER)
+	V2.reg.emptyTracersHint.TextWrapped = true
+
+	-- Bottom row: compact appearance controls and the line color card.
+	local controls = makeCard(body, "Card_TracerControls", 0, 272, 448, 214, "Tracer Controls", "sliders")
+	addToggleRow(controls, "tracersEnabled", 42, "Enable Tracers", "Draw lines from a fixed start point to each player", 448)
+	divider(controls, "Div1", 16, 80, 416, 0.93)
+	label(controls, "StartLabel", "Start Position", 16, 88, 160, 17, 12, P.Text, true)
+	label(controls, "StartDesc", "Where the lines begin", 16, 105, 160, 14, 10, P.Muted, false)
+	V2.reg.segmentsByKey.tracerStart = makeSegmented(controls, 198, 86, 234, 30, {
 		{ value = "Center", label = "Center" },
 		{ value = "Bottom", label = "Bottom" },
 		{ value = "BottomLeft", label = "Bottom Left" },
 	}, state.tracerStart, function(value)
 		setState("tracerStart", value)
 	end, 10, "Segmented_tracerStart")
-	divider(controls, "Div2", 16, 130, 484, 0.93)
-	label(controls, "ThickLabel", "Line Thickness", 16, 138, 180, 17, 12, P.Text, true)
-	label(controls, "ThickDesc", "Width of every tracer line in pixels", 16, 155, 250, 14, 10, P.Muted, false)
-	V2.reg.steppersByKey.tracerThickness = makeStepper(controls, 324, 140, 176, 30, {
+	divider(controls, "Div2", 16, 122, 416, 0.93)
+	label(controls, "ThickLabel", "Line Thickness", 16, 130, 160, 17, 12, P.Text, true)
+	label(controls, "ThickDesc", "Width of every line in pixels", 16, 147, 180, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.tracerThickness = makeStepper(controls, 252, 128, 180, 30, {
 		min = 1,
 		max = 6,
 		step = 1,
@@ -4003,55 +4562,35 @@ do
 		end,
 		name = "Stepper_tracerThickness",
 	})
-	addToggleRow(controls, "tracerMaxRangeOnly", 178, "Max Range Only", "Respect the max display distance for tracers", 516)
-	addToggleRow(controls, "tracerFade", 212, "Fade With Distance", "Lines become fainter for far players", 516)
+	divider(controls, "Div3", 16, 164, 416, 0.93)
+	V2.reg.togglesByKey.tracerMaxRangeOnly = makeToggle(controls, 172, 174, state.tracerMaxRangeOnly, function(value)
+		setState("tracerMaxRangeOnly", value)
+	end, "Toggle_tracerMaxRangeOnly")
+	label(controls, "Label_tracerMaxRangeOnly", "Max Range Only", 16, 180, 148, 16, 11, P.Text, true)
+	V2.reg.togglesByKey.tracerFade = makeToggle(controls, 388, 174, state.tracerFade, function(value)
+		setState("tracerFade", value)
+	end, "Toggle_tracerFade")
+	label(controls, "Label_tracerFade", "Fade With Distance", 232, 180, 148, 16, 11, P.Text, true)
 
-	local colorCard = makeCard(body, "Card_TracerColor", 0, 272, 516, 214, "Tracer Color", "palette")
-	label(colorCard, "ColorLabel", "Line Color", 16, 43, 180, 17, 12, P.Text, true)
-	label(colorCard, "ColorDesc", "Applies to every tracer line", 16, 60, 220, 14, 10, P.Muted, false)
-	V2.reg.swatchesByKey.tracerColor = makeSwatches(colorCard, 304, 44, state.tracerColor, function(value)
+	local colorCard = makeCard(body, "Card_TracerColor", 460, 272, 448, 214, "Tracer Color", "palette")
+	label(colorCard, "ColorLabel", "Line Color", 16, 42, 180, 17, 12, P.Text, true)
+	label(colorCard, "ColorDesc", "Applies to every tracer line", 16, 59, 220, 14, 10, P.Muted, false)
+	V2.reg.swatchesByKey.tracerColor = makeSwatches(colorCard, 236, 42, state.tracerColor, function(value)
 		setState("tracerColor", value)
 	end, "Swatches_tracerColor")
-
-	local previewFrame = frame(colorCard, "Preview", 16, 88, 484, 104, P.Dark, 10)
-	addStroke(previewFrame, P.Border, 0.9)
-	previewFrame.ClipsDescendants = true
-	label(previewFrame, "PreviewTag", "PREVIEW", 12, 8, 80, 12, 9, P.Faint, true)
-	frame(previewFrame, "GridH", 0, 52, 484, 1, P.Border, 0, 0.95)
-	frame(previewFrame, "GridV", 242, 0, 1, 104, P.Border, 0, 0.95)
-	V2.reg.tracerPreviewLine = frame(previewFrame, "Line", 0, 0, 10, state.tracerThickness, P.White, 0, 0, 0)
-	V2.reg.tracerPreviewLine.AnchorPoint = Vector2.new(0.5, 0.5)
-	V2.reg.tracerPreviewDot = frame(previewFrame, "EndDot", 0, 0, 7, 7, P.White, 3.5, 0, 0)
-	V2.reg.tracerPreviewDot.AnchorPoint = Vector2.new(0.5, 0.5)
-
-	local playersCard = makeCard(body, "Card_PlayerTracers", 528, 0, 380, 486, "Player Tracers", "target")
-	local countPill = frame(playersCard, "CountPill", 300, 10, 64, 22, P.White, 11, 0.84)
-	bindAccent(countPill, "BackgroundColor3")
-	V2.reg.tracerCountLabel = label(countPill, "Count", "0 / 0 on", 0, 0, 64, 22, 10, P.Text, true, CENTER)
-	label(playersCard, "Sub", "Turn tracers on or off for each player", 16, 33, 340, 14, 10, P.Muted, false)
-	V2.reg.tracerListFrame = new("ScrollingFrame", playersCard, {
-		Name = "TracerList",
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(12, 54),
-		Size = UDim2.fromOffset(356, 420),
-		CanvasSize = UDim2.fromOffset(0, 0),
-		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = theme.AccentSoft,
-		ScrollBarImageTransparency = 0.35,
-		Active = true,
-		ClipsDescendants = true,
-	})
-	V2.reg.emptyTracers = label(playersCard, "EmptyTitle", "No other players found", 24, 224, 332, 20, 12, P.Subtext, true, CENTER)
-	V2.reg.emptyTracersHint = label(playersCard, "EmptyHint", "Each other player in the server gets a tracer switch here.", 24, 248, 332, 34, 10, P.Muted, false, CENTER)
-	V2.reg.emptyTracersHint.TextWrapped = true
+	V2.reg.tracerColorBar = frame(colorCard, "ColorBar", 16, 86, 416, 34, hexColor(state.tracerColor), 9)
+	addStroke(V2.reg.tracerColorBar, P.Border, 0.85)
+	V2.reg.tracerColorTag = label(V2.reg.tracerColorBar, "BarTag", "CURRENT LINE COLOR", 12, 0, 180, 34, 9, P.Dark, true)
+	V2.reg.tracerColorHex = label(V2.reg.tracerColorBar, "Hex", "#" .. tostring(state.tracerColor), 240, 0, 164, 34, 11, P.Dark, true, RIGHT)
+	label(colorCard, "ColorNote", "The color applies to the stage preview and every tracer line at once.", 16, 130, 416, 28, 10, P.Muted, false)
+	label(colorCard, "Hint", "Tap a swatch to change the line color.", 16, 172, 416, 16, 10, P.Faint, false, CENTER)
 end
 
 -- ============================================================================
 -- Visuals page
 -- ============================================================================
 do
-	local _, body = createStandardPage("visuals", "Visuals", "Highlights, name tags and a live preview of your visual settings.")
+	local _, body = createStandardPage("visuals", "Visuals", "Highlights, name tags and a live preview of your visual settings.", "eye", "VISUALS")
 
 	local highlightCard = makeCard(body, "Card_Highlighting", 0, 0, 516, 214, "Player Highlighting", "palette")
 	addToggleRow(highlightCard, "highlightsEnabled", 42, "Enable Highlights", "Glowing Highlight object around each player", 516)
@@ -4192,9 +4731,10 @@ end
 -- Players page (live inspector, clipboard copy and camera watch)
 -- ============================================================================
 do
-	local _, body = createStandardPage("players", "Players", "Live details for every other player, with clipboard copy and camera watch.")
+	local _, body = createStandardPage("players", "Players", "Live details for every other player, with clipboard copy and camera watch.", "users", "VISUALS")
 
-	local card = makeCard(body, "Card_Inspector", 0, 0, 516, 486, "Player Inspector", "users")
+	-- Compact player list on the left, wide inspector on the right.
+	local card = makeCard(body, "Card_Inspector", 392, 0, 516, 486, "Player Inspector", "users")
 	local avatar = frame(card, "Avatar", 16, 44, 64, 64, P.White, 14)
 	addGradient(avatar, "hero", 35)
 	V2.inspector.initial = label(avatar, "Initial", "?", 0, 0, 64, 64, 26, P.White, true, CENTER)
@@ -4254,7 +4794,7 @@ do
 	V2.inspector.hint = label(card, "Hint", "", 16, 414, 484, 40, 10, P.Muted, false)
 	V2.inspector.hint.TextWrapped = true
 
-	local listCard = makeCard(body, "Card_PlayerList", 528, 0, 380, 486, "Player List", "person")
+	local listCard = makeCard(body, "Card_PlayerList", 0, 0, 380, 486, "Player List", "person")
 	local countPill = frame(listCard, "CountPill", 320, 10, 44, 22, P.White, 11, 0.84)
 	bindAccent(countPill, "BackgroundColor3")
 	V2.inspectCount = label(countPill, "Count", "0", 0, 0, 44, 22, 10, P.Text, true, CENTER)
@@ -4281,15 +4821,49 @@ end
 -- World page (client-side lighting, clock, field of view and fog)
 -- ============================================================================
 do
-	local _, body = createStandardPage("world", "World", "Client-side lighting, clock, field of view and fog. Only your screen changes.")
+	local _, body = createStandardPage("world", "World", "Client-side lighting, clock, field of view and fog. Only your screen changes.", "globe", "VISUALS")
 
-	local lightingCard = makeCard(body, "Card_Lighting", 0, 0, 516, 258, "Lighting", "globe")
-	addToggleRow(lightingCard, "worldFullbright", 42, "Fullbright", "Bright ambient light everywhere and no shadows", 516)
-	divider(lightingCard, "Div1", 16, 80, 484, 0.93)
-	addToggleRow(lightingCard, "worldClockEnabled", 88, "Clock Override", "Set your local time of day", 516)
-	label(lightingCard, "ClockLabel", "Clock Time", 16, 126, 240, 17, 12, P.Text, true)
-	label(lightingCard, "ClockDesc", "Hour of the day, 0 to 24", 16, 143, 240, 14, 10, P.Muted, false)
-	V2.reg.steppersByKey.worldClockTime = makeStepper(lightingCard, 324, 128, 176, 30, {
+	-- Top strip: four live override readouts, a short note and the restore button.
+	local statusCard = makeCard(body, "Card_WorldStatus", 0, 0, 908, 176, "World Overrides", "stats")
+	local rowDefs = {
+		{ key = "fullbright", titleText = "Fullbright" },
+		{ key = "clock", titleText = "Clock Time" },
+		{ key = "fov", titleText = "Field of View" },
+		{ key = "fog", titleText = "Fog Range" },
+	}
+	for index, def in ipairs(rowDefs) do
+		local tile = frame(statusCard, "WorldRow_" .. def.key, 16 + (index - 1) * 222, 40, 210, 46, P.Row, 10)
+		addStroke(tile, P.Border, 0.94)
+		label(tile, "Title", def.titleText, 12, 7, 100, 15, 10, P.Muted, false)
+		local value = label(tile, "Value", "Off", 102, 5, 96, 20, 12, P.Text, true, RIGHT)
+		value.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.worldUi[def.key] = { value = value }
+	end
+	label(statusCard, "HowTag", "HOW IT WORKS", 16, 94, 200, 14, 9, P.Muted, true)
+	local howText = label(statusCard, "HowText", "World tweaks change Lighting and your camera on this client only. The server and other players are not affected. Turn an override off or close XTRAA to put the original values back.", 16, 110, 640, 28, 10, P.Muted, false)
+	howText.TextWrapped = true
+	howText.TextTruncate = Enum.TextTruncate.AtEnd
+	makeButton(statusCard, 700, 96, 192, 40, "Restore World Defaults", "secondary", function()
+		for _, key in ipairs({ "worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled" }) do
+			setState(key, false)
+		end
+		V2.applyWorld()
+		V2.refreshWorldUi()
+		notify("World overrides restored.", theme.Accent2)
+	end, "Button_restoreWorld")
+	label(statusCard, "Hint", "Overrides re-apply when the game changes the lighting.", 16, 150, 876, 14, 10, P.Faint, false, CENTER)
+
+	-- Bottom row: a two-column Lighting card and a narrow Fog card.
+	local lightingCard = makeCard(body, "Card_Lighting", 0, 188, 590, 298, "Lighting", "globe")
+	local lightColA = frame(lightingCard, "ColA", 0, 0, 291, 298, P.White, 0, 1)
+	local lightColB = frame(lightingCard, "ColB", 296, 0, 292, 298, P.White, 0, 1)
+	addToggleRow(lightColA, "worldFullbright", 46, "Fullbright", "Bright light, no shadows", 291)
+	divider(lightColA, "DivA1", 16, 86, 259, 0.93)
+	addToggleRow(lightColA, "worldClockEnabled", 96, "Clock Override", "Set your local time of day", 291)
+	divider(lightColA, "DivA2", 16, 136, 259, 0.93)
+	label(lightColA, "ClockLabel", "Clock Time", 16, 146, 240, 17, 12, P.Text, true)
+	label(lightColA, "ClockDesc", "Hour of the day, 0 to 24", 16, 163, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldClockTime = makeStepper(lightColA, 16, 180, 259, 32, {
 		min = 0,
 		max = 24,
 		step = 1,
@@ -4302,11 +4876,12 @@ do
 		end,
 		name = "Stepper_worldClockTime",
 	})
-	divider(lightingCard, "Div2", 16, 168, 484, 0.93)
-	addToggleRow(lightingCard, "worldFovEnabled", 176, "Field of View Override", "Change how wide your camera sees", 516)
-	label(lightingCard, "FovLabel", "Field of View", 16, 214, 240, 17, 12, P.Text, true)
-	label(lightingCard, "FovDesc", "Degrees, 60 to 120", 16, 231, 240, 14, 10, P.Muted, false)
-	V2.reg.steppersByKey.worldFov = makeStepper(lightingCard, 324, 216, 176, 30, {
+	label(lightColA, "ClockHint", "The clock override changes the hour you see on your screen only.", 16, 234, 259, 34, 10, P.Faint, false)
+	addToggleRow(lightColB, "worldFovEnabled", 46, "Field of View Override", "How wide your camera sees", 292)
+	divider(lightColB, "DivB1", 16, 86, 260, 0.93)
+	label(lightColB, "FovLabel", "Field of View", 16, 106, 240, 17, 12, P.Text, true)
+	label(lightColB, "FovDesc", "Degrees, 60 to 120", 16, 123, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldFov = makeStepper(lightColB, 16, 140, 260, 32, {
 		min = 60,
 		max = 120,
 		step = 5,
@@ -4319,13 +4894,14 @@ do
 		end,
 		name = "Stepper_worldFov",
 	})
+	label(lightColB, "FovHint", "Field of view changes only your camera. Turn the override off to restore the normal view.", 16, 234, 260, 34, 10, P.Faint, false)
 
-	local fogCard = makeCard(body, "Card_Fog", 0, 268, 516, 218, "Fog", "eye")
-	addToggleRow(fogCard, "worldFogEnabled", 42, "Fog Override", "Control how far you can see through fog", 516)
-	divider(fogCard, "Div1", 16, 80, 484, 0.93)
-	label(fogCard, "StartLabel", "Fog Start", 16, 90, 240, 17, 12, P.Text, true)
-	label(fogCard, "StartDesc", "Distance where fog begins", 16, 107, 240, 14, 10, P.Muted, false)
-	V2.reg.steppersByKey.worldFogStart = makeStepper(fogCard, 324, 92, 176, 30, {
+	local fogCard = makeCard(body, "Card_Fog", 602, 188, 306, 298, "Fog", "eye")
+	addToggleRow(fogCard, "worldFogEnabled", 44, "Fog Override", "How far you can see through fog", 306)
+	divider(fogCard, "Div1", 16, 84, 274, 0.93)
+	label(fogCard, "StartLabel", "Fog Start", 16, 94, 240, 17, 12, P.Text, true)
+	label(fogCard, "StartDesc", "Distance where fog begins", 16, 111, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldFogStart = makeStepper(fogCard, 16, 130, 274, 32, {
 		min = 0,
 		max = 1000,
 		step = 50,
@@ -4338,9 +4914,9 @@ do
 		end,
 		name = "Stepper_worldFogStart",
 	})
-	label(fogCard, "EndLabel", "Fog End", 16, 132, 240, 17, 12, P.Text, true)
-	label(fogCard, "EndDesc", "Distance where fog hides everything", 16, 149, 240, 14, 10, P.Muted, false)
-	V2.reg.steppersByKey.worldFogEnd = makeStepper(fogCard, 324, 134, 176, 30, {
+	label(fogCard, "EndLabel", "Fog End", 16, 172, 240, 17, 12, P.Text, true)
+	label(fogCard, "EndDesc", "Distance where fog hides everything", 16, 189, 240, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.worldFogEnd = makeStepper(fogCard, 16, 208, 274, 32, {
 		min = 100,
 		max = 5000,
 		step = 100,
@@ -4353,74 +4929,28 @@ do
 		end,
 		name = "Stepper_worldFogEnd",
 	})
-	label(fogCard, "Hint", "Fog End is always applied at least 100 studs after Fog Start.", 16, 174, 484, 16, 10, P.Muted, false)
-
-	local statusCard = makeCard(body, "Card_WorldStatus", 528, 0, 380, 486, "World Overrides", "globe")
-	label(statusCard, "Sub", "Live values on your client", 16, 33, 340, 14, 10, P.Muted, false)
-	local rowDefs = {
-		{ key = "fullbright", titleText = "Fullbright" },
-		{ key = "clock", titleText = "Clock Time" },
-		{ key = "fov", titleText = "Field of View" },
-		{ key = "fog", titleText = "Fog Range" },
-	}
-	for index, def in ipairs(rowDefs) do
-		local ry = 56 + (index - 1) * 46
-		local tile = frame(statusCard, "WorldRow_" .. def.key, 16, ry, 348, 40, P.Row, 9)
-		addStroke(tile, P.Border, 0.94)
-		label(tile, "Title", def.titleText, 12, 11, 160, 18, 11, P.Subtext, false)
-		local value = label(tile, "Value", "Off", 170, 11, 166, 18, 11, P.Text, true, RIGHT)
-		V2.worldUi[def.key] = { value = value }
-	end
-	divider(statusCard, "Div1", 16, 248, 348, 0.93)
-	label(statusCard, "HowTag", "HOW IT WORKS", 16, 260, 200, 14, 9, P.Muted, true)
-	local howText = label(statusCard, "HowText", "World tweaks change Lighting and your camera on this client only. The server and other players are not affected. Turn an override off or close XTRAA to put the original values back.", 16, 278, 348, 96, 10, P.Muted, false)
-	howText.TextWrapped = true
-	makeButton(statusCard, 16, 388, 348, 42, "Restore World Defaults", "secondary", function()
-		for _, key in ipairs({ "worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled" }) do
-			setState(key, false)
-		end
-		V2.applyWorld()
-		V2.refreshWorldUi()
-		notify("World overrides restored.", theme.Accent2)
-	end, "Button_restoreWorld")
-	label(statusCard, "Hint", "Overrides re-apply when the game changes the lighting.", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+	label(fogCard, "Hint", "Fog End is always applied at least 100 studs after Fog Start.", 16, 256, 274, 28, 10, P.Muted, false, CENTER)
 end
 
 -- ============================================================================
 -- Misc page (extra player tools that run on this client)
 -- ============================================================================
 do
-	local _, body = createStandardPage("misc", "Misc", "Extra player tools like infinite ammo. Only your client changes.")
+	local _, body = createStandardPage("misc", "Misc", "Extra player tools like infinite ammo. Only your client changes.", "gift", "UTILITIES")
 
-	local ammoCard = makeCard(body, "Card_Ammo", 0, 0, 516, 486, "Infinite Ammo", "crosshair")
-	addToggleRow(ammoCard, "infAmmo", 42, "Infinite Ammo", "Puts ammo counters back at their cap", 516)
-	addToggleRow(ammoCard, "infAmmoSync", 76, "Server Sync (Developer)", "Sends the cap in your own gun remotes so the server stays full", 516)
-	divider(ammoCard, "Div1", 16, 112, 484, 0.93)
-	label(ammoCard, "RefillTag", "WHAT IT REFILLS", 16, 120, 240, 14, 9, P.Muted, true)
-	local refillDefs = {
-		{ titleText = "Tool values", text = "Values (IntValue, NumberValue, StringValue) inside your tools: Ammo, Clip, Mag, Bullets, ReserveAmmo and Tool.Ammo.Value." },
-		{ titleText = "Tool and character attributes", text = "Attributes on your tools, their parts, your character, its parts and its Humanoid: Ammo, AmmoCount, AmmoInMag, Clip, Reserve." },
-		{ titleText = "Player values and attributes", text = "Player attributes and values in your player, its folders, leaderstats and PlayerGui. Text ammo like 30/90 fills to 90/90." },
-		{ titleText = "Caps", text = "MaxAmmo, Max_Ammo, AmmoMax, ClipSize, MaxClip, MagSize, MagCapacity, MaxReserve and more. A counter with no cap fills to " .. tostring(V2.ammoDefault) .. "." },
-	}
-	for index, def in ipairs(refillDefs) do
-		local ry = 138 + (index - 1) * 46
-		local title = label(ammoCard, "RefillTitle_" .. index, def.titleText, 16, ry, 484, 14, 11, P.Subtext, true)
-		title.TextTruncate = Enum.TextTruncate.AtEnd
-		local text = label(ammoCard, "RefillText_" .. index, def.text, 16, ry + 14, 484, 28, 10, P.Muted, false)
-		text.TextWrapped = true
-		text.TextTruncate = Enum.TextTruncate.AtEnd
-	end
-	divider(ammoCard, "Div2", 16, 328, 484, 0.93)
-	label(ammoCard, "KnowTag", "GOOD TO KNOW", 16, 338, 240, 14, 9, P.Muted, true)
-	local knowText = label(ammoCard, "KnowText", "Infinite Ammo sets a low counter back to its cap on the same frame. Server Sync (Developer) is a test mode for your own place: it rewrites the ammo numbers in your outgoing FireServer calls to the cap, so the server gets full ammo too. It needs a cap value (MaxAmmo, ClipSize, ...) to know the number. If the game never sends an ammo number, the server keeps its own count.", 16, 354, 484, 48, 10, P.Muted, false)
-	knowText.TextWrapped = true
-	local tipText = label(ammoCard, "TipText", "Turning the switch off stops the refill and the remote rewrite at once, so the game owns ammo again. Text like 30/90 fills to 90/90.", 16, 406, 484, 28, 10, P.Muted, false)
-	tipText.TextWrapped = true
-	label(ammoCard, "Hint", "Nothing is written to your game files or to the server.", 16, 444, 484, 16, 10, P.Faint, false, CENTER)
+	-- Clean 2 x 2 grid of utility cards: switches, live status, refill facts and notes.
+	local ammoCard = makeCard(body, "Card_Ammo", 0, 0, 448, 236, "Infinite Ammo", "crosshair")
+	addToggleRow(ammoCard, "infAmmo", 42, "Infinite Ammo", "Puts ammo counters back at their cap", 448)
+	addToggleRow(ammoCard, "infAmmoSync", 76, "Server Sync (Developer)", "Sends the cap in your own gun remotes so the server stays full", 448)
+	divider(ammoCard, "Div1", 16, 112, 416, 0.93)
+	label(ammoCard, "HowTag", "HOW IT WORKS", 16, 122, 200, 14, 9, P.Muted, true)
+	local howText = label(ammoCard, "HowText", "While Infinite Ammo is on, XTRAA checks your equipped tool, your backpack tools and your player many times a second. A low counter is set back to its cap on the same frame.", 16, 138, 416, 44, 10, P.Muted, false)
+	howText.TextWrapped = true
+	howText.TextTruncate = Enum.TextTruncate.AtEnd
+	label(ammoCard, "Hint", "Nothing is written to your game files or to the server.", 16, 204, 416, 16, 10, P.Faint, false, CENTER)
 
-	local statusCard = makeCard(body, "Card_AmmoStatus", 528, 0, 380, 486, "Ammo Status", "stats")
-	label(statusCard, "Sub", "Live values on your client", 16, 33, 340, 14, 10, P.Muted, false)
+	local statusCard = makeCard(body, "Card_AmmoStatus", 460, 0, 448, 236, "Ammo Status", "stats")
+	label(statusCard, "Sub", "Live values on your client", 16, 33, 300, 14, 10, P.Muted, false)
 	local rowDefs = {
 		{ key = "status", titleText = "Infinite Ammo" },
 		{ key = "sync", titleText = "Server Sync" },
@@ -4429,32 +4959,55 @@ do
 		{ key = "refills", titleText = "Refills" },
 	}
 	for index, def in ipairs(rowDefs) do
-		local ry = 48 + (index - 1) * 42
-		local tile = frame(statusCard, "AmmoRow_" .. def.key, 16, ry, 348, 38, P.Row, 9)
+		local ry = 52 + (index - 1) * 34
+		local tile = frame(statusCard, "AmmoRow_" .. def.key, 16, ry, 416, 30, P.Row, 9)
 		addStroke(tile, P.Border, 0.94)
-		label(tile, "Title", def.titleText, 12, 10, 140, 18, 11, P.Subtext, false)
-		local value = label(tile, "Value", "Off", 146, 10, 190, 18, 11, P.Text, true, RIGHT)
+		label(tile, "Title", def.titleText, 12, 6, 128, 18, 11, P.Subtext, false)
+		local value = label(tile, "Value", "Off", 146, 6, 258, 18, 11, P.Text, true, RIGHT)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		V2.ammoUi[def.key] = { value = value }
 	end
-	divider(statusCard, "Div1", 16, 264, 348, 0.93)
-	label(statusCard, "HowTag", "HOW IT WORKS", 16, 274, 200, 14, 9, P.Muted, true)
-	local howText = label(statusCard, "HowText", "While Infinite Ammo is on, XTRAA checks your equipped tool, your backpack tools and your player many times a second. When an ammo counter drops below its cap, it is set back to the cap. Refills counts how many times a counter was put back.", 16, 290, 348, 70, 10, P.Muted, false)
-	howText.TextWrapped = true
-	local foundList = label(statusCard, "FoundList", "Counters found appear here while the switch is on.", 16, 364, 348, 28, 10, P.Muted, false)
+
+	local refillCard = makeCard(body, "Card_AmmoRefill", 0, 250, 448, 236, "What It Refills", "info")
+	local refillDefs = {
+		{ titleText = "Tool values", text = "Values (IntValue, NumberValue, StringValue) inside your tools: Ammo, Clip, Mag, Bullets, ReserveAmmo and Tool.Ammo.Value." },
+		{ titleText = "Tool and character attributes", text = "Attributes on your tools, their parts, your character, its parts and its Humanoid: Ammo, AmmoCount, AmmoInMag, Clip, Reserve." },
+		{ titleText = "Player values and attributes", text = "Player attributes and values in your player, its folders, leaderstats and PlayerGui. Text ammo like 30/90 fills to 90/90." },
+		{ titleText = "Caps", text = "MaxAmmo, Max_Ammo, AmmoMax, ClipSize, MaxClip, MagSize, MagCapacity, MaxReserve and more. A counter with no cap fills to " .. tostring(V2.ammoDefault) .. "." },
+	}
+	for index, def in ipairs(refillDefs) do
+		local ry = 40 + (index - 1) * 47
+		local title = label(refillCard, "RefillTitle_" .. index, def.titleText, 16, ry, 416, 14, 11, P.Subtext, true)
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+		local text = label(refillCard, "RefillText_" .. index, def.text, 16, ry + 14, 416, 28, 10, P.Muted, false)
+		text.TextWrapped = true
+		text.TextTruncate = Enum.TextTruncate.AtEnd
+	end
+
+	local notesCard = makeCard(body, "Card_AmmoNotes", 460, 250, 448, 236, "Good To Know", "gift")
+	local knowText = label(notesCard, "KnowText", "Server Sync (Developer) is a test mode for your own place: it rewrites ammo numbers in your outgoing FireServer calls to the cap, so the server gets full ammo too. It needs a cap value to know the number.", 16, 40, 416, 44, 10, P.Muted, false)
+	knowText.TextWrapped = true
+	knowText.TextTruncate = Enum.TextTruncate.AtEnd
+	local tipText = label(notesCard, "TipText", "Turning the switch off stops the refill and the remote rewrite at once, so the game owns ammo again.", 16, 92, 416, 28, 10, P.Muted, false)
+	tipText.TextWrapped = true
+	tipText.TextTruncate = Enum.TextTruncate.AtEnd
+	divider(notesCard, "Div1", 16, 126, 416, 0.93)
+	label(notesCard, "FoundTag", "COUNTERS FOUND", 16, 134, 200, 14, 9, P.Muted, true)
+	local foundList = label(notesCard, "FoundList", "Counters found appear here while the switch is on.", 16, 150, 416, 26, 10, P.Muted, false)
 	foundList.TextWrapped = true
 	foundList.TextTruncate = Enum.TextTruncate.AtEnd
 	V2.ammoUi.foundList = foundList
-	local syncNote = label(statusCard, "SyncNote", "Server Sync counts the remote calls it changed. It needs a cap value such as MaxAmmo or ClipSize.", 16, 398, 348, 28, 10, P.Muted, false)
+	local syncNote = label(notesCard, "SyncNote", "Server Sync counts the remote calls it changed. It needs a cap value such as MaxAmmo or ClipSize.", 16, 180, 416, 26, 10, P.Muted, false)
 	syncNote.TextWrapped = true
-	label(statusCard, "Hint", "Ammo with no cap fills to " .. tostring(V2.ammoDefault) .. ".", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+	syncNote.TextTruncate = Enum.TextTruncate.AtEnd
+	label(notesCard, "Hint", "Ammo with no cap fills to " .. tostring(V2.ammoDefault) .. ".", 16, 210, 416, 16, 10, P.Faint, false, CENTER)
 end
 
 -- ============================================================================
 -- Extras page (skeleton, arrows, item ESP, crosshair, feedback, aim lead, movement)
 -- ============================================================================
 do
-	local _, body = createStandardPage("extras", "Extras", "Bonus tools: skeleton, arrows, item ESP, crosshair, hit markers, aim lead and movement.")
+	local _, body = createStandardPage("extras", "Extras", "Bonus tools: skeleton, arrows, item ESP, crosshair, hit markers, aim lead and movement.", "spark", "UTILITIES")
 
 	-- Left card: screen extras.
 	local visualCard = makeCard(body, "Card_VisualExtras", 0, 0, 296, 486, "Visual Extras", "eye")
@@ -4576,7 +5129,7 @@ end
 -- Interface page (scale, motion, themes and window preferences)
 -- ============================================================================
 do
-	local _, body = createStandardPage("interface", "Interface", "UI scale, animations, themes and window preferences.")
+	local _, body = createStandardPage("interface", "Interface", "UI scale, animations, themes and window preferences.", "window", "OTHER")
 
 	local interfaceCard = makeCard(body, "Card_Interface", 0, 0, 516, 142, "Interface", "sliders")
 	label(interfaceCard, "ScaleLabel", "UI Scale", 16, 44, 180, 17, 12, P.Text, true)
@@ -4690,7 +5243,7 @@ end
 -- Settings page (configuration and session details)
 -- ============================================================================
 do
-	local _, body = createStandardPage("settings", "Settings", "Save or reset preferences and check the executor environment.")
+	local _, body = createStandardPage("settings", "Settings", "Save or reset preferences and check the executor environment.", "sliders", "OTHER")
 
 	local configCard = makeCard(body, "Card_Configuration", 0, 0, 516, 214, "Configuration", "save")
 	V2.reg.saveStatusLabel = label(configCard, "SaveStatus", "All changes saved.", 16, 42, 484, 16, 10, P.Green, false)
@@ -4747,6 +5300,409 @@ do
 	local sessionText = label(sessionCard, "SessionText", "This list shows what the executor exposes right now. Re-run the script after switching executors to refresh it.", 16, 336, 348, 70, 10, P.Muted, false)
 	sessionText.TextWrapped = true
 	label(sessionCard, "Build", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2022}  " .. CONFIG.Edition .. "  \u{2022}  v" .. CONFIG.Version, 16, 442, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+-- ============================================================================
+-- Update History window ("What's New")
+-- A modal over the whole client window, built from CONFIG.UpdateHistory.
+-- ============================================================================
+do
+	local renderWindow = SHELL.body.Parent
+	local PANEL_W, PANEL_H = 884, 618
+	local CENTER_OPEN = UDim2.fromScale(0.5, 0.5)
+	local CENTER_START = UDim2.new(0.5, 0, 0.5, 24)
+	local CARD_X, CARD_W = 34, 806
+	local CARD_TEXT_X, CARD_TEXT_W = 34, 756
+	local LINE_H, CHARS_PER_LINE = 15, 112
+	local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
+
+	local overlay = frame(renderWindow, "ChangelogOverlay", 0, 0, W, H, P.Black, 0, 1, 60)
+	overlay.Size = UDim2.fromScale(1, 1)  -- fills the window in normal and maximized mode
+	overlay.Visible = false
+	overlay.Active = true
+
+	-- Click on the dim area to close the window.
+	local dim = new("TextButton", overlay, {
+		Name = "ChangelogDim",
+		Text = "",
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		BackgroundColor3 = P.Black,
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 1,
+	})
+
+	local panel = frame(overlay, "ChangelogPanel", 0, 0, PANEL_W, PANEL_H, P.WindowBottom, 20, 0, 2)
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Position = CENTER_OPEN
+	panel.Active = true
+	panel.ClipsDescendants = true
+	new("UIGradient", panel, {
+		Color = colorPair(P.CardTop, P.WindowBottom),
+		Rotation = 90,
+	})
+	addStroke(panel, P.Ice, 0.6, 1.3)
+	frame(panel, "GlowWarm", -150, -170, 380, 380, P.Crimson, 190, 0.93)
+	frame(panel, "GlowIcy", PANEL_W - 230, -200, 440, 440, P.IceDeep, 220, 0.94)
+	local panelScale = new("UIScale", panel, { Scale = 1 })
+
+	-- Header: badge, title, subtitle, subtle snowflakes, current version pill and close button.
+	local headBadge = frame(panel, "HeadBadge", 22, 22, 40, 40, P.Tile, 12)
+	local badgeGradient = new("UIGradient", headBadge, {
+		Color = colorPair(theme.Accent, theme.AccentDark),
+		Rotation = 40,
+	})
+	table.insert(accentGradients, { gradient = badgeGradient, kind = "dark" })
+	bindAccent(addStroke(headBadge, P.Border, 0.6, 1.2), "Color")
+	makeIcon(headBadge, "spark", 10, 10, 20, P.White)
+
+	local heading = label(panel, "Title", "What's New", 74, 12, 320, 32, 24, P.White, true)
+	heading.Font = FONT_BLACK
+	addGradient(heading, "duo", 0)
+	label(panel, "Subtitle", "Update history  \u{2022}  " .. CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2022}  " .. CONFIG.Edition, 76, 45, 420, 16, 11, P.Muted, false)
+
+	makeIcon(panel, "snowflake", 544, 14, 22, Color3.fromRGB(120, 162, 200), "ChangelogFlakeA")
+	makeIcon(panel, "snowflake", 590, 46, 12, Color3.fromRGB(96, 128, 160), "ChangelogFlakeB")
+	makeIcon(panel, "snowflake", 516, 50, 9, Color3.fromRGB(96, 128, 160), "ChangelogFlakeC")
+
+	local versionPill = frame(panel, "CurrentVersion", PANEL_W - 244, 25, 180, 32, P.Tile, 16, 0.2)
+	addStroke(versionPill, P.Border, 0.84)
+	bindAccent(frame(versionPill, "Dot", 12, 12, 8, 8, P.White, 4), "BackgroundColor3")
+	label(versionPill, "Label", "Current version  v" .. CONFIG.Version, 26, 0, 146, 32, 10, P.Text, true)
+
+	local closeX = new("TextButton", panel, {
+		Name = "Button_changelogClose",
+		Text = "\u{00D7}",
+		Font = FONT_BOLD,
+		TextSize = 20,
+		TextColor3 = P.Subtext,
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		BackgroundColor3 = Color3.fromRGB(126, 26, 44),
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(PANEL_W - 54, 25),
+		Size = UDim2.fromOffset(32, 32),
+	})
+	addCorner(closeX, 9)
+	addStroke(closeX, P.Border, 0.84)
+
+	divider(panel, "HeadLine", 18, 82, PANEL_W - 36, 0.93)
+
+	-- Scroll list: the release cards are stacked on the canvas, newest on top.
+	local listTop, listBottom = 90, 556
+	local list = new("ScrollingFrame", panel, {
+		Name = "ChangeList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(16, listTop),
+		Size = UDim2.fromOffset(PANEL_W - 32, listBottom - listTop),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 4,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.3,
+		Active = true,
+		ScrollingEnabled = true,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+	})
+
+	-- Footer: hint, release count and a Close button.
+	divider(panel, "FootLine", 18, 562, PANEL_W - 36, 0.93)
+	label(panel, "FootHint", "Newest release first. Scroll down to read older updates.", 22, 578, 420, 16, 10, P.Muted, false)
+	local countLabel = label(panel, "ReleaseCount", "", PANEL_W - 372, 578, 220, 16, 10, P.Faint, true, RIGHT)
+
+	local sectionSpecs = {
+		{ key = "features", title = "NEW FEATURES", tone = 1 },
+		{ key = "improvements", title = "IMPROVEMENTS", tone = 2 },
+		{ key = "fixes", title = "BUG FIXES", tone = 0 },
+	}
+
+	local function paintTone(instance, property, tone)
+		if tone == 1 then
+			bindAccent(instance, property)
+		elseif tone == 2 then
+			bindAccent2(instance, property)
+		else
+			instance[property] = P.Green
+		end
+		return instance
+	end
+
+	local function dateKey(release)
+		local text = tostring(release.date or "")
+		if string.match(text, "^%d%d%d%d%-%d%d%-%d%d$") then
+			return text
+		end
+		return "0000-00-00"
+	end
+
+	local function formatDate(value)
+		local text = tostring(value or "")
+		local year, month, day = string.match(text, "^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+		local monthName = year and MONTHS[tonumber(month) or 0] or nil
+		if monthName then
+			return monthName .. " " .. tostring(tonumber(day)) .. ", " .. year
+		end
+		if text ~= "" then
+			return text
+		end
+		return "Date not set"
+	end
+
+	local function noteLines(text)
+		local length = #tostring(text)
+		if length <= CHARS_PER_LINE then
+			return 1
+		end
+		return math.ceil(length / CHARS_PER_LINE)
+	end
+
+	local function sortedReleases()
+		local ordered = {}
+		for index, release in ipairs(CONFIG.UpdateHistory or {}) do
+			if type(release) == "table" then
+				table.insert(ordered, { release = release, index = index })
+			end
+		end
+		table.sort(ordered, function(a, b)
+			local ka, kb = dateKey(a.release), dateKey(b.release)
+			if ka == kb then
+				return a.index < b.index
+			end
+			return ka > kb
+		end)
+		return ordered
+	end
+
+	local function releaseSections(release)
+		local sections = {}
+		for _, spec in ipairs(sectionSpecs) do
+			local items = release[spec.key]
+			if type(items) == "table" and #items > 0 then
+				table.insert(sections, { spec = spec, items = items })
+			end
+		end
+		return sections
+	end
+
+	local function measureRelease(release, sections)
+		local y = 38
+		if type(release.summary) == "string" and release.summary ~= "" then
+			y = y + 20
+		end
+		for _, section in ipairs(sections) do
+			y = y + 18
+			for _, item in ipairs(section.items) do
+				y = y + noteLines(item) * LINE_H + 4
+			end
+			y = y + 8
+		end
+		return y + 4
+	end
+
+	local function drawRelease(release, sections, isLatest, position)
+		local height = measureRelease(release, sections)
+		local card = frame(list, "ReleaseCard_" .. position, CARD_X, 0, CARD_W, height, P.Card, 14)
+		card.ClipsDescendants = true
+		new("UIGradient", card, {
+			Color = colorPair(P.CardTop, P.CardBottom),
+			Rotation = 90,
+		})
+		local cardStroke = addStroke(card, P.Border, 0.9)
+		if isLatest then
+			paintTone(cardStroke, "Color", 1)
+			cardStroke.Transparency = 0.4
+			cardStroke.Thickness = 1.4
+			addGradient(frame(card, "LatestStrip", 0, 0, CARD_W, 3, P.White, 0), "duo", 0)
+		end
+
+		-- Top row: version chip, release name, LATEST pill and date.
+		local versionText = "v" .. tostring(release.version or "?")
+		local chipW = math.max(58, 18 + #versionText * 9)
+		local chip = frame(card, "VersionChip", 16, 11, chipW, 24, P.Tile, 8)
+		if isLatest then
+			paintTone(chip, "BackgroundColor3", 1)
+			chip.BackgroundTransparency = 0.78
+			paintTone(addStroke(chip, P.Border, 0.86), "Color", 1).Transparency = 0.45
+		else
+			addStroke(chip, P.Border, 0.86)
+		end
+		label(chip, "Text", versionText, 0, 0, chipW, 24, 13, P.Text, true, CENTER)
+
+		local rightEdge = CARD_W - 16
+		local dateLabel = label(card, "Date", formatDate(release.date), rightEdge - 130, 15, 130, 18, 11, P.Muted, false, RIGHT)
+		dateLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		if isLatest then
+			local latestPill = frame(card, "LatestPill", rightEdge - 130 - 8 - 72, 13, 72, 20, P.White, 10)
+			paintTone(latestPill, "BackgroundColor3", 1)
+			latestPill.BackgroundTransparency = 0.08
+			addStroke(latestPill, P.White, 0.65)
+			label(latestPill, "Text", "LATEST", 0, 0, 72, 20, 9, P.White, true, CENTER)
+		end
+		local nameX = 16 + chipW + 10
+		local nameRight = isLatest and (rightEdge - 130 - 8 - 72 - 8) or (rightEdge - 130 - 10)
+		local nameLabel = label(card, "ReleaseName", tostring(release.name or "Update"), nameX, 13, math.max(80, nameRight - nameX), 20, 14, P.Text, true)
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local y = 38
+		local summaryText = type(release.summary) == "string" and release.summary or ""
+		if summaryText ~= "" then
+			local summaryLabel = label(card, "Summary", summaryText, 16, y, CARD_W - 32, 16, 11, P.Subtext, false)
+			summaryLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			y = y + 20
+		end
+
+		for _, section in ipairs(sections) do
+			local spec = section.spec
+			local tagName = "Section_" .. spec.key
+			paintTone(frame(card, tagName .. "Mark", 16, y + 4, 7, 7, P.White, 2), "BackgroundColor3", spec.tone)
+			paintTone(label(card, tagName, spec.title, 30, y, 80, 14, 9, P.White, true), "TextColor3", spec.tone)
+			frame(card, tagName .. "Line", 112, y + 7, CARD_W - 16 - 112, 1, P.Border, 0, 0.94)
+			y = y + 18
+			for itemIndex, item in ipairs(section.items) do
+				local lines = noteLines(item)
+				frame(card, tagName .. "Dot" .. itemIndex, 22, y + 5, 5, 5, P.Faint, 2.5)
+				local note = label(card, tagName .. "Note" .. itemIndex, tostring(item), CARD_TEXT_X, y, CARD_TEXT_W, lines * LINE_H + 2, 11, P.Subtext, false)
+				note.TextWrapped = true
+				note.TextTruncate = Enum.TextTruncate.AtEnd
+				y = y + lines * LINE_H + 4
+			end
+			y = y + 8
+		end
+		return card, height
+	end
+
+	local function refreshChangelog()
+		if destroyed then
+			return
+		end
+		for _, child in ipairs(list:GetChildren()) do
+			child:Destroy()
+		end
+		local ordered = sortedReleases()
+		local cursor = 6
+		local nodeYs = {}
+		for index, entry in ipairs(ordered) do
+			local release = entry.release
+			local card, height = drawRelease(release, releaseSections(release), index == 1, index)
+			card.Position = UDim2.fromOffset(CARD_X, cursor)
+			table.insert(nodeYs, cursor + 27)
+			cursor = cursor + height + 12
+		end
+		list.CanvasSize = UDim2.fromOffset(0, math.max(cursor, list.Size.Y.Offset + 1))
+
+		-- Timeline rail on the left edge of the list, with one node per release.
+		if #nodeYs >= 2 then
+			frame(list, "TimelineRail", 12, nodeYs[1], 2, nodeYs[#nodeYs] - nodeYs[1], P.Border, 1, 0.86)
+		end
+		for index, nodeY in ipairs(nodeYs) do
+			local isLatest = index == 1
+			if isLatest then
+				paintTone(frame(list, "TimelineGlow", 2, nodeY - 11, 22, 22, P.White, 11, 0.84), "BackgroundColor3", 1)
+			end
+			local node = frame(list, "TimelineNode_" .. index, 6, nodeY - 7, 14, 14, P.Card, 7)
+			local nodeStroke = addStroke(node, P.Border, isLatest and 0.2 or 0.85)
+			local core = frame(node, "Core", 4, 4, 6, 6, P.Faint, 3)
+			if isLatest then
+				paintTone(nodeStroke, "Color", 1)
+				nodeStroke.Thickness = 1.6
+				paintTone(core, "BackgroundColor3", 1)
+			end
+		end
+		countLabel.Text = tostring(#ordered) .. (#ordered == 1 and " release in history" or " releases in history")
+	end
+
+	local openToken = 0
+	local isOpen = false
+
+	local function openChangelog()
+		if destroyed or isOpen or not loaded then
+			return
+		end
+		isOpen = true
+		openToken = openToken + 1
+		overlay.Visible = true
+		list.CanvasPosition = Vector2.new(0, 0)
+		if V2.closeMenus then
+			V2.closeMenus()
+		end
+		if state.animations then
+			dim.BackgroundTransparency = 1
+			panelScale.Scale = 0.92
+			panel.Position = CENTER_START
+		end
+		animate(dim, 0.2, { BackgroundTransparency = 0.42 })
+		animate(panel, 0.22, { Position = CENTER_OPEN })
+		animate(panelScale, 0.26, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	end
+
+	local function closeChangelog(instant)
+		if destroyed or not isOpen then
+			return
+		end
+		isOpen = false
+		openToken = openToken + 1
+		local token = openToken
+		local duration = (state.animations and not instant) and 0.16 or 0
+		animate(dim, duration, { BackgroundTransparency = 1 })
+		animate(panel, duration, { Position = CENTER_START })
+		animate(panelScale, duration, { Scale = 0.94 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		if duration > 0 then
+			task.delay(duration + 0.02, function()
+				if destroyed or openToken ~= token or isOpen then
+					return
+				end
+				overlay.Visible = false
+			end)
+		else
+			overlay.Visible = false
+		end
+	end
+
+	-- Used by setMinimized: folds the What's New window away together with the full window.
+	V2.changelog = {
+		close = closeChangelog,
+	}
+
+	track(dim.Activated:Connect(function()
+		if not destroyed then
+			closeChangelog()
+		end
+	end))
+	track(closeX.Activated:Connect(function()
+		if not destroyed then
+			closeChangelog()
+		end
+	end))
+	if SHELL.whatsNew then
+		track(SHELL.whatsNew.Activated:Connect(function()
+			if not destroyed then
+				openChangelog()
+			end
+		end))
+	end
+	closeX.MouseEnter:Connect(function()
+		if not destroyed then
+			animate(closeX, 0.12, { BackgroundColor3 = Color3.fromRGB(126, 26, 44), BackgroundTransparency = 0, TextColor3 = P.RoseText })
+		end
+	end)
+	closeX.MouseLeave:Connect(function()
+		if not destroyed then
+			animate(closeX, 0.12, { BackgroundTransparency = 1, TextColor3 = P.Subtext })
+		end
+	end)
+	makeButton(panel, PANEL_W - 140, 570, 118, 34, "Close", "secondary", function()
+		closeChangelog()
+	end, "Button_changelogDone")
+
+	refreshChangelog()
 end
 
 building = false
@@ -4835,6 +5791,10 @@ local function setMinimized(value, silent)
 		return
 	end
 	value = value == true
+	if value and V2.changelog then
+		-- The What's New window belongs to the full window: close it when minimizing.
+		V2.changelog.close(true)
+	end
 	if value and V2.maximized then
 		V2.setMaximized(false, true)
 	end
@@ -6563,12 +7523,12 @@ refreshTracerPreview = function()
 		return
 	end
 	local starts = {
-		Center = { x = 242, y = 52 },
-		Bottom = { x = 242, y = 104 },
-		BottomLeft = { x = 0, y = 104 },
+		Center = { x = 242, y = 75 },
+		Bottom = { x = 242, y = 150 },
+		BottomLeft = { x = 0, y = 150 },
 	}
 	local startPoint = starts[state.tracerStart] or starts.Bottom
-	local endX, endY = 372, 36
+	local endX, endY = 372, 48
 	local dx, dy = endX - startPoint.x, endY - startPoint.y
 	local length = math.sqrt(dx * dx + dy * dy)
 	local color = hexColor(state.tracerColor)
@@ -6579,6 +7539,21 @@ refreshTracerPreview = function()
 	V2.reg.tracerPreviewLine.Rotation = math.deg(math.atan2(dy, dx))
 	V2.reg.tracerPreviewDot.BackgroundColor3 = color
 	V2.reg.tracerPreviewDot.Position = UDim2.fromOffset(endX, endY)
+	if V2.reg.tracerPreviewStart then
+		V2.reg.tracerPreviewStart.BackgroundColor3 = color
+		V2.reg.tracerPreviewStart.Position = UDim2.fromOffset(startPoint.x, startPoint.y)
+	end
+	if V2.reg.tracerColorBar then
+		V2.reg.tracerColorBar.BackgroundColor3 = color
+		local ink = (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) > 0.6 and P.Dark or P.White
+		if V2.reg.tracerColorTag then
+			V2.reg.tracerColorTag.TextColor3 = ink
+		end
+		if V2.reg.tracerColorHex then
+			V2.reg.tracerColorHex.TextColor3 = ink
+			V2.reg.tracerColorHex.Text = "#" .. tostring(state.tracerColor)
+		end
+	end
 end
 
 refreshPreview = function()
@@ -11049,6 +12024,9 @@ setState = function(key, value, options)
 		refreshThemeButtons()
 	elseif key == "uiScale" then
 		updateLayout()
+	elseif key == "navCollapsed" then
+		-- Folded sidebar categories changed through the API or a loaded config.
+		refreshNav(true)
 	elseif key == "worldFullbright" or key == "worldClockEnabled" or key == "worldClockTime"
 		or key == "worldFovEnabled" or key == "worldFov" or key == "worldFogEnabled"
 		or key == "worldFogStart" or key == "worldFogEnd" then
@@ -11155,7 +12133,14 @@ selectTab = function(tabId)
 		tabId = "aimbotesp"
 	end
 	local target = V2.reg.pages[tabId]
-	if not target or currentTab == tabId then
+	if not target then
+		return
+	end
+	if currentTab == tabId then
+		if V2.nav and V2.nav.ensureVisible then
+			-- Selecting the open page again also opens its folded category.
+			V2.nav.ensureVisible(tabId)
+		end
 		return
 	end
 	local previousPage = currentTab and V2.reg.pages[currentTab] or nil
@@ -11174,6 +12159,10 @@ selectTab = function(tabId)
 		animate(target, 0.24, { Position = UDim2.fromOffset(0, 0) })
 	else
 		target.Position = UDim2.fromOffset(0, 0)
+	end
+	if V2.nav and V2.nav.ensureVisible then
+		-- Open the sidebar category of this page when it was folded away.
+		V2.nav.ensureVisible(tabId)
 	end
 	refreshNav()
 end
