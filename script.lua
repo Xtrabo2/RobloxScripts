@@ -6121,6 +6121,31 @@ refreshUptime()
 -- ============================================================================
 -- Player data and ESP / Tracers / Highlights / Name tags
 -- ============================================================================
+-- True while the part is still under the character. A part that was swapped out or
+-- streamed out has no parent (or another parent) any more.
+local function partInsideCharacter(part, character)
+	local node = part.Parent
+	while node ~= nil and node ~= character do
+		node = node.Parent
+	end
+	return node == character
+end
+-- The root part of a character. The HumanoidRootPart wins (or the Humanoid's own
+-- RootPart). PrimaryPart is used only when neither exists, and only while it is
+-- still under the character: a game can point PrimaryPart at a helper part, at a
+-- part outside the body or at an old part, and the box would then be built around
+-- that part.
+local function characterRootPart(character, humanoid)
+	local root = character:FindFirstChild("HumanoidRootPart") or (humanoid and humanoid.RootPart)
+	if root ~= nil and partInsideCharacter(root, character) then
+		return root
+	end
+	local primary = character.PrimaryPart
+	if primary ~= nil and partInsideCharacter(primary, character) then
+		return primary
+	end
+	return nil
+end
 -- The point a character is measured from. A character that is still spawning can
 -- be missing its root part and head for a moment, so fall back to any part and
 -- then to the model pivot, which is there before the parts are.
@@ -6128,7 +6153,7 @@ local function characterAnchor(character, humanoid)
 	if not character then
 		return nil, nil
 	end
-	local part = character.PrimaryPart or character:FindFirstChild("HumanoidRootPart") or (humanoid and humanoid.RootPart)
+	local part = characterRootPart(character, humanoid)
 	if part == nil then
 		part = character:FindFirstChild("Head")
 	end
@@ -6158,7 +6183,7 @@ end
 local function characterInfo(character, humanoid, otherPlayer, entityId, name, into)
 	local camera = Workspace.CurrentCamera
 	local cameraPosition = camera and camera.CFrame.Position or Vector3.new(0, 0, 0)
-	local root = character and (character.PrimaryPart or character:FindFirstChild("HumanoidRootPart") or (humanoid and humanoid.RootPart))
+	local root = character and characterRootPart(character, humanoid)
 	local head = character and character:FindFirstChild("Head")
 	local anchorPos = nil
 	local anchorPart = root or head
@@ -6864,36 +6889,68 @@ end
 -- the part list is built from the character's direct children once and reused.
 -- Half sizes are cached with each part so the per-frame loop reads only the CFrame.
 local ESP_PARTS_REFRESH = 0.5
+local ESP_PARTS_RETRY = 0.25
+local ESP_PARTS_REBUILD_GAP = 0.15 -- seconds between two "no usable part" rebuilds
 local ESP_PART_LIMIT = 48
+local ESP_PART_NODES = 300
 local ESP_SIGNS = { -1, 1 }
-local function characterParts(entry, character, now)
-	local parts = entry.parts
-	if entry.partsChar ~= character or parts == nil or now - entry.partsAt >= ESP_PARTS_REFRESH then
-		parts = {}
-		for _, item in ipairs(character:GetChildren()) do
+-- Reads the body parts of one character. Parts inside a nested Model or Folder count
+-- too (some games put a custom rig there); hats and tools do not.
+local function collectCharacterParts(character)
+	local parts = {}
+	local stack = { character }
+	local nextIndex = 1
+	local visited = 1
+	while nextIndex <= #stack and visited < ESP_PART_NODES do
+		local node = stack[nextIndex]
+		nextIndex += 1
+		for _, item in ipairs(node:GetChildren()) do
+			visited += 1
+			if visited >= ESP_PART_NODES then
+				return parts
+			end
 			if item:IsA("BasePart") then
 				local size = item.Size
 				table.insert(parts, { part = item, hx = size.X * 0.5, hy = size.Y * 0.5, hz = size.Z * 0.5 })
 				if #parts >= ESP_PART_LIMIT then
-					break
+					return parts
 				end
+			elseif not item:IsA("Accoutrement") and not item:IsA("Tool")
+				and (item:IsA("Model") or item:IsA("Folder") or item:IsA("Actor")) then
+				table.insert(stack, item)
 			end
 		end
-		entry.parts = parts
-		entry.partsChar = character
-		-- An empty list is retried after 0.25 s: the body can appear a moment later.
-		entry.partsAt = now
-		if #parts == 0 then
-			entry.partsAt = now - ESP_PARTS_REFRESH + 0.25
-		end
+	end
+	return parts
+end
+local function rebuildCharacterParts(entry, character, now)
+	local parts = collectCharacterParts(character)
+	entry.parts = parts
+	entry.partsChar = character
+	entry.partsAt = now
+	-- An empty list is retried after 0.25 s: the body can appear a moment later.
+	if #parts == 0 then
+		entry.partsAt = now - ESP_PARTS_REFRESH + ESP_PARTS_RETRY
+	end
+	return parts
+end
+-- Body parts of one character, cached for half a second. The cache is rebuilt at once
+-- when its first part has left the character (the game swapped or streamed out the
+-- rig), so a stale list is never used to place the box.
+local function characterParts(entry, character, now)
+	local parts = entry.parts
+	if entry.partsChar ~= character or parts == nil
+		or (parts[1] ~= nil and not partInsideCharacter(parts[1].part, character))
+		or now - entry.partsAt >= ESP_PARTS_REFRESH then
+		parts = rebuildCharacterParts(entry, character, now)
 	end
 	return parts
 end
 
 local function characterScreenBounds(camera, character, humanoid, entry, anchorPos, anchorPart, now)
 	local FALLBACK_HALF_WIDTH = 1.8
-	local FALLBACK_BELOW = 3.0 -- studs below the model pivot
-	local FALLBACK_ABOVE = 2.2 -- studs above the model pivot
+	local FALLBACK_BELOW = 3.0 -- studs below the anchor
+	local FALLBACK_ABOVE = 2.2 -- studs above the anchor
 
 	-- Limits grow with the body size: a giant avatar keeps its limbs in the box,
 	-- and a game part much larger than the body still stays out of it.
@@ -6908,53 +6965,87 @@ local function characterScreenBounds(camera, character, humanoid, entry, anchorP
 	local minWorldX, minWorldY, minWorldZ = math.huge, math.huge, math.huge
 	local maxWorldX, maxWorldY, maxWorldZ = -math.huge, -math.huge, -math.huge
 	local used = 0
+	local anchorX, anchorY, anchorZ
 	if anchorPos and character then
-		local anchorX, anchorY, anchorZ = anchorPos.X, anchorPos.Y, anchorPos.Z
+		anchorX, anchorY, anchorZ = anchorPos.X, anchorPos.Y, anchorPos.Z
 		local strayRangeSq = strayRange * strayRange
-		-- GetComponents returns the 12 CFrame numbers as plain numbers, so this loop
-		-- makes no Vector3 values at all.
-		for _, partInfo in ipairs(characterParts(entry, character, now)) do
-			if used >= ESP_PART_LIMIT then
-				break
-			end
-			local hx, hy, hz = partInfo.hx, partInfo.hy, partInfo.hz
-			if hx * 2 <= maxPartSize and hy * 2 <= maxPartSize and hz * 2 <= maxPartSize then
-				local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = partInfo.part.CFrame:GetComponents()
-				local dx, dy, dz = x - anchorX, y - anchorY, z - anchorZ
-				if dx * dx + dy * dy + dz * dz <= strayRangeSq then
-					used += 1
-					-- World-axis size of this part, valid for any part rotation.
-					local extentX = math.abs(r00) * hx + math.abs(r01) * hy + math.abs(r02) * hz
-					local extentY = math.abs(r10) * hx + math.abs(r11) * hy + math.abs(r12) * hz
-					local extentZ = math.abs(r20) * hx + math.abs(r21) * hy + math.abs(r22) * hz
-					minWorldX = math.min(minWorldX, x - extentX)
-					maxWorldX = math.max(maxWorldX, x + extentX)
-					minWorldY = math.min(minWorldY, y - extentY)
-					maxWorldY = math.max(maxWorldY, y + extentY)
-					minWorldZ = math.min(minWorldZ, z - extentZ)
-					maxWorldZ = math.max(maxWorldZ, z + extentZ)
+		local parts = characterParts(entry, character, now)
+		for pass = 1, 2 do
+			used = 0
+			minWorldX, minWorldY, minWorldZ = math.huge, math.huge, math.huge
+			maxWorldX, maxWorldY, maxWorldZ = -math.huge, -math.huge, -math.huge
+			-- GetComponents returns the 12 CFrame numbers as plain numbers, so this loop
+			-- makes no Vector3 values at all.
+			for _, partInfo in ipairs(parts) do
+				local hx, hy, hz = partInfo.hx, partInfo.hy, partInfo.hz
+				if hx * 2 <= maxPartSize and hy * 2 <= maxPartSize and hz * 2 <= maxPartSize then
+					local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = partInfo.part.CFrame:GetComponents()
+					local dx, dy, dz = x - anchorX, y - anchorY, z - anchorZ
+					if dx * dx + dy * dy + dz * dz <= strayRangeSq then
+						used += 1
+						-- World-axis size of this part, valid for any part rotation.
+						local extentX = math.abs(r00) * hx + math.abs(r01) * hy + math.abs(r02) * hz
+						local extentY = math.abs(r10) * hx + math.abs(r11) * hy + math.abs(r12) * hz
+						local extentZ = math.abs(r20) * hx + math.abs(r21) * hy + math.abs(r22) * hz
+						minWorldX = math.min(minWorldX, x - extentX)
+						maxWorldX = math.max(maxWorldX, x + extentX)
+						minWorldY = math.min(minWorldY, y - extentY)
+						maxWorldY = math.max(maxWorldY, y + extentY)
+						minWorldZ = math.min(minWorldZ, z - extentZ)
+						maxWorldZ = math.max(maxWorldZ, z + extentZ)
+					end
 				end
 			end
+			if used > 0 or pass == 2 then
+				break
+			end
+			-- No usable part in the cached list: the body may have been rebuilt, or new
+			-- parts may have appeared. Rebuild once, but not more than a few times a
+			-- second, so a character with no usable parts stays cheap.
+			if #parts == 0 or now - entry.partsAt < ESP_PARTS_REBUILD_GAP then
+				break
+			end
+			parts = rebuildCharacterParts(entry, character, now)
 		end
 	end
 
 	if used == 0 then
-		-- The character is here but its parts are not (still spawning or streaming in):
-		-- use a body-sized box around the model pivot.
-		if anchorPos == nil then
+		-- The character is here but its body parts are missing (still spawning or
+		-- streaming in, or streamed out). Keep the box where the body was last seen on
+		-- this character: a model without parts can report a pivot at the world origin
+		-- or at an old spawn point, and a box there is in the wrong place.
+		local centerX, centerY, centerZ = nil, nil, nil
+		local fallbackScale = scale
+		if entry.goodChar == character and entry.goodX ~= nil then
+			centerX, centerY, centerZ = entry.goodX, entry.goodY, entry.goodZ
+			fallbackScale = entry.goodScale or scale
+		elseif anchorPos then
+			centerX, centerY, centerZ = anchorX, anchorY, anchorZ
+		end
+		if centerX == nil then
 			return nil
 		end
-		minWorldX, maxWorldX = anchorPos.X - FALLBACK_HALF_WIDTH * scale, anchorPos.X + FALLBACK_HALF_WIDTH * scale
-		minWorldY, maxWorldY = anchorPos.Y - FALLBACK_BELOW * scale, anchorPos.Y + FALLBACK_ABOVE * scale
-		minWorldZ, maxWorldZ = anchorPos.Z - FALLBACK_HALF_WIDTH * scale, anchorPos.Z + FALLBACK_HALF_WIDTH * scale
+		minWorldX, maxWorldX = centerX - FALLBACK_HALF_WIDTH * fallbackScale, centerX + FALLBACK_HALF_WIDTH * fallbackScale
+		minWorldY, maxWorldY = centerY - FALLBACK_BELOW * fallbackScale, centerY + FALLBACK_ABOVE * fallbackScale
+		minWorldZ, maxWorldZ = centerZ - FALLBACK_HALF_WIDTH * fallbackScale, centerZ + FALLBACK_HALF_WIDTH * fallbackScale
+	else
+		-- Remember the last body-based anchor of this character for the fallback above.
+		if entry.goodChar ~= character or entry.goodX ~= anchorX or entry.goodY ~= anchorY
+			or entry.goodZ ~= anchorZ or entry.goodScale ~= scale then
+			entry.goodChar = character
+			entry.goodX, entry.goodY, entry.goodZ = anchorX, anchorY, anchorZ
+			entry.goodScale = scale
+		end
 	end
 
-	-- Same body box, same camera and same viewport as last frame: the eight screen
-	-- projections give the same answer, so reuse the last one.
+	-- Same body box, same camera, same viewport and same field of view as last frame:
+	-- the eight screen projections give the same answer, so reuse the last one.
 	local camCFrame = camera.CFrame
 	local viewportSize = camera.ViewportSize
+	local camFov = camera.FieldOfView
 	if entry.boundsCam == camCFrame
 		and entry.boundsViewport == viewportSize
+		and entry.boundsFov == camFov
 		and entry.boundsMinX == minWorldX and entry.boundsMinY == minWorldY and entry.boundsMinZ == minWorldZ
 		and entry.boundsMaxX == maxWorldX and entry.boundsMaxY == maxWorldY and entry.boundsMaxZ == maxWorldZ then
 		if entry.boundsOk then
@@ -6996,6 +7087,7 @@ local function characterScreenBounds(camera, character, humanoid, entry, anchorP
 	-- is never remembered as a valid box.
 	entry.boundsCam = camCFrame
 	entry.boundsViewport = viewportSize
+	entry.boundsFov = camFov
 	entry.boundsMinX, entry.boundsMinY, entry.boundsMinZ = minWorldX, minWorldY, minWorldZ
 	entry.boundsMaxX, entry.boundsMaxY, entry.boundsMaxZ = maxWorldX, maxWorldY, maxWorldZ
 	if not found or minX ~= minX or minY ~= minY or maxX ~= maxX or maxY ~= maxY then
