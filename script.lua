@@ -23,10 +23,10 @@
 	  Square button ...... maximize to fill the screen, or restore the window
 	  x .................. close XTRAA, stop every visual and restore lighting
 
-	Ten tabs: Overview, Games, Aimbot & ESP, Tracers, Visuals, Players, World, Misc,
-	Interface, Settings. Aimbot and ESP share one page with two panels. Everything
-	is client-side: ESP, tracers, highlights, name tags, aimbot, player inspector,
-	infinite ammo and world tweaks run only on your screen.
+	Eleven tabs: Overview, Games, Aimbot & ESP, Trigger Bot, Tracers, Visuals, Players,
+	World, Misc, Interface, Settings. Aimbot and ESP share one page with two panels.
+	Everything is client-side: ESP, tracers, highlights, name tags, aimbot, trigger
+	bot, player inspector, infinite ammo and world tweaks run only on your screen.
 
 	Console API: getgenv().XTRAA (or _G.XTRAA)
 	  :IsLoaded() :Show() :Hide() :ToggleVisible() :SelectTab("aimbotesp")
@@ -295,6 +295,14 @@ local function defaultState()
 		aimFov = 160,                 -- FOV circle radius from the screen center in pixels (40..600)
 		aimSmoothness = 50,           -- percent 0..95 (0 = instant)
 		aimMaxDistance = 500,         -- studs
+		-- Trigger Bot (NPC training bots only)
+		triggerEnabled = false,
+		triggerKey = "T",             -- "None" | "F" | "G" | "T" | "LeftAlt" (hold to arm)
+		triggerFov = 80,              -- target area radius from the screen center in pixels (20..400)
+		triggerRange = 200,           -- studs (50..1000)
+		triggerDelay = 150,           -- milliseconds a bot must stay in the area before the first shot
+		triggerCooldown = 200,        -- milliseconds between trigger shots
+		triggerLos = true,            -- true = fire only when the bot is in clear line of sight
 		-- Tracers
 		tracersEnabled = false,
 		tracerStart = "Bottom",       -- "Center" | "Bottom" | "BottomLeft"
@@ -322,6 +330,7 @@ local function defaultState()
 		worldFogEnd = 1000,           -- studs
 		-- Misc
 		infAmmo = false,              -- refill ammo counters on the local player's tools
+		infAmmoSync = true,           -- developer test mode: rewrite ammo numbers in outgoing remotes
 		-- Interface
 		uiScale = 100,                -- percent 70..130
 		animations = true,
@@ -336,13 +345,14 @@ local SAVE_KEYS = {
 	"teamColors", "espColor", "maxDistance",
 	"aimbotEnabled", "aimPlayers", "aimBots", "aimKey", "aimToggle", "aimPart", "aimPriority", "aimTeamCheck", "aimWallCheck",
 	"aimShowFov", "aimHighlight", "aimFov", "aimSmoothness", "aimMaxDistance",
+	"triggerEnabled", "triggerKey", "triggerFov", "triggerRange", "triggerDelay", "triggerCooldown", "triggerLos",
 	"tracersEnabled", "tracerStart", "tracerThickness", "tracerMaxRangeOnly", "tracerFade",
 	"tracerColor", "tracersOff",
 	"highlightsEnabled", "highlightColor", "highlightTransparency", "highlightOutline",
 	"nameTagsEnabled", "nameTagDistance", "nameTagScale",
 	"worldFullbright", "worldClockEnabled", "worldClockTime", "worldFovEnabled", "worldFov",
 	"worldFogEnabled", "worldFogStart", "worldFogEnd",
-	"infAmmo",
+	"infAmmo", "infAmmoSync",
 	"uiScale", "animations", "theme", "startMinimized", "welcomeToast",
 }
 
@@ -350,9 +360,10 @@ local BOOL_KEYS = {}
 for _, key in ipairs({
 	"espEnabled", "espPlayers", "espBots", "showName", "showDistance", "showHealthBar", "showHealthPercent", "teamColors",
 	"aimbotEnabled", "aimPlayers", "aimBots", "aimToggle", "aimTeamCheck", "aimWallCheck", "aimShowFov", "aimHighlight",
+	"triggerEnabled", "triggerLos",
 	"tracersEnabled", "tracerMaxRangeOnly", "tracerFade",
 	"highlightsEnabled", "highlightOutline", "nameTagsEnabled", "nameTagDistance", "animations",
-	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "infAmmo", "startMinimized", "welcomeToast",
+	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "infAmmo", "infAmmoSync", "startMinimized", "welcomeToast",
 }) do
 	BOOL_KEYS[key] = true
 end
@@ -362,6 +373,10 @@ local RANGE_KEYS = {
 	aimFov = { 40, 600 },
 	aimSmoothness = { 0, 95 },
 	aimMaxDistance = { 50, MAX_DISTANCE_LIMIT },
+	triggerFov = { 20, 400 },
+	triggerRange = { 50, 1000 },
+	triggerDelay = { 0, 1000 },
+	triggerCooldown = { 50, 1000 },
 	tracerThickness = { 1, 6 },
 	highlightTransparency = { 0, 90 },
 	nameTagScale = { 50, 150 },
@@ -379,6 +394,7 @@ local ENUM_KEYS = {
 	aimKey = { "Mouse2", "E", "Q", "LeftAlt" },
 	aimPart = { "Head", "Torso" },
 	aimPriority = { "Crosshair", "Distance", "Health" },
+	triggerKey = { "None", "F", "G", "T", "LeftAlt" },
 	tracerStart = { "Center", "Bottom", "BottomLeft" },
 	theme = THEME_ORDER,
 }
@@ -1016,6 +1032,41 @@ V2.aimTargetTag = new("TextLabel", V2.aimLayer, {
 })
 addCorner(V2.aimTargetTag, 8)
 bindAccent(V2.aimTargetTag, "BackgroundColor3")
+-- Trigger Bot indicator: a status pill and the target-area ring, drawn under the
+-- XTRAA window so they stay on screen while the window is hidden.
+V2.triggerCircle = new("Frame", V2.aimLayer, {
+	Name = "TriggerAreaCircle",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(1, 1),
+	Visible = false,
+	Active = false,
+	ZIndex = 3,
+})
+new("UICorner", V2.triggerCircle, { CornerRadius = UDim.new(0.5, 0) })
+V2.triggerCircleStroke = new("UIStroke", V2.triggerCircle, {
+	Color = P.Gold,
+	Thickness = 1.4,
+	Transparency = 0.35,
+})
+V2.triggerIndicator = new("Frame", V2.aimLayer, {
+	Name = "TriggerIndicator",
+	BackgroundColor3 = Color3.fromRGB(10, 13, 20),
+	BackgroundTransparency = 0.1,
+	BorderSizePixel = 0,
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 10),
+	Size = UDim2.fromOffset(188, 28),
+	Visible = false,
+	Active = false,
+	ZIndex = 4,
+})
+addCorner(V2.triggerIndicator, 14)
+V2.triggerIndicatorStroke = addStroke(V2.triggerIndicator, P.Muted, 0.35, 1.3)
+V2.triggerIndicatorDot = frame(V2.triggerIndicator, "Dot", 12, 9, 10, 10, P.Muted, 5)
+V2.triggerIndicatorText = label(V2.triggerIndicator, "Text", "Trigger: Off", 30, 0, 148, 28, 10, P.Text, true)
 
 -- ============================================================================
 -- Toast notification
@@ -2464,6 +2515,7 @@ local NAV_DEFS = {
 	{ id = "games", labelText = "Games", icon = "gamepad" },
 	{ heading = "FEATURES" },
 	{ id = "aimbotesp", labelText = "Aimbot & ESP", icon = "crosshair" },
+	{ id = "triggerbot", labelText = "Trigger Bot", icon = "target" },
 	{ id = "tracers", labelText = "Tracers", icon = "target" },
 	{ id = "visuals", labelText = "Visuals", icon = "eye" },
 	{ id = "players", labelText = "Players", icon = "users" },
@@ -2477,7 +2529,7 @@ local navItems = {}
 
 do
 	-- Grouped sidebar: items are 34 px high with 3 px gaps and each category heading
-	-- takes 17 px, so all ten tabs fit above the brand card.
+	-- takes 17 px, so all eleven tabs fit above the brand card.
 	local navY = 10
 	for _, def in ipairs(NAV_DEFS) do
 		if def.heading then
@@ -2693,6 +2745,7 @@ V2.inspector = { fields = {} }
 V2.inspectRows = {}
 V2.worldUi = {}
 V2.ammoUi = {}
+V2.triggerUi = {}
 V2.ammoDefault = 999
 V2.sessionValues = {}
 
@@ -3727,6 +3780,122 @@ do
 end
 
 -- ============================================================================
+-- Trigger Bot page: automatic fire at eligible NPC training bots
+-- ============================================================================
+do
+	local _, body = createStandardPage("triggerbot", "Trigger Bot", "Automatic fire at NPC training bots in your target area. No players or teammates.")
+
+	-- Left card: Trigger Bot controls.
+	local triggerCard = makeCard(body, "Card_Trigger", 0, 0, 516, 486, "Trigger Bot", "target")
+	addToggleRow(triggerCard, "triggerEnabled", 42, "Enable Trigger Bot", "Fire when a training bot enters the target area", 516)
+	divider(triggerCard, "Div1", 16, 80, 484, 0.93)
+	label(triggerCard, "KeyLabel", "Activation Key", 16, 88, 180, 17, 12, P.Text, true)
+	label(triggerCard, "KeyDesc", "Hold this key to arm Trigger Bot", 16, 105, 250, 14, 10, P.Muted, false)
+	V2.reg.segmentsByKey.triggerKey = makeSegmented(triggerCard, 266, 90, 234, 30, {
+		{ value = "None", label = "Always" },
+		{ value = "F", label = "F" },
+		{ value = "G", label = "G" },
+		{ value = "T", label = "T" },
+		{ value = "LeftAlt", label = "L Alt" },
+	}, state.triggerKey, function(value)
+		setState("triggerKey", value)
+	end, 10, "Segmented_triggerKey")
+	divider(triggerCard, "Div2", 16, 132, 484, 0.93)
+	label(triggerCard, "AreaLabel", "Target Area", 16, 140, 180, 17, 12, P.Text, true)
+	label(triggerCard, "AreaDesc", "Radius around the crosshair in pixels", 16, 157, 250, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.triggerFov = makeStepper(triggerCard, 324, 142, 176, 30, {
+		min = 20,
+		max = 400,
+		step = 10,
+		value = state.triggerFov,
+		format = function(v)
+			return tostring(v) .. " px"
+		end,
+		onChange = function(value)
+			setState("triggerFov", value)
+		end,
+		name = "Stepper_triggerFov",
+	})
+	label(triggerCard, "DelayLabel", "Activation Delay", 16, 180, 180, 17, 12, P.Text, true)
+	label(triggerCard, "DelayDesc", "Time on a bot before the first shot", 16, 197, 250, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.triggerDelay = makeStepper(triggerCard, 324, 182, 176, 30, {
+		min = 0,
+		max = 1000,
+		step = 50,
+		value = state.triggerDelay,
+		format = function(v)
+			return string.format("%.2f s", v / 1000)
+		end,
+		onChange = function(value)
+			setState("triggerDelay", value)
+		end,
+		name = "Stepper_triggerDelay",
+	})
+	label(triggerCard, "CoolLabel", "Cooldown", 16, 220, 180, 17, 12, P.Text, true)
+	label(triggerCard, "CoolDesc", "Time between trigger shots", 16, 237, 250, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.triggerCooldown = makeStepper(triggerCard, 324, 222, 176, 30, {
+		min = 50,
+		max = 1000,
+		step = 50,
+		value = state.triggerCooldown,
+		format = function(v)
+			return string.format("%.2f s", v / 1000)
+		end,
+		onChange = function(value)
+			setState("triggerCooldown", value)
+		end,
+		name = "Stepper_triggerCooldown",
+	})
+	label(triggerCard, "RangeLabel", "Max Range", 16, 260, 180, 17, 12, P.Text, true)
+	label(triggerCard, "RangeDesc", "Farthest bot the trigger can pick", 16, 277, 250, 14, 10, P.Muted, false)
+	V2.reg.steppersByKey.triggerRange = makeStepper(triggerCard, 324, 262, 176, 30, {
+		min = 50,
+		max = 1000,
+		step = 50,
+		value = state.triggerRange,
+		format = function(v)
+			return tostring(v) .. " studs"
+		end,
+		onChange = function(value)
+			setState("triggerRange", value)
+		end,
+		name = "Stepper_triggerRange",
+	})
+	divider(triggerCard, "Div3", 16, 302, 484, 0.93)
+	addToggleRow(triggerCard, "triggerLos", 310, "Line of Sight", "Only fire when the bot is visible (no wall in the way)", 516)
+	divider(triggerCard, "Div4", 16, 350, 484, 0.93)
+	local howText = label(triggerCard, "HowText", "Trigger Bot calls Tool:Activate() on your equipped tool when an eligible NPC bot stays in the target area for the activation delay. It never picks real players or teammates, and it skips a bot behind a wall when Line of Sight is on.", 16, 358, 484, 54, 10, P.Muted, false)
+	howText.TextWrapped = true
+	label(triggerCard, "Hint", "The pill at the top of your screen shows when Trigger Bot is active.", 16, 444, 484, 16, 10, P.Faint, false, CENTER)
+
+	-- Right card: live state for the Trigger Bot.
+	local statusCard = makeCard(body, "Card_TriggerStatus", 528, 0, 380, 486, "Trigger Status", "stats")
+	label(statusCard, "Sub", "Live state on your client", 16, 33, 340, 14, 10, P.Muted, false)
+	local rowDefs = {
+		{ key = "state", titleText = "State" },
+		{ key = "target", titleText = "Target" },
+		{ key = "distance", titleText = "Distance" },
+		{ key = "shots", titleText = "Shots Fired" },
+	}
+	for index, def in ipairs(rowDefs) do
+		local ry = 56 + (index - 1) * 46
+		local tile = frame(statusCard, "TriggerRow_" .. def.key, 16, ry, 348, 40, P.Row, 9)
+		addStroke(tile, P.Border, 0.94)
+		label(tile, "Title", def.titleText, 12, 11, 140, 18, 11, P.Subtext, false)
+		local value = label(tile, "Value", def.key == "state" and "Off" or "--", 146, 11, 190, 18, 11, P.Text, true, RIGHT)
+		value.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.triggerUi[def.key] = { value = value }
+	end
+	divider(statusCard, "Div1", 16, 248, 348, 0.93)
+	label(statusCard, "HowTag", "HOW IT WORKS", 16, 260, 200, 14, 9, P.Muted, true)
+	local statusHow = label(statusCard, "HowText", "While Trigger Bot is on and its key is held, XTRAA looks for the closest live NPC bot inside the target area. After the activation delay it fires your equipped tool. Each next shot waits for the cooldown. A bot behind a wall is skipped when Line of Sight is on. Real players and teammates are never picked.", 16, 278, 348, 84, 10, P.Muted, false)
+	statusHow.TextWrapped = true
+	local noteText = label(statusCard, "NoteText", "Shots Fired resets when Trigger Bot turns off.", 16, 368, 348, 28, 10, P.Muted, false)
+	noteText.TextWrapped = true
+	label(statusCard, "Hint", "Only eligible NPC training bots can be targeted.", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
+end
+
+-- ============================================================================
 -- Tracers page
 -- ============================================================================
 do
@@ -4151,8 +4320,9 @@ do
 
 	local ammoCard = makeCard(body, "Card_Ammo", 0, 0, 516, 486, "Infinite Ammo", "crosshair")
 	addToggleRow(ammoCard, "infAmmo", 42, "Infinite Ammo", "Puts ammo counters back at their cap", 516)
-	divider(ammoCard, "Div1", 16, 80, 484, 0.93)
-	label(ammoCard, "RefillTag", "WHAT IT REFILLS", 16, 92, 240, 14, 9, P.Muted, true)
+	addToggleRow(ammoCard, "infAmmoSync", 76, "Server Sync (Developer)", "Sends the cap in your own gun remotes so the server stays full", 516)
+	divider(ammoCard, "Div1", 16, 112, 484, 0.93)
+	label(ammoCard, "RefillTag", "WHAT IT REFILLS", 16, 120, 240, 14, 9, P.Muted, true)
 	local refillDefs = {
 		{ titleText = "Tool values", text = "Values (IntValue, NumberValue, StringValue) inside your tools: Ammo, Clip, Mag, Bullets, ReserveAmmo and Tool.Ammo.Value." },
 		{ titleText = "Tool and character attributes", text = "Attributes on your tools, their parts, your character, its parts and its Humanoid: Ammo, AmmoCount, AmmoInMag, Clip, Reserve." },
@@ -4160,18 +4330,18 @@ do
 		{ titleText = "Caps", text = "MaxAmmo, Max_Ammo, AmmoMax, ClipSize, MaxClip, MagSize, MagCapacity, MaxReserve and more. A counter with no cap fills to " .. tostring(V2.ammoDefault) .. "." },
 	}
 	for index, def in ipairs(refillDefs) do
-		local ry = 112 + (index - 1) * 48
+		local ry = 138 + (index - 1) * 46
 		local title = label(ammoCard, "RefillTitle_" .. index, def.titleText, 16, ry, 484, 14, 11, P.Subtext, true)
 		title.TextTruncate = Enum.TextTruncate.AtEnd
 		local text = label(ammoCard, "RefillText_" .. index, def.text, 16, ry + 14, 484, 28, 10, P.Muted, false)
 		text.TextWrapped = true
 		text.TextTruncate = Enum.TextTruncate.AtEnd
 	end
-	divider(ammoCard, "Div2", 16, 312, 484, 0.93)
-	label(ammoCard, "KnowTag", "GOOD TO KNOW", 16, 324, 240, 14, 9, P.Muted, true)
-	local knowText = label(ammoCard, "KnowText", "When an ammo counter drops below its cap, XTRAA sets it back on the same frame. A text pair like 30/90 is filled up to 90/90. This works on games that keep ammo on your side. If the server owns the ammo, the server still counts your shots and the server ammo does not change.", 16, 340, 484, 44, 10, P.Muted, false)
+	divider(ammoCard, "Div2", 16, 328, 484, 0.93)
+	label(ammoCard, "KnowTag", "GOOD TO KNOW", 16, 338, 240, 14, 9, P.Muted, true)
+	local knowText = label(ammoCard, "KnowText", "Infinite Ammo sets a low counter back to its cap on the same frame. Server Sync (Developer) is a test mode for your own place: it rewrites the ammo numbers in your outgoing FireServer calls to the cap, so the server gets full ammo too. It needs a cap value (MaxAmmo, ClipSize, ...) to know the number. If the game never sends an ammo number, the server keeps its own count.", 16, 354, 484, 48, 10, P.Muted, false)
 	knowText.TextWrapped = true
-	local tipText = label(ammoCard, "TipText", "Tip: the Ammo Status card shows the tool XTRAA found and how many counters it refills. A counter stays at the value the game or XTRAA set last when you turn the switch off.", 16, 392, 484, 28, 10, P.Muted, false)
+	local tipText = label(ammoCard, "TipText", "Turning the switch off stops the refill and the remote rewrite at once, so the game owns ammo again. Text like 30/90 fills to 90/90.", 16, 406, 484, 28, 10, P.Muted, false)
 	tipText.TextWrapped = true
 	label(ammoCard, "Hint", "Nothing is written to your game files or to the server.", 16, 444, 484, 16, 10, P.Faint, false, CENTER)
 
@@ -4179,27 +4349,30 @@ do
 	label(statusCard, "Sub", "Live values on your client", 16, 33, 340, 14, 10, P.Muted, false)
 	local rowDefs = {
 		{ key = "status", titleText = "Infinite Ammo" },
+		{ key = "sync", titleText = "Server Sync" },
 		{ key = "tool", titleText = "Equipped Tool" },
 		{ key = "counters", titleText = "Ammo Counters" },
 		{ key = "refills", titleText = "Refills" },
 	}
 	for index, def in ipairs(rowDefs) do
-		local ry = 56 + (index - 1) * 46
-		local tile = frame(statusCard, "AmmoRow_" .. def.key, 16, ry, 348, 40, P.Row, 9)
+		local ry = 48 + (index - 1) * 42
+		local tile = frame(statusCard, "AmmoRow_" .. def.key, 16, ry, 348, 38, P.Row, 9)
 		addStroke(tile, P.Border, 0.94)
-		label(tile, "Title", def.titleText, 12, 11, 140, 18, 11, P.Subtext, false)
-		local value = label(tile, "Value", "Off", 146, 11, 190, 18, 11, P.Text, true, RIGHT)
+		label(tile, "Title", def.titleText, 12, 10, 140, 18, 11, P.Subtext, false)
+		local value = label(tile, "Value", "Off", 146, 10, 190, 18, 11, P.Text, true, RIGHT)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		V2.ammoUi[def.key] = { value = value }
 	end
-	divider(statusCard, "Div1", 16, 248, 348, 0.93)
-	label(statusCard, "HowTag", "HOW IT WORKS", 16, 260, 200, 14, 9, P.Muted, true)
-	local howText = label(statusCard, "HowText", "While Infinite Ammo is on, XTRAA checks your equipped tool, your backpack tools and your player many times a second. When an ammo counter drops below its cap, it is set back to the cap. Refills counts how many times a counter was put back.", 16, 278, 348, 84, 10, P.Muted, false)
+	divider(statusCard, "Div1", 16, 264, 348, 0.93)
+	label(statusCard, "HowTag", "HOW IT WORKS", 16, 274, 200, 14, 9, P.Muted, true)
+	local howText = label(statusCard, "HowText", "While Infinite Ammo is on, XTRAA checks your equipped tool, your backpack tools and your player many times a second. When an ammo counter drops below its cap, it is set back to the cap. Refills counts how many times a counter was put back.", 16, 290, 348, 70, 10, P.Muted, false)
 	howText.TextWrapped = true
-	local foundList = label(statusCard, "FoundList", "Counters found appear here while the switch is on.", 16, 366, 348, 28, 10, P.Muted, false)
+	local foundList = label(statusCard, "FoundList", "Counters found appear here while the switch is on.", 16, 364, 348, 28, 10, P.Muted, false)
 	foundList.TextWrapped = true
 	foundList.TextTruncate = Enum.TextTruncate.AtEnd
 	V2.ammoUi.foundList = foundList
+	local syncNote = label(statusCard, "SyncNote", "Server Sync counts the remote calls it changed. It needs a cap value such as MaxAmmo or ClipSize.", 16, 398, 348, 28, 10, P.Muted, false)
+	syncNote.TextWrapped = true
 	label(statusCard, "Hint", "Ammo with no cap fills to " .. tostring(V2.ammoDefault) .. ".", 16, 444, 348, 16, 10, P.Faint, false, CENTER)
 end
 
@@ -5337,6 +5510,7 @@ do
 				kind = candidate.kind,
 				object = candidate.object,
 				name = candidate.name,
+				key = candidate.key,
 				target = ammoTargetFor(candidate.key, maxByKey, maxList),
 			})
 		end
@@ -5354,6 +5528,10 @@ do
 		checkAccumulator = 0,
 		scanAccumulator = 1,
 		warned = false,
+		syncInstalled = false,
+		syncAvailable = false,
+		syncActive = false,
+		syncRewrites = 0,
 	}
 
 	V2.ammoScan = function()
@@ -5619,6 +5797,277 @@ do
 		end
 	end
 
+	-- --- Server Sync (developer test mode) ---------------------------------
+	-- The refill loop above only changes counters on this client. Many games count
+	-- ammo on the server and send the count in a FireServer call. While Server Sync
+	-- is on, XTRAA wraps the game's namecall method and only looks at FireServer
+	-- and InvokeServer calls: ammo numbers that match a tracked counter (or sit in
+	-- an ammo-named field) are replaced with that counter's cap. Every other call
+	-- goes through unchanged. When the switch is off, syncActive is false and the
+	-- wrapper is a plain pass-through, so your remotes reach the game as before.
+	local function ammoEntryValue(entry)
+		local ok, value
+		if entry.kind == "attr" or entry.kind == "attrtext" then
+			ok, value = pcall(function()
+				return entry.object:GetAttribute(entry.name)
+			end)
+		else
+			ok, value = pcall(function()
+				return entry.object.Value
+			end)
+		end
+		if ok then
+			return value
+		end
+		return nil
+	end
+
+	local function ammoSyncNumbers()
+		-- Numbers a shot can send: the counter's value and one less. Counters without
+		-- a real cap stay out: XTRAA would not know what number the server expects.
+		local exact = {}
+		for _, entry in ipairs(ammo.entries) do
+			local target = entry.target
+			if type(target) == "number" and target > 1 and target < V2.ammoDefault then
+				local value = ammoEntryValue(entry)
+				if type(value) == "string" then
+					value = tonumber(string.match(value, "^%s*(%d+)"))
+				end
+				if type(value) == "number" and value >= 1 and value <= target then
+					exact[value] = target
+					if value >= 2 then
+						exact[value - 1] = target
+					end
+				end
+			end
+		end
+		return exact
+	end
+
+	local function ammoSyncText(text, exact, cap)
+		if type(text) ~= "string" or #text > 24 then
+			return nil
+		end
+		-- A pair like "30/90" fills its first number up to the second.
+		local lead, first, sep, second, tail = string.match(text, "^(%s*)(%d+)(%s*[/|:]%s*)(%d+)(%s*)$")
+		if first then
+			local current, maximum = tonumber(first), tonumber(second)
+			if current and maximum and current < maximum then
+				return lead .. second .. sep .. second .. tail
+			end
+			return nil
+		end
+		local head, number, rest = string.match(text, "^(%s*)(%d+)(%s*)$")
+		if number then
+			local current = tonumber(number)
+			if current and current >= 1 then
+				local target = cap or exact[current]
+				if target and target > current then
+					return head .. tostring(target) .. rest
+				end
+			end
+		end
+		return nil
+	end
+
+	-- Rewrites the arguments of one outgoing remote call. Returns the packed
+	-- arguments and true when something changed.
+	local function ammoSyncRewrite(...)
+		local args = table.pack(...)
+		local exact = ammoSyncNumbers()
+		local targetsByKey = {}
+		for _, entry in ipairs(ammo.entries) do
+			local key, target = entry.key, entry.target
+			if key and type(target) == "number" and target > 1 and target < V2.ammoDefault then
+				if targetsByKey[key] == nil or target > targetsByKey[key] then
+					targetsByKey[key] = target
+				end
+			end
+		end
+		if next(exact) == nil and next(targetsByKey) == nil then
+			return args, false
+		end
+		local changed = false
+
+		local function capFor(family, norm, value, caps)
+			local cap
+			if caps then
+				cap = caps[norm] or caps[family or norm] or caps["max" .. (family or norm)] or caps[(family or norm) .. "max"]
+				if not cap and family and caps.max then
+					-- An Ammo folder with Value and Max: the generic Max caps its counter.
+					cap = caps.max
+				end
+			end
+			if not cap and family then
+				cap = targetsByKey[family]
+			end
+			if not cap then
+				cap = targetsByKey[norm]
+			end
+			if not cap and type(value) == "number" then
+				cap = exact[value]
+			end
+			return cap
+		end
+
+		-- One value: a number or text ammo. cap is the known cap or nil.
+		local function rewriteLeaf(value, cap)
+			if type(value) == "number" then
+				if value >= 1 and value == math.floor(value) then
+					local target = cap or exact[value]
+					if target and target > value then
+						changed = true
+						return target
+					end
+				end
+				return value
+			end
+			if type(value) == "string" then
+				local newText = ammoSyncText(value, exact, cap)
+				if newText then
+					changed = true
+					return newText
+				end
+			end
+			return value
+		end
+
+		local rewriteTable
+		function rewriteTable(tbl, outerFamily, depth)
+			-- Caps named in this table: MaxAmmo, AmmoMax, ClipSize, Max, ...
+			local caps = {}
+			for name, value in pairs(tbl) do
+				if type(name) == "string" and type(value) == "number" then
+					if ammoNameKind(name) == "max" then
+						local norm = ammoKey(name)
+						if caps[norm] == nil then
+							caps[norm] = value
+						end
+					end
+				end
+			end
+			for name, value in pairs(tbl) do
+				if type(name) == "string" then
+					local norm = ammoKey(name)
+					local kind = ammoNameKind(name)
+					if kind == "count" then
+						if type(value) == "table" and depth < 2 then
+							-- An ammo-named folder such as Ammo = { Value = 5, Max = 30 }.
+							rewriteTable(value, norm, depth + 1)
+						elseif type(value) == "number" or type(value) == "string" then
+							local family = outerFamily or norm
+							local newValue = rewriteLeaf(value, capFor(family, norm, value, caps))
+							if newValue ~= value then
+								tbl[name] = newValue
+							end
+						end
+					elseif AMMO_GENERIC_COUNT[norm] then
+						if outerFamily and (type(value) == "number" or type(value) == "string") then
+							local newValue = rewriteLeaf(value, capFor(outerFamily, norm, value, caps))
+							if newValue ~= value then
+								tbl[name] = newValue
+							end
+						elseif type(value) == "table" and depth < 2 then
+							rewriteTable(value, outerFamily, depth + 1)
+						end
+					elseif not AMMO_GENERIC_MAX[norm] and type(value) == "table" and depth < 2 then
+						rewriteTable(value, outerFamily, depth + 1)
+					end
+				elseif depth < 2 then
+					-- Array payloads: values are positional, matched like direct arguments.
+					if type(value) == "number" or type(value) == "string" then
+						local newValue = rewriteLeaf(value, nil)
+						if newValue ~= value then
+							tbl[name] = newValue
+						end
+					elseif type(value) == "table" then
+						rewriteTable(value, nil, depth + 1)
+					end
+				end
+			end
+		end
+
+		for index = 1, args.n do
+			local value = args[index]
+			if type(value) == "number" or type(value) == "string" then
+				local newValue = rewriteLeaf(value, nil)
+				if newValue ~= value then
+					args[index] = newValue
+				end
+			elseif type(value) == "table" then
+				rewriteTable(value, nil, 1)
+			end
+		end
+		if changed then
+			ammo.syncRewrites = ammo.syncRewrites + 1
+		end
+		return args, changed
+	end
+
+	local function installAmmoSync()
+		if ammo.syncInstalled then
+			return ammo.syncAvailable
+		end
+		ammo.syncInstalled = true
+		if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+			ammo.syncAvailable = false
+			return false
+		end
+		-- Raw copy of the game's namecall before the hook is placed: if an executor
+		-- installs the hook but returns no original function, calls still pass through.
+		local rawNamecall = nil
+		pcall(function()
+			local meta = getmetatable(game)
+			if type(meta) == "table" then
+				rawNamecall = rawget(meta, "__namecall")
+			end
+		end)
+		local original = nil
+		local function passThrough(self, method, ...)
+			if type(original) == "function" then
+				return original(self, ...)
+			end
+			if type(rawNamecall) == "function" then
+				return rawNamecall(self, ...)
+			end
+			if type(method) == "string" then
+				local ok, direct = pcall(function()
+					return self[method]
+				end)
+				if ok and type(direct) == "function" then
+					return direct(self, ...)
+				end
+			end
+			return nil
+		end
+		local wrapper = function(self, ...)
+			local method = getnamecallmethod()
+			if not ammo.syncActive then
+				return passThrough(self, method, ...)
+			end
+			if method ~= "FireServer" and method ~= "InvokeServer" then
+				return passThrough(self, method, ...)
+			end
+			-- A rewrite problem must never stop the remote call itself.
+			local ok, args, changed = pcall(ammoSyncRewrite, ...)
+			if ok and changed then
+				return passThrough(self, method, table.unpack(args, 1, args.n))
+			end
+			return passThrough(self, method, ...)
+		end
+		if type(newcclosure) == "function" then
+			local wrapOk, wrapped = pcall(newcclosure, wrapper)
+			if wrapOk and type(wrapped) == "function" then
+				wrapper = wrapped
+			end
+		end
+		local ok = pcall(function()
+			original = hookmetamethod(game, "__namecall", wrapper)
+		end)
+		ammo.syncAvailable = ok and type(original) == "function"
+		return ammo.syncAvailable
+	end
+
 	V2.refreshAmmoUi = function()
 		if not V2.ammoUi.status then
 			return
@@ -5634,6 +6083,20 @@ do
 		end
 		local on = state.infAmmo == true
 		setRow(V2.ammoUi.status, on and "On" or "Off", on)
+		local syncOn = on and state.infAmmoSync == true and ammo.syncAvailable == true
+		local syncText = "Off"
+		if on then
+			if state.infAmmoSync ~= true then
+				syncText = "Off"
+			elseif syncOn then
+				syncText = "On (" .. tostring(ammo.syncRewrites) .. " calls)"
+			else
+				syncText = "Not available"
+			end
+		end
+		if V2.ammoUi.sync then
+			setRow(V2.ammoUi.sync, syncText, syncOn)
+		end
 		setRow(V2.ammoUi.tool, on and ammo.equippedName or "None", on and ammo.equippedTool ~= nil)
 		setRow(V2.ammoUi.counters, on and (tostring(ammo.found) .. " found") or "0 found", on and ammo.found > 0)
 		setRow(V2.ammoUi.refills, on and tostring(ammo.refills) or "0", on and ammo.refills > 0)
@@ -5655,13 +6118,22 @@ do
 	V2.syncAmmo = function()
 		if state.infAmmo then
 			ammo.refills = 0
+			ammo.syncRewrites = 0
 			ammo.scanAccumulator = 2
 			ammo.checkAccumulator = 1
+			local syncWanted = state.infAmmoSync == true
+			if syncWanted then
+				installAmmoSync()
+			end
+			-- Turned off: syncActive goes false and every remote call passes through.
+			ammo.syncActive = syncWanted and ammo.syncAvailable == true
 			V2.updateAmmo(0)
 		else
 			ammo.entries = {}
 			ammo.found = 0
 			ammo.refills = 0
+			ammo.syncActive = false
+			ammo.syncRewrites = 0
 			ammo.equippedName = "None"
 			ammo.equippedTool = nil
 			ammo.backpack = nil
@@ -5670,6 +6142,15 @@ do
 			ammo.checkAccumulator = 0
 		end
 		V2.refreshAmmoUi()
+	end
+
+	-- Stop rewrites at once when the script is closed: the wrapper stays a pass-through.
+	V2.stopAmmo = function()
+		ammo.syncActive = false
+		ammo.entries = {}
+		ammo.found = 0
+		ammo.refills = 0
+		ammo.syncRewrites = 0
 	end
 end
 
@@ -5686,7 +6167,7 @@ refreshStatusUi = function()
 
 	local visualsOn = state.highlightsEnabled or state.nameTagsEnabled
 	local worldOn = V2.worldActive()
-	local anyOn = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled or state.infAmmo
+	local anyOn = state.espEnabled or state.tracersEnabled or visualsOn or worldOn or state.aimbotEnabled or state.triggerEnabled or state.infAmmo
 
 	if SHELL.status then
 		SHELL.status.Text = anyOn and "Status: Active" or "Status: Ready"
@@ -5785,6 +6266,13 @@ V2.activityText = function(key, value)
 		aimFov = "Aim FOV",
 		aimSmoothness = "Aim smoothness",
 		aimMaxDistance = "Aim range",
+		triggerEnabled = "Trigger bot",
+		triggerKey = "Trigger key",
+		triggerFov = "Trigger area",
+		triggerRange = "Trigger range",
+		triggerDelay = "Trigger delay",
+		triggerCooldown = "Trigger cooldown",
+		triggerLos = "Trigger line of sight",
 		tracersEnabled = "Tracers",
 		tracerStart = "Tracer start",
 		tracerThickness = "Tracer width",
@@ -5807,6 +6295,7 @@ V2.activityText = function(key, value)
 		worldFogStart = "World fog start",
 		worldFogEnd = "World fog end",
 		infAmmo = "Infinite ammo",
+		infAmmoSync = "Ammo server sync",
 		uiScale = "UI scale",
 		animations = "Animations",
 		theme = "Theme",
@@ -5830,6 +6319,15 @@ V2.activityText = function(key, value)
 		return "Aim smoothness: " .. tostring(value) .. "%"
 	elseif key == "aimMaxDistance" then
 		return "Aim range: " .. tostring(value) .. " studs"
+	elseif key == "triggerFov" then
+		return "Trigger area: " .. tostring(value) .. " px"
+	elseif key == "triggerRange" then
+		return "Trigger range: " .. tostring(value) .. " studs"
+	elseif key == "triggerDelay" or key == "triggerCooldown" then
+		return name .. ": " .. string.format("%.2f s", (tonumber(value) or 0) / 1000)
+	elseif key == "triggerKey" then
+		local triggerNames = { None = "Always", F = "F", G = "G", T = "T", LeftAlt = "Left Alt" }
+		return "Trigger key: " .. (triggerNames[value] or tostring(value))
 	elseif key == "aimKey" then
 		local aimNames = { Mouse2 = "Right Mouse", E = "E", Q = "Q", LeftAlt = "Left Alt" }
 		return "Aim key: " .. (aimNames[value] or tostring(value))
@@ -6130,6 +6628,15 @@ local function partInsideCharacter(part, character)
 	end
 	return node == character
 end
+-- True while the instance is in Workspace. A character moved into a lobby folder or
+-- storage (round intermission) or destroyed is not in the world any more.
+local function inWorkspace(instance)
+	local node = instance
+	while node ~= nil and node ~= Workspace do
+		node = node.Parent
+	end
+	return node == Workspace
+end
 -- The root part of a character. The HumanoidRootPart wins (or the Humanoid's own
 -- RootPart). PrimaryPart is used only when neither exists, and only while it is
 -- still under the character: a game can point PrimaryPart at a helper part, at a
@@ -6147,8 +6654,9 @@ local function characterRootPart(character, humanoid)
 	return nil
 end
 -- The point a character is measured from. A character that is still spawning can
--- be missing its root part and head for a moment, so fall back to any part and
--- then to the model pivot, which is there before the parts are.
+-- be missing its root part and head for a moment, so fall back to any BasePart.
+-- A model with no BasePart has no real position yet: there is no pivot guess,
+-- because a model pivot can still sit at the origin or at an old spawn point.
 local function characterAnchor(character, humanoid)
 	if not character then
 		return nil, nil
@@ -6167,12 +6675,6 @@ local function characterAnchor(character, humanoid)
 	end
 	if part then
 		return part, part.Position
-	end
-	local ok, pivot = pcall(function()
-		return character:GetPivot()
-	end)
-	if ok and pivot then
-		return nil, pivot.Position
 	end
 	return nil, nil
 end
@@ -6210,14 +6712,39 @@ local function characterInfo(character, humanoid, otherPlayer, entityId, name, i
 	return info
 end
 
+-- The current and former character model of each player. A round change can leave
+-- the old body in Workspace with a live Humanoid: that body is never an NPC bot.
+-- Weak keys: models and players can leave for good.
+local seenCharacters = setmetatable({}, { __mode = "k" })
+local formerCharacters = setmetatable({}, { __mode = "k" })
+local function noteCharacter(otherPlayer)
+	local current = otherPlayer.Character
+	local previous = seenCharacters[otherPlayer]
+	if previous ~= current then
+		seenCharacters[otherPlayer] = current
+		if previous ~= nil then
+			formerCharacters[previous] = true
+		end
+		if current ~= nil then
+			formerCharacters[current] = nil
+		end
+	end
+end
+
 function V2.playerInfo(otherPlayer, into)
+	noteCharacter(otherPlayer)
 	local character = otherPlayer.Character
+	-- A character moved out of Workspace (a lobby folder, storage) or destroyed is
+	-- not in the world: report no character, so no marker is built from its old parts.
+	if character ~= nil and not inWorkspace(character) then
+		character = nil
+	end
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	return characterInfo(character, humanoid, otherPlayer, otherPlayer.UserId, otherPlayer.DisplayName, into)
 end
 
 -- Bots: Models under Workspace that have their own Humanoid and are not player
--- characters. The list is rebuilt twice a second. Bot ids are negative, so they
+-- characters. The list is rebuilt once a second. Bot ids are negative, so they
 -- never collide with player UserIds or with the per-player tracer switches.
 local botList = {}
 local botIds = setmetatable({}, { __mode = "k" })
@@ -6235,16 +6762,48 @@ local function botEntityId(character)
 	return id
 end
 
-local function botName(character, humanoid)
-	local name = humanoid and humanoid.DisplayName
-	if type(name) == "string" and name ~= "" then
-		return name
+	local function botName(character, humanoid)
+		local name = humanoid and humanoid.DisplayName
+		if type(name) == "string" and name ~= "" then
+			return name
+		end
+		return character.Name
 	end
-	return character.Name
-end
+
+	-- True when the model is a real player's character (or the check failed): such a
+	-- model is never a bot, even if the bot list still holds it from an earlier scan.
+	local function ownedByPlayer(character)
+		local ok, owner = pcall(function()
+			return Players:GetPlayerFromCharacter(character)
+		end)
+		return not ok or owner ~= nil
+	end
+
+	-- The live Humanoid of a character. A reused rig can keep an old dead Humanoid
+	-- next to the new one: the first Humanoid found would then hide the character.
+	local function liveHumanoid(character, first)
+		if first ~= nil and first.Health > 0 then
+			return first
+		end
+		local pick = first
+		for _, child in ipairs(character:GetChildren()) do
+			if child:IsA("Humanoid") then
+				if child.Health > 0 then
+					return child
+				end
+				pick = pick or child
+			end
+		end
+		return pick
+	end
 
 refreshBotCharacters = function()
 	local found = {}
+	-- Note the current character of every player first, so a body left behind by a
+	-- respawn or a round change is already known as a former character below.
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		noteCharacter(otherPlayer)
+	end
 	-- First in, first out: the top levels of Workspace are always checked before
 	-- deep subtrees, so a map full of models cannot push a bot folder out of the scan.
 	local queue = { Workspace }
@@ -6261,7 +6820,7 @@ refreshBotCharacters = function()
 					-- A character rig has a root part or a head. Karts and seats also carry
 					-- a Humanoid, but they are not characters.
 					if (child:FindFirstChild("HumanoidRootPart") or child:FindFirstChild("Head"))
-						and not Players:GetPlayerFromCharacter(child) then
+						and not ownedByPlayer(child) and not formerCharacters[child] then
 						table.insert(found, { character = child, humanoid = humanoid })
 					end
 				else
@@ -6269,6 +6828,23 @@ refreshBotCharacters = function()
 				end
 			elseif child:IsA("Folder") or child:IsA("Actor") then
 				table.insert(queue, child)
+			end
+		end
+	end
+	-- Known bots that left Workspace (round intermission, lobby folder) stay on the
+	-- list for two more scans while their model exists, so they show again on the
+	-- first frame they are back in Workspace.
+	for _, bot in ipairs(botList) do
+		local character = bot.character
+		if not inWorkspace(character) and character.Parent ~= nil and not ownedByPlayer(character)
+			and not formerCharacters[character]
+			and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Head")) then
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			local away = (bot.awayScans or 0) + 1
+			if humanoid ~= nil and away <= 2 then
+				bot.awayScans = away
+				bot.humanoid = humanoid
+				table.insert(found, bot)
 			end
 		end
 	end
@@ -6285,7 +6861,7 @@ end
 -- list and the aimbot target list decide when the workspace is scanned for them.
 V2.botsNeeded = function()
 	return (state.espEnabled and state.espBots) or state.tracersEnabled or state.highlightsEnabled
-		or state.nameTagsEnabled or (state.aimbotEnabled and state.aimBots)
+		or state.nameTagsEnabled or (state.aimbotEnabled and state.aimBots) or state.triggerEnabled
 end
 
 local function otherPlayers()
@@ -6330,14 +6906,27 @@ local function otherEntities(includePlayers, includeBots)
 		local ownCharacter = player.Character
 		for _, bot in ipairs(botList) do
 			local character = bot.character
-			if character ~= ownCharacter and character.Parent ~= nil and bot.humanoid.Parent ~= nil then
-				local id = botEntityId(character)
-				local info = entityInfo[id]
-				if info == nil then
-					info = {}
-					entityInfo[id] = info
+			-- Check again on every pass: the list is up to one second old, and in that
+			-- time a model can become a real player's character, leave Workspace, or
+			-- get a reloaded rig with another Humanoid.
+			if character ~= ownCharacter and character.Parent ~= nil and inWorkspace(character)
+				and not ownedByPlayer(character) and not formerCharacters[character] then
+				local humanoid = bot.humanoid
+				if humanoid == nil or not partInsideCharacter(humanoid, character) then
+					humanoid = character:FindFirstChildOfClass("Humanoid")
 				end
-				table.insert(entityList, characterInfo(character, bot.humanoid, nil, id, botName(character, bot.humanoid), info))
+				if humanoid ~= nil and humanoid.Health <= 0 then
+					humanoid = liveHumanoid(character, humanoid)
+				end
+				if humanoid ~= nil then
+					local id = botEntityId(character)
+					local info = entityInfo[id]
+					if info == nil then
+						info = {}
+						entityInfo[id] = info
+					end
+					table.insert(entityList, characterInfo(character, humanoid, nil, id, botName(character, humanoid), info))
+				end
 			end
 		end
 	end
@@ -6891,6 +7480,8 @@ end
 local ESP_PARTS_REFRESH = 0.5
 local ESP_PARTS_RETRY = 0.25
 local ESP_PARTS_REBUILD_GAP = 0.15 -- seconds between two "no usable part" rebuilds
+local ESP_PARTS_WARM = 0.1 -- part refresh rate for a new or reloading rig
+local ESP_PARTS_WARM_TIME = 1.25 -- seconds the fast rate runs after a spawn or rig reset
 local ESP_PART_LIMIT = 48
 local ESP_PART_NODES = 300
 local ESP_SIGNS = { -1, 1 }
@@ -6925,12 +7516,18 @@ local function collectCharacterParts(character)
 end
 local function rebuildCharacterParts(entry, character, now)
 	local parts = collectCharacterParts(character)
+	local fresh = entry.partsChar ~= character or entry.parts == nil or #entry.parts == 0
 	entry.parts = parts
 	entry.partsChar = character
 	entry.partsAt = now
 	-- An empty list is retried after 0.25 s: the body can appear a moment later.
 	if #parts == 0 then
 		entry.partsAt = now - ESP_PARTS_REFRESH + ESP_PARTS_RETRY
+	end
+	if fresh then
+		-- New or reloading rig: look for new parts at a faster rate for a moment, so
+		-- limbs that arrive after the root part are inside the box right away.
+		entry.partsWarmUntil = now + ESP_PARTS_WARM_TIME
 	end
 	return parts
 end
@@ -6939,9 +7536,10 @@ end
 -- rig), so a stale list is never used to place the box.
 local function characterParts(entry, character, now)
 	local parts = entry.parts
+	local refresh = now < (entry.partsWarmUntil or -math.huge) and ESP_PARTS_WARM or ESP_PARTS_REFRESH
 	if entry.partsChar ~= character or parts == nil
 		or (parts[1] ~= nil and not partInsideCharacter(parts[1].part, character))
-		or now - entry.partsAt >= ESP_PARTS_REFRESH then
+		or now - entry.partsAt >= refresh then
 		parts = rebuildCharacterParts(entry, character, now)
 	end
 	return parts
@@ -6972,70 +7570,71 @@ local function characterScreenBounds(camera, character, humanoid, entry, anchorP
 		local parts = characterParts(entry, character, now)
 		for pass = 1, 2 do
 			used = 0
+			local detached = false
 			minWorldX, minWorldY, minWorldZ = math.huge, math.huge, math.huge
 			maxWorldX, maxWorldY, maxWorldZ = -math.huge, -math.huge, -math.huge
 			-- GetComponents returns the 12 CFrame numbers as plain numbers, so this loop
 			-- makes no Vector3 values at all.
 			for _, partInfo in ipairs(parts) do
-				local hx, hy, hz = partInfo.hx, partInfo.hy, partInfo.hz
-				if hx * 2 <= maxPartSize and hy * 2 <= maxPartSize and hz * 2 <= maxPartSize then
-					local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = partInfo.part.CFrame:GetComponents()
-					local dx, dy, dz = x - anchorX, y - anchorY, z - anchorZ
-					if dx * dx + dy * dy + dz * dz <= strayRangeSq then
-						used += 1
-						-- World-axis size of this part, valid for any part rotation.
-						local extentX = math.abs(r00) * hx + math.abs(r01) * hy + math.abs(r02) * hz
-						local extentY = math.abs(r10) * hx + math.abs(r11) * hy + math.abs(r12) * hz
-						local extentZ = math.abs(r20) * hx + math.abs(r21) * hy + math.abs(r22) * hz
-						minWorldX = math.min(minWorldX, x - extentX)
-						maxWorldX = math.max(maxWorldX, x + extentX)
-						minWorldY = math.min(minWorldY, y - extentY)
-						maxWorldY = math.max(maxWorldY, y + extentY)
-						minWorldZ = math.min(minWorldZ, z - extentZ)
-						maxWorldZ = math.max(maxWorldZ, z + extentZ)
+				local part = partInfo.part
+				local parent = part.Parent
+				-- A part that left the character (the game swapped or reloaded the rig) must
+				-- not place the box from its old CFrame: rebuild the list instead.
+				if parent == character or (parent ~= nil and partInsideCharacter(part, character)) then
+					local hx, hy, hz = partInfo.hx, partInfo.hy, partInfo.hz
+					if hx * 2 <= maxPartSize and hy * 2 <= maxPartSize and hz * 2 <= maxPartSize then
+						local x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = part.CFrame:GetComponents()
+						local dx, dy, dz = x - anchorX, y - anchorY, z - anchorZ
+						if dx * dx + dy * dy + dz * dz <= strayRangeSq then
+							used += 1
+							-- World-axis size of this part, valid for any part rotation.
+							local extentX = math.abs(r00) * hx + math.abs(r01) * hy + math.abs(r02) * hz
+							local extentY = math.abs(r10) * hx + math.abs(r11) * hy + math.abs(r12) * hz
+							local extentZ = math.abs(r20) * hx + math.abs(r21) * hy + math.abs(r22) * hz
+							minWorldX = math.min(minWorldX, x - extentX)
+							maxWorldX = math.max(maxWorldX, x + extentX)
+							minWorldY = math.min(minWorldY, y - extentY)
+							maxWorldY = math.max(maxWorldY, y + extentY)
+							minWorldZ = math.min(minWorldZ, z - extentZ)
+							maxWorldZ = math.max(maxWorldZ, z + extentZ)
+						end
 					end
+				else
+					detached = true
 				end
 			end
-			if used > 0 or pass == 2 then
+			if pass == 2 or (used > 0 and not detached) then
 				break
 			end
-			-- No usable part in the cached list: the body may have been rebuilt, or new
-			-- parts may have appeared. Rebuild once, but not more than a few times a
-			-- second, so a character with no usable parts stays cheap.
-			if #parts == 0 or now - entry.partsAt < ESP_PARTS_REBUILD_GAP then
-				break
+			if detached or #parts == 0 then
+				-- The rig changed under this character, or the first part just arrived:
+				-- rebuild at once so the box uses the new body on this same frame, and
+				-- watch for more new parts at the fast rate for a moment.
+				entry.partsWarmUntil = now + ESP_PARTS_WARM_TIME
+				parts = rebuildCharacterParts(entry, character, now)
+			else
+				-- No usable part in the cached list: the body may have been rebuilt, or new
+				-- parts may have appeared. Rebuild once, but not more than a few times a
+				-- second, so a character with no usable parts stays cheap.
+				if now - entry.partsAt < ESP_PARTS_REBUILD_GAP then
+					break
+				end
+				parts = rebuildCharacterParts(entry, character, now)
 			end
-			parts = rebuildCharacterParts(entry, character, now)
 		end
 	end
 
 	if used == 0 then
-		-- The character is here but its body parts are missing (still spawning or
-		-- streaming in, or streamed out). Keep the box where the body was last seen on
-		-- this character: a model without parts can report a pivot at the world origin
-		-- or at an old spawn point, and a box there is in the wrong place.
-		local centerX, centerY, centerZ = nil, nil, nil
-		local fallbackScale = scale
-		if entry.goodChar == character and entry.goodX ~= nil then
-			centerX, centerY, centerZ = entry.goodX, entry.goodY, entry.goodZ
-			fallbackScale = entry.goodScale or scale
-		elseif anchorPos then
-			centerX, centerY, centerZ = anchorX, anchorY, anchorZ
-		end
-		if centerX == nil then
+		-- The character is in the world but has no usable body part yet (its rig is
+		-- still loading, or the parts streamed out). Never hold the box at an old
+		-- position: use the live anchor part when there is one, and show nothing when
+		-- the character has no BasePart at all.
+		if anchorPos == nil then
 			return nil
 		end
-		minWorldX, maxWorldX = centerX - FALLBACK_HALF_WIDTH * fallbackScale, centerX + FALLBACK_HALF_WIDTH * fallbackScale
-		minWorldY, maxWorldY = centerY - FALLBACK_BELOW * fallbackScale, centerY + FALLBACK_ABOVE * fallbackScale
-		minWorldZ, maxWorldZ = centerZ - FALLBACK_HALF_WIDTH * fallbackScale, centerZ + FALLBACK_HALF_WIDTH * fallbackScale
-	else
-		-- Remember the last body-based anchor of this character for the fallback above.
-		if entry.goodChar ~= character or entry.goodX ~= anchorX or entry.goodY ~= anchorY
-			or entry.goodZ ~= anchorZ or entry.goodScale ~= scale then
-			entry.goodChar = character
-			entry.goodX, entry.goodY, entry.goodZ = anchorX, anchorY, anchorZ
-			entry.goodScale = scale
-		end
+		minWorldX, maxWorldX = anchorX - FALLBACK_HALF_WIDTH * scale, anchorX + FALLBACK_HALF_WIDTH * scale
+		minWorldY, maxWorldY = anchorY - FALLBACK_BELOW * scale, anchorY + FALLBACK_ABOVE * scale
+		minWorldZ, maxWorldZ = anchorZ - FALLBACK_HALF_WIDTH * scale, anchorZ + FALLBACK_HALF_WIDTH * scale
 	end
 
 	-- Same body box, same camera, same viewport and same field of view as last frame:
@@ -7243,6 +7842,22 @@ local function updateESP(dt)
 			entry = createEntry(info)
 		end
 		entry.seenFrame = frameId
+
+		-- A respawn or a round change gives the player another character model, or takes
+		-- the old one away. Drop every cached part, box number and effect of the old
+		-- character at once, so nothing from the old body can place the marker.
+		if entry.character ~= info.character then
+			if entry.character ~= nil then
+				destroyEntryEffects(entry)
+			end
+			entry.character = info.character
+			entry.parts = nil
+			entry.partsChar = nil
+			entry.partsAt = nil
+			entry.deadChar = nil
+			entry.boundsOk = false
+			entry.boundsMinX = nil
+		end
 
 		-- A spawning character can show up before its Humanoid does. A character with no
 		-- Humanoid is shown until that same character was seen dead, so a corpse model
@@ -7630,6 +8245,7 @@ do
 		keyWasDown = false,
 		keyName = nil,
 		toggleMode = nil,
+		lockId = nil,
 		status = "Off",
 		targetName = "--",
 		distance = "--",
@@ -7655,21 +8271,195 @@ do
 		return ok and down == true
 	end
 
-	local function aimSameTeam(otherPlayer)
-		if not otherPlayer or otherPlayer.Team == nil or player.Team == nil then
+	-- --- Target eligibility --------------------------------------------------
+	-- One rule for every aimbot and Trigger Bot target, checked again on every
+	-- frame and for the current lock:
+	--   * a bot target must be a live, non-player NPC: no real player character,
+	--     not the local character, not removed from Workspace;
+	--   * a player target must be a live other player on the active character;
+	--   * teammates are never picked while the team check is on. Team membership
+	--     comes from the Roblox Team object and from common team attributes and
+	--     values, so games with custom teams are covered too.
+	local TEAM_FIELDS = { "team", "teamid", "teamname", "teamnumber", "teamindex", "faction" }
+	local AIM_STICKY_BONUS = 0.75
+	local TRIGGER_STICKY = 1.25
+
+	local function teamFieldKey(name)
+		local key = string.lower(tostring(name))
+		key = string.gsub(key, "[%s_%-%.]", "")
+		for _, field in ipairs(TEAM_FIELDS) do
+			if key == field then
+				return field
+			end
+		end
+		return nil
+	end
+
+	local function addTeamTags(object, tags)
+		if not object then
+			return
+		end
+		local attrsOk, attrs = pcall(function()
+			return object:GetAttributes()
+		end)
+		if attrsOk and type(attrs) == "table" then
+			for name, value in pairs(attrs) do
+				local field = teamFieldKey(name)
+				if field and (type(value) == "string" or type(value) == "number") and tostring(value) ~= "" then
+					tags[field .. "=" .. string.lower(tostring(value))] = true
+				end
+			end
+		end
+		local kidsOk, kids = pcall(function()
+			return object:GetChildren()
+		end)
+		if kidsOk and type(kids) == "table" then
+			for _, child in ipairs(kids) do
+				local class = child.ClassName
+				if class == "StringValue" or class == "IntValue" or class == "NumberValue" or class == "ObjectValue" then
+					local field = teamFieldKey(child.Name)
+					if field then
+						local valueOk, value = pcall(function()
+							return child.Value
+						end)
+						if valueOk and value ~= nil then
+							if type(value) == "string" or type(value) == "number" then
+								tags[field .. "=" .. string.lower(tostring(value))] = true
+							elseif typeof(value) == "Instance" then
+								local nameOk, valueName = pcall(function()
+									return value.Name
+								end)
+								if nameOk and type(valueName) == "string" and valueName ~= "" then
+									tags[field .. "=" .. string.lower(valueName)] = true
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local function playerTeamTags(otherPlayer)
+		local tags = {}
+		if not otherPlayer then
+			return tags
+		end
+		local teamOk, team = pcall(function()
+			return otherPlayer.Team
+		end)
+		if teamOk and team ~= nil then
+			local nameOk, teamName = pcall(function()
+				return team.Name
+			end)
+			if nameOk and type(teamName) == "string" and teamName ~= "" then
+				tags["robloxteam=" .. string.lower(teamName)] = true
+			end
+		end
+		addTeamTags(otherPlayer, tags)
+		return tags
+	end
+
+	local function localTeamTags()
+		local tags = playerTeamTags(player)
+		if player.Character then
+			addTeamTags(player.Character, tags)
+			-- Match npcEligible: team tags on the Humanoid count for the local side too.
+			local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+			addTeamTags(humanoid, tags)
+		end
+		return tags
+	end
+
+	local function sameTeamTags(entityTags, localTags)
+		if localTags == nil or next(localTags) == nil or next(entityTags) == nil then
 			return false
 		end
-		return otherPlayer.Team == player.Team
+		for tag in pairs(entityTags) do
+			if localTags[tag] then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- A live NPC bot: not a real player's character, not the local character, not a
+	-- teammate when excludeTeam is on.
+	local function npcEligible(info, excludeTeam, localTags)
+		if not info or not info.alive or info.player ~= nil then
+			return false
+		end
+		local character = info.character
+		local humanoid = info.humanoid
+		if character == nil or humanoid == nil or character == player.Character then
+			return false
+		end
+		if character.Parent == nil or humanoid.Parent == nil or humanoid.Health <= 0 then
+			return false
+		end
+		-- The bot list is a snapshot: a model can become a real player character.
+		if ownedByPlayer(character) then
+			return false
+		end
+		if excludeTeam and localTags ~= nil and next(localTags) ~= nil then
+			local tags = {}
+			addTeamTags(character, tags)
+			addTeamTags(humanoid, tags)
+			if sameTeamTags(tags, localTags) then
+				return false
+			end
+		end
+		return true
+	end
+
+	local function playerEligible(info, localTags)
+		if not info or not info.alive or info.player == nil or info.player == player then
+			return false
+		end
+		local character = info.character
+		local humanoid = info.humanoid
+		if character == nil or humanoid == nil then
+			return false
+		end
+		if info.player.Character ~= character or character.Parent == nil or humanoid.Parent == nil then
+			return false
+		end
+		if humanoid.Health <= 0 then
+			return false
+		end
+		if state.aimTeamCheck and localTags ~= nil and sameTeamTags(playerTeamTags(info.player), localTags) then
+			return false
+		end
+		return true
+	end
+
+	local function aimEligible(info, localTags)
+		if info == nil then
+			return false
+		end
+		if info.player ~= nil then
+			return state.aimPlayers == true and playerEligible(info, localTags)
+		end
+		return state.aimBots == true and npcEligible(info, state.aimTeamCheck, localTags)
 	end
 
 	local function aimPartFor(info)
-		if not info.character then
+		local character = info and info.character
+		if not character then
 			return nil
 		end
-		if state.aimPart == "Head" then
-			return info.head or info.root
+		local head = info.head
+		if head ~= nil and (head.Parent == nil or not partInsideCharacter(head, character)) then
+			head = nil
 		end
-		return info.root or info.head
+		local root = info.root
+		if root ~= nil and (root.Parent == nil or not partInsideCharacter(root, character)) then
+			root = nil
+		end
+		if state.aimPart == "Head" then
+			return head or root
+		end
+		return root or head
 	end
 
 	local function aimWallBlocked(camera, part, otherCharacter)
@@ -7733,6 +8523,7 @@ do
 		probeStepY = 0,
 		missFrames = 0,
 		camPart = nil,
+		camHumanoid = nil,
 		camLook = nil,
 		camFactor = 0,
 		camBound = false,
@@ -7746,15 +8537,20 @@ do
 		steer.probeX, steer.probeY = nil, nil
 		steer.probeStepX, steer.probeStepY = 0, 0
 		steer.camPart = nil
+		steer.camHumanoid = nil
 		steer.camLook = nil
 		steer.camFactor = 0
 	end
 
 	local function aimCameraStep()
 		local part = steer.camPart
-		if not part or destroyed or not loaded or not state.aimbotEnabled or not aimState.held then
+		local humanoid = steer.camHumanoid
+		-- Stop at once when the target part leaves, the target dies or the lock ends.
+		if not part or part.Parent == nil or (humanoid ~= nil and (humanoid.Parent == nil or humanoid.Health <= 0))
+			or destroyed or not loaded or not state.aimbotEnabled or not aimState.held then
 			steer.camPart = nil
 			steer.camLook = nil
+			steer.camHumanoid = nil
 			return
 		end
 		if steer.camSeen ~= steer.camSeq then
@@ -7766,6 +8562,7 @@ do
 				-- updateAim stopped refreshing the lock: give the camera back to the game.
 				steer.camPart = nil
 				steer.camLook = nil
+				steer.camHumanoid = nil
 				return
 			end
 		end
@@ -7795,8 +8592,9 @@ do
 		end)
 	end
 
-	local function aimCameraOn(part, factor)
+	local function aimCameraOn(part, factor, humanoid)
 		steer.camPart = part
+		steer.camHumanoid = humanoid
 		steer.camFactor = factor
 		steer.camSeq = steer.camSeq + 1
 		if not steer.camBound then
@@ -7809,6 +8607,7 @@ do
 
 	V2.stopAimCamera = function()
 		steer.camPart = nil
+		steer.camHumanoid = nil
 		steer.camLook = nil
 		steer.camFactor = 0
 		if steer.camBound then
@@ -7827,15 +8626,16 @@ do
 		return ok and down == true
 	end
 
-	local function aimSteer(camera, part, factor, lookMode)
+	local function aimSteer(camera, part, factor, lookMode, humanoid)
 		if lookMode or not steer.mouseOk or type(mousemoverel) ~= "function" then
 			-- Turn the camera toward the target; the target then settles in the middle
 			-- of the screen, inside the FOV circle.
-			aimCameraOn(part, factor)
+			aimCameraOn(part, factor, humanoid)
 			return
 		end
 		steer.camPart = nil
 		steer.camLook = nil
+		steer.camHumanoid = nil
 		steer.camFactor = 0
 		-- Free pointer: move the real mouse toward the target. WorldToViewportPoint
 		-- matches GetMouseLocation(), which ignores the top bar inset.
@@ -7979,6 +8779,15 @@ do
 		tag.Visible = true
 	end
 
+	-- Center of the camera viewport: the aim circle and the Trigger Bot area use it.
+	local function viewportCenter(camera)
+		local cameraViewport = camera.ViewportSize
+		local guiViewport = screenGui.AbsoluteSize
+		local vpX = (cameraViewport and cameraViewport.X > 0) and cameraViewport.X or (guiViewport.X > 0 and guiViewport.X or 1280)
+		local vpY = (cameraViewport and cameraViewport.Y > 0) and cameraViewport.Y or (guiViewport.Y > 0 and guiViewport.Y or 720)
+		return vpX * 0.5, vpY * 0.5
+	end
+
 	V2.refreshAimUi = function()
 		local ui = V2.aimUi
 		if not ui then
@@ -8032,6 +8841,7 @@ do
 		if not state.aimbotEnabled then
 			aimState.held = false
 			aimState.keyWasDown = false
+			aimState.lockId = nil
 			clearAimHighlight()
 			resetAimSteer()
 			return
@@ -8044,6 +8854,7 @@ do
 			aimState.toggleMode = state.aimToggle
 			aimState.held = false
 			aimState.keyWasDown = down
+			aimState.lockId = nil
 		end
 		if state.aimToggle then
 			if down and not aimState.keyWasDown then
@@ -8056,6 +8867,7 @@ do
 
 		if not aimState.held then
 			aimState.status = "Ready"
+			aimState.lockId = nil
 			clearAimHighlight()
 			resetAimSteer()
 			return
@@ -8065,28 +8877,30 @@ do
 		local camera = Workspace.CurrentCamera
 		if not camera then
 			aimState.status = "No target"
+			aimState.lockId = nil
 			clearAimHighlight()
 			resetAimSteer()
 			return
 		end
 		-- WorldToViewportPoint uses the camera viewport, so the aim circle center is the
 		-- middle of camera.ViewportSize (the screen without the top bar).
-		local cameraViewport = camera.ViewportSize
-		local guiViewport = screenGui.AbsoluteSize
-		local vpX = (cameraViewport and cameraViewport.X > 0) and cameraViewport.X or (guiViewport.X > 0 and guiViewport.X or 1280)
-		local vpY = (cameraViewport and cameraViewport.Y > 0) and cameraViewport.Y or (guiViewport.Y > 0 and guiViewport.Y or 720)
-		local centerX, centerY = vpX * 0.5, vpY * 0.5
+		local centerX, centerY = viewportCenter(camera)
 		local cameraPos = camera.CFrame.Position
 		local fov = state.aimFov
 		local maxDistance = state.aimMaxDistance
 
+		-- The eligibility rule runs before every candidate is scored and before the
+		-- current lock is kept: a dead, removed, team-changed or player-owned target
+		-- is dropped on this same frame.
 		local priority = state.aimPriority
+		local teamTags = state.aimTeamCheck and localTeamTags() or nil
+		local lockId = aimState.lockId
 		local bestInfo, bestPart, bestScore, bestScreen = nil, nil, math.huge, math.huge
+		local lockInfo, lockPart, lockScore, lockScreen = nil, nil, math.huge, math.huge
 		for _, info in ipairs(otherEntities(state.aimPlayers, state.aimBots)) do
-			local usable = info.alive and info.character ~= nil and info.humanoid ~= nil
-			if usable and not (state.aimTeamCheck and aimSameTeam(info.player)) then
+			if aimEligible(info, teamTags) then
 				local part = aimPartFor(info)
-				if part then
+				if part ~= nil then
 					local distance = (part.Position - cameraPos).Magnitude
 					if distance > 0.01 and distance <= maxDistance then
 						local screenPoint = camera:WorldToViewportPoint(part.Position)
@@ -8094,7 +8908,7 @@ do
 							local dx = screenPoint.X - centerX
 							local dy = screenPoint.Y - centerY
 							local screenDistance = math.sqrt(dx * dx + dy * dy)
-							if screenDistance <= fov then
+							if screenDistance <= fov and (not state.aimWallCheck or not aimWallBlocked(camera, part, info.character)) then
 								-- Target Priority: Crosshair = closest to the crosshair, Distance = nearest
 								-- player in studs, Health = lowest health. Ties go to the crosshair.
 								local score = screenDistance
@@ -8105,8 +8919,11 @@ do
 								end
 								local better = score < bestScore - 1e-4
 									or (math.abs(score - bestScore) <= 1e-4 and screenDistance < bestScreen)
-								if better and (not state.aimWallCheck or not aimWallBlocked(camera, part, info.character)) then
+								if better then
 									bestInfo, bestPart, bestScore, bestScreen = info, part, score, screenDistance
+								end
+								if lockId ~= nil and info.id == lockId then
+									lockInfo, lockPart, lockScore, lockScreen = info, part, score, screenDistance
 								end
 							end
 						end
@@ -8115,12 +8932,20 @@ do
 			end
 		end
 
+		-- Keep the current target while it is still valid and close to the best one,
+		-- so the lock does not flip between two similar targets on every frame.
+		if lockInfo ~= nil and lockInfo ~= bestInfo and lockScore * AIM_STICKY_BONUS <= bestScore then
+			bestInfo, bestPart, bestScore, bestScreen = lockInfo, lockPart, lockScore, lockScreen
+		end
+
 		if not bestInfo or not bestPart then
+			aimState.lockId = nil
 			aimState.status = "No target"
 			clearAimHighlight()
 			resetAimSteer()
 			return
 		end
+		aimState.lockId = bestInfo.id
 
 		aimState.status = "Locked"
 		aimState.targetName = bestInfo.name
@@ -8130,13 +8955,268 @@ do
 		-- Steer first: the lock on the target must never depend on the drawing code below.
 		local factor = (100 - math.clamp(state.aimSmoothness, 0, 95)) / 100
 		local step = 1 - (1 - factor) ^ (math.max(dt, 0.001) * 60)
-		aimSteer(camera, bestPart, math.clamp(step, 0.02, 1), rightMouseLook())
+		aimSteer(camera, bestPart, math.clamp(step, 0.02, 1), rightMouseLook(), bestInfo.humanoid)
 
 		if state.aimHighlight then
 			showAimHighlight(camera, bestInfo)
 		else
 			clearAimHighlight()
 		end
+	end
+
+	-- --- Trigger Bot --------------------------------------------------------
+	-- A separate section for NPC training bots. It shares the eligibility rule
+	-- above but only accepts bots: never real players, never teammates. When an
+	-- eligible bot stays in the target area for the activation delay, XTRAA calls
+	-- Tool:Activate() on the equipped tool, then waits for the cooldown.
+	local TRIGGER_INPUT = {
+		F = { key = Enum.KeyCode.F, label = "F" },
+		G = { key = Enum.KeyCode.G, label = "G" },
+		T = { key = Enum.KeyCode.T, label = "T" },
+		LeftAlt = { key = Enum.KeyCode.LeftAlt, label = "Left Alt" },
+	}
+	local TRIGGER_STATUS_COLOR = {
+		Standby = "Muted", ["No tool"] = "Amber", Searching = "Ice",
+		Tracking = "Amber", Cooldown = "Subtext", Firing = "Green",
+	}
+	local triggerState = {
+		status = "Off",
+		armed = false,
+		clock = 0,
+		targetId = nil,
+		targetName = nil,
+		targetDistance = nil,
+		targetSince = nil,
+		lastFire = -math.huge,
+		shots = 0,
+	}
+
+	local function triggerKeyName()
+		if state.triggerKey == "None" then
+			return "always"
+		end
+		local input = TRIGGER_INPUT[state.triggerKey]
+		return input and input.label or tostring(state.triggerKey)
+	end
+
+	local function triggerKeyDown()
+		if state.triggerKey == "None" then
+			return true
+		end
+		local input = TRIGGER_INPUT[state.triggerKey]
+		if not input then
+			return false
+		end
+		local ok, down = pcall(function()
+			return UserInputService:IsKeyDown(input.key)
+		end)
+		return ok and down == true
+	end
+
+	local function triggerTool()
+		local character = player.Character
+		return character and character:FindFirstChildOfClass("Tool") or nil
+	end
+
+	local function triggerClearTarget()
+		triggerState.targetId = nil
+		triggerState.targetName = nil
+		triggerState.targetDistance = nil
+		triggerState.targetSince = nil
+	end
+
+	-- The pill at the top of the screen and the ring around the target area.
+	local function triggerIndicatorRefresh()
+		local indicator = V2.triggerIndicator
+		if not indicator then
+			return
+		end
+		local status = triggerState.status
+		local visible = state.triggerEnabled == true and status ~= "Off"
+		if indicator.Visible ~= visible then
+			indicator.Visible = visible
+		end
+		local circle = V2.triggerCircle
+		local circleOn = visible and triggerState.armed == true
+		if circle then
+			if circle.Visible ~= circleOn then
+				circle.Visible = circleOn
+			end
+			if circleOn then
+				local diameter = math.max(8, math.floor(state.triggerFov * 2 + 0.5))
+				if circle.Size.X.Offset ~= diameter then
+					circle.Size = UDim2.fromOffset(diameter, diameter)
+				end
+			end
+		end
+		if not visible then
+			return
+		end
+		local text
+		if status == "Standby" then
+			text = "Trigger: press " .. triggerKeyName()
+		else
+			text = "Trigger: " .. status
+		end
+		if V2.triggerIndicatorText.Text ~= text then
+			V2.triggerIndicatorText.Text = text
+		end
+		local palette = { Muted = P.Muted, Subtext = P.Subtext, Ice = P.Ice, Amber = P.Amber, Green = P.Green }
+		local color = palette[TRIGGER_STATUS_COLOR[status] or "Subtext"] or P.Subtext
+		if V2.triggerIndicatorDot.BackgroundColor3 ~= color then
+			V2.triggerIndicatorDot.BackgroundColor3 = color
+		end
+		if V2.triggerIndicatorStroke.Color ~= color then
+			V2.triggerIndicatorStroke.Color = color
+		end
+	end
+
+	V2.stopTrigger = function()
+		triggerState.status = "Off"
+		triggerState.armed = false
+		triggerState.clock = 0
+		triggerState.lastFire = -math.huge
+		triggerState.shots = 0
+		triggerClearTarget()
+		triggerIndicatorRefresh()
+	end
+
+	V2.refreshTriggerUi = function()
+		local ui = V2.triggerUi
+		if not ui or not ui.state then
+			return
+		end
+		local on = state.triggerEnabled == true
+		local status = on and triggerState.status or "Off"
+		local lit = on and triggerState.armed == true and triggerState.targetName ~= nil
+		local function setRow(entry, value, colorOn)
+			if entry.value.Text ~= value then
+				entry.value.Text = value
+			end
+			local color = colorOn and theme.AccentSoft or P.Subtext
+			if entry.value.TextColor3 ~= color then
+				entry.value.TextColor3 = color
+			end
+		end
+		setRow(ui.state, status, status == "Searching" or status == "Tracking" or status == "Cooldown" or status == "Firing")
+		setRow(ui.target, (lit and triggerState.targetName) or "--", lit)
+		setRow(ui.distance, (lit and triggerState.targetDistance) or "--", lit)
+		setRow(ui.shots, tostring(on and triggerState.shots or 0), on and triggerState.shots > 0)
+		triggerIndicatorRefresh()
+	end
+
+	V2.updateTrigger = function(dt)
+		dt = tonumber(dt) or 0
+		if dt < 0 then
+			dt = 0
+		end
+		if state.triggerEnabled ~= true then
+			if triggerState.status ~= "Off" then
+				triggerState.status = "Off"
+				triggerState.armed = false
+				triggerState.clock = 0
+				triggerState.lastFire = -math.huge
+				triggerState.shots = 0
+				triggerClearTarget()
+				triggerIndicatorRefresh()
+			end
+			return
+		end
+		triggerState.clock = triggerState.clock + dt
+		if not triggerKeyDown() then
+			triggerState.armed = false
+			triggerState.status = "Standby"
+			triggerClearTarget()
+			triggerIndicatorRefresh()
+			return
+		end
+		triggerState.armed = true
+
+		local tool = triggerTool()
+		if not tool then
+			triggerState.status = "No tool"
+			triggerClearTarget()
+			triggerIndicatorRefresh()
+			return
+		end
+		local camera = Workspace.CurrentCamera
+		if not camera then
+			triggerState.status = "Searching"
+			triggerClearTarget()
+			triggerIndicatorRefresh()
+			return
+		end
+
+		-- Closest eligible NPC bot to the crosshair inside the target area.
+		local centerX, centerY = viewportCenter(camera)
+		local cameraPos = camera.CFrame.Position
+		local area = state.triggerFov
+		local range = state.triggerRange
+		local localTags = localTeamTags()
+		local lockId = triggerState.targetId
+		local bestInfo, bestPart, bestScreen = nil, nil, math.huge
+		local lockInfo, lockPart, lockScreen = nil, nil, math.huge
+		for _, info in ipairs(otherEntities(false, true)) do
+			if npcEligible(info, true, localTags) then
+				local part = aimPartFor(info)
+				if part ~= nil then
+					local distance = (part.Position - cameraPos).Magnitude
+					if distance > 0.01 and distance <= range then
+						local screenPoint = camera:WorldToViewportPoint(part.Position)
+						if screenPoint.Z > 0 then
+							local dx = screenPoint.X - centerX
+							local dy = screenPoint.Y - centerY
+							local screenDistance = math.sqrt(dx * dx + dy * dy)
+							if screenDistance <= area and (not state.triggerLos or not aimWallBlocked(camera, part, info.character)) then
+								if screenDistance < bestScreen then
+									bestInfo, bestPart, bestScreen = info, part, screenDistance
+								end
+								if lockId ~= nil and info.id == lockId then
+									lockInfo, lockPart, lockScreen = info, part, screenDistance
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		-- Keep the current target while it stays valid and close to the best one.
+		if lockInfo ~= nil and lockInfo ~= bestInfo and lockScreen <= bestScreen * TRIGGER_STICKY then
+			bestInfo, bestPart, bestScreen = lockInfo, lockPart, lockScreen
+		end
+		if not bestInfo then
+			triggerState.status = "Searching"
+			triggerClearTarget()
+			triggerIndicatorRefresh()
+			return
+		end
+
+		if triggerState.targetId ~= bestInfo.id then
+			triggerState.targetId = bestInfo.id
+			triggerState.targetSince = triggerState.clock
+		end
+		triggerState.targetName = bestInfo.name
+		triggerState.targetDistance = formatDistance((bestPart.Position - cameraPos).Magnitude)
+		local held = triggerState.targetSince and (triggerState.clock - triggerState.targetSince) or 0
+		local delay = math.max(0, state.triggerDelay) / 1000
+		local cooldown = math.max(0, state.triggerCooldown) / 1000
+		if held + 1e-6 >= delay and triggerState.clock - triggerState.lastFire + 1e-6 >= cooldown then
+			local fired = pcall(function()
+				tool:Activate()
+			end)
+			if fired then
+				triggerState.lastFire = triggerState.clock
+				triggerState.shots = triggerState.shots + 1
+				triggerState.status = "Firing"
+			else
+				triggerState.status = "Tracking"
+			end
+		elseif held + 1e-6 < delay then
+			triggerState.status = "Tracking"
+		else
+			triggerState.status = "Cooldown"
+		end
+		triggerIndicatorRefresh()
 	end
 end
 
@@ -8889,7 +9969,7 @@ setState = function(key, value, options)
 		or key == "worldFogStart" or key == "worldFogEnd" then
 		V2.applyWorld()
 		V2.refreshWorldUi()
-	elseif key == "infAmmo" then
+	elseif key == "infAmmo" or key == "infAmmoSync" then
 		V2.syncAmmo()
 	elseif key == "animations" or key == "startMinimized" or key == "welcomeToast" then
 		-- Preferences only: animate(), startup and finishLoading read these when needed.
@@ -8897,6 +9977,10 @@ setState = function(key, value, options)
 	if string.sub(key, 1, 3) == "aim" and V2.refreshAimUi then
 		-- Aimbot values are read every frame; refresh the status card at once too.
 		V2.refreshAimUi()
+	end
+	if string.sub(key, 1, 7) == "trigger" and V2.refreshTriggerUi then
+		-- Trigger Bot values are read every frame too; keep its status card current.
+		V2.refreshTriggerUi()
 	end
 
 	if not options.silent then
@@ -9064,6 +10148,8 @@ destroy = function()
 	pcall(V2.finishMiniDrag)
 	pcall(V2.clearAimHighlight)
 	pcall(V2.stopAimCamera)
+	pcall(V2.stopTrigger)
+	pcall(V2.stopAmmo)
 	pcall(V2.stopWatching, true)
 	pcall(V2.restoreWorld)
 
@@ -9380,11 +10466,31 @@ local function onRender(dt)
 			pcall(warn, "[XTRAA] Render loop error: " .. message)
 		end
 	end
-	V2.updateAim(dt)
+	-- An aim error must never stop Trigger Bot or the ammo refill below.
+	local aimOk, aimProblem = pcall(V2.updateAim, dt)
+	if not aimOk then
+		local message = "Aim: " .. tostring(aimProblem)
+		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+			renderErrorSeen[message] = true
+			renderErrorCount = renderErrorCount + 1
+			pcall(warn, "[XTRAA] Render loop error: " .. message)
+		end
+	end
+	-- A Trigger Bot error must never stop the ammo refill or the UI updates below.
+	local triggerOk, triggerProblem = pcall(V2.updateTrigger, dt)
+	if not triggerOk then
+		local message = "Trigger: " .. tostring(triggerProblem)
+		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+			renderErrorSeen[message] = true
+			renderErrorCount = renderErrorCount + 1
+			pcall(warn, "[XTRAA] Render loop error: " .. message)
+		end
+	end
 	V2.acc.aimUi = V2.acc.aimUi + dt
 	if V2.acc.aimUi >= 0.2 then
 		V2.acc.aimUi = V2.acc.aimUi - 0.2
 		V2.refreshAimUi()
+		V2.refreshTriggerUi()
 	end
 	V2.acc.game = V2.acc.game + dt
 	if V2.acc.game >= 0.5 then
