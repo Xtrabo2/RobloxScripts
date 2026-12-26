@@ -18,17 +18,24 @@
 	Controls:
 	  Drag the header .... move the window
 	  Right Shift ........ show or hide the XTRAA window (visuals keep running)
+	                       Change it, and add keys for pages, in Keybinds.
 	  - .................. collapse the window into the small floating bar
 	  Click the floating bar ... restore the full window (drag it to move)
 	  Square button ...... maximize to fill the screen, or restore the window
 	  x .................. close XTRAA, stop every visual and restore lighting
 	  What's New button .. open the Update History window (every release, newest first)
 
-	Twelve tabs in five collapsible sidebar groups: MAIN (Overview, Games), COMBAT
-	(Aimbot & ESP, Trigger Bot), VISUALS (Tracers, Visuals, Players, World), UTILITIES
-	(Misc, Extras) and OTHER (Interface, Settings). Aimbot and ESP share one page.
-	Everything is client-side: ESP, tracers, highlights, name tags, aimbot, trigger
-	bot, player inspector, infinite ammo and world tweaks run only on your screen.
+	Seventeen tabs in five collapsible sidebar groups: MAIN (Overview, Games), COMBAT
+	(Aimbot & ESP, Trigger Bot), VISUALS (Tracers, Visuals, Hitbox, Players, World),
+	UTILITIES (Misc, Extras) and OTHER (Interface, Settings, Notifications, Config
+	Manager, Keybinds, Error Logs). Aimbot and ESP share one page.
+	Notifications pop up bottom-right and keep a history. Config Manager stores named
+	setups in XTRAA_Configs.cfg. Keybinds changes the window shortcuts and adds a key
+	for every page. Error Logs lists errors and warnings in plain words. Hitbox edits
+	player hitboxes only through the server script XTRAA_Hitbox.server.luau in your
+	own experience; the client only draws the outlines and the live preview.
+	Everything else is client-side: ESP, tracers, highlights, name tags, aimbot,
+	trigger bot, player inspector, infinite ammo and world tweaks run only on your screen.
 
 	Console API: getgenv().XTRAA (or _G.XTRAA)
 	  :IsLoaded() :Show() :Hide() :ToggleVisible() :SelectTab("aimbotesp")
@@ -39,12 +46,33 @@
 	  :CopyConfig() :Save() :Reset() :Destroy()
 ]]
 
+-- Early issue feed: errors and warnings recorded before the Error Log module starts.
+-- V2.errorLog takes these entries over and becomes the live sink.
+local ISSUE_BOOT = { entries = {}, sink = nil }
+
+local function recordIssue(level, category, title, detail, hint)
+	local issue = { level = level, category = category, title = title, detail = detail, hint = hint }
+	local sink = ISSUE_BOOT.sink
+	if sink then
+		pcall(sink, issue)
+		return
+	end
+	pcall(function()
+		table.insert(ISSUE_BOOT.entries, issue)
+		if #ISSUE_BOOT.entries > 40 then
+			table.remove(ISSUE_BOOT.entries, 1)
+		end
+	end)
+end
+
 -- ============================================================================
 -- Error guard: if anything fails, show the reason on screen and in the console
 -- instead of stopping without a message.
 -- ============================================================================
 local function xtraaErrorScreen(message)
 	local text = tostring(message or "Unknown error")
+	pcall(recordIssue, "error", "Startup", "XTRAA stopped because of an error", text,
+		"The script hit a problem it could not recover from. Run XTRAA again; if this repeats, copy the error text from the console for the developer.")
 	pcall(function()
 		warn("[XTRAA] " .. text)
 	end)
@@ -362,6 +390,32 @@ local SWATCHES = {
 	{ Name = "Rose", Hex = "FB7185" },
 }
 
+-- Hitbox Editor presets and defaults (shared by the page, setState and the server sync).
+local HITBOX_PRESETS = {
+	{ id = "Default", width = 4, height = 6, depth = 2 },
+	{ id = "Small", width = 2.5, height = 4, depth = 1.5 },
+	{ id = "Medium", width = 5, height = 7, depth = 3 },
+	{ id = "Large", width = 7, height = 10, depth = 4 },
+}
+local HITBOX_PRESET_IDS = { "Default", "Small", "Medium", "Large", "Custom" }
+local HITBOX_LIMITS = { min = 1, max = 16, step = 0.5 }
+-- Saved Hitbox Editor preferences. "Custom" is only a marker: it never overwrites sizes.
+local HITBOX_DEFAULTS = {
+	hitboxVisual = true,
+	hitboxWidth = 4,
+	hitboxHeight = 6,
+	hitboxDepth = 2,
+	hitboxPreset = "Default",
+	hitboxColor = "E23A4E",
+	hitboxTransparency = 60,
+	hitboxOutline = true,
+	hitboxOutlineColor = "D7E3F0",
+	hitboxOutlineWidth = 2,
+	hitboxShowNames = true,
+	hitboxShowOriginal = true,
+	hitboxShowAdjusted = true,
+}
+
 local THEMES = {
 	Christmas = { Name = "Christmas", Desc = "Crimson + Icy Blue", Accent = "E23A4E", Accent2 = "7DD3FC" },
 	Evergreen = { Name = "Evergreen", Desc = "Pine + Gold", Accent = "2FB57C", Accent2 = "F2C464" },
@@ -563,6 +617,21 @@ local function defaultState()
 		startMinimized = false,
 		welcomeToast = true,
 		navCollapsed = "",             -- folded sidebar categories, e.g. "COMBAT,VISUALS"
+		binds = { open = "RightShift" }, -- keyboard shortcuts (Keybinds page); open toggles the window
+		-- Hitbox Editor (saved preferences; the server script owns what is applied)
+		hitboxVisual = true,          -- draw the hitbox overlay on screen
+		hitboxWidth = 4,              -- studs (1..16, step 0.5)
+		hitboxHeight = 6,             -- studs (1..16, step 0.5)
+		hitboxDepth = 2,              -- studs (1..16, step 0.5)
+		hitboxPreset = "Default",     -- "Default" | "Small" | "Medium" | "Large" | "Custom"
+		hitboxColor = "E23A4E",       -- adjusted hitbox fill and edges
+		hitboxTransparency = 60,      -- fill transparency percent 0..90
+		hitboxOutline = true,         -- outline around the adjusted hitbox
+		hitboxOutlineColor = "D7E3F0",
+		hitboxOutlineWidth = 2,       -- outline thickness in pixels 1..4
+		hitboxShowNames = true,       -- player names next to the boxes
+		hitboxShowOriginal = true,    -- original character boundaries
+		hitboxShowAdjusted = true,    -- adjusted hitbox boundaries
 		-- Sound effects (optional interface sounds)
 		soundEnabled = true,          -- master switch for all interface sounds
 		soundVolume = 60,             -- percent 0..100
@@ -603,6 +672,10 @@ local SAVE_KEYS = {
 	"soundEnabled", "soundVolume", "sound_click", "sound_tab", "sound_toggleOn", "sound_toggleOff",
 	"sound_dropdown", "sound_menuOpen", "sound_menuClose", "sound_window",
 	"sound_notify", "sound_save", "sound_error", "sound_startup", "sound_reveal", "sound_complete",
+	"binds",
+	"hitboxVisual", "hitboxWidth", "hitboxHeight", "hitboxDepth", "hitboxPreset", "hitboxColor",
+	"hitboxTransparency", "hitboxOutline", "hitboxOutlineColor", "hitboxOutlineWidth",
+	"hitboxShowNames", "hitboxShowOriginal", "hitboxShowAdjusted",
 }
 
 local BOOL_KEYS = {}
@@ -618,6 +691,7 @@ for _, key in ipairs({
 	"soundEnabled", "sound_click", "sound_tab", "sound_toggleOn", "sound_toggleOff",
 	"sound_dropdown", "sound_menuOpen", "sound_menuClose", "sound_window",
 	"sound_notify", "sound_save", "sound_error", "sound_startup", "sound_reveal", "sound_complete",
+	"hitboxVisual", "hitboxOutline", "hitboxShowNames", "hitboxShowOriginal", "hitboxShowAdjusted",
 }) do
 	BOOL_KEYS[key] = true
 end
@@ -646,9 +720,15 @@ local RANGE_KEYS = {
 	moveWalkSpeed = { 8, 200 },
 	moveJumpPower = { 50, 300 },
 	soundVolume = { 0, 100 },
+	-- A third number is the rounding step (hitbox sizes move in 0.5 stud steps).
+	hitboxWidth = { 1, 16, 0.5 },
+	hitboxHeight = { 1, 16, 0.5 },
+	hitboxDepth = { 1, 16, 0.5 },
+	hitboxTransparency = { 0, 90 },
+	hitboxOutlineWidth = { 1, 4 },
 }
 
-local COLOR_KEYS = { espColor = true, tracerColor = true, highlightColor = true }
+local COLOR_KEYS = { espColor = true, tracerColor = true, highlightColor = true, hitboxColor = true, hitboxOutlineColor = true }
 
 local ENUM_KEYS = {
 	boxStyle = { "Full", "Corners", "None" },
@@ -657,6 +737,7 @@ local ENUM_KEYS = {
 	aimPriority = { "Crosshair", "Distance", "Health" },
 	triggerKey = { "None", "F", "G", "T", "LeftAlt" },
 	tracerStart = { "Center", "Bottom", "BottomLeft" },
+	hitboxPreset = HITBOX_PRESET_IDS,
 	theme = THEME_ORDER,
 }
 
@@ -666,7 +747,23 @@ local function serializeState()
 	local lines = { "xtraa=" .. CONFIG.Version }
 	for _, key in ipairs(SAVE_KEYS) do
 		local value = state[key]
-		if type(value) == "table" then
+		if key == "binds" then
+			-- Shortcuts: "action:Key,action:Key" (actions sorted, empty shortcuts left out).
+			local actionIds = {}
+			if type(value) == "table" then
+				for actionId, keyName in pairs(value) do
+					if type(actionId) == "string" and type(keyName) == "string" and keyName ~= "" then
+						table.insert(actionIds, actionId)
+					end
+				end
+			end
+			table.sort(actionIds)
+			local pairsOut = {}
+			for _, actionId in ipairs(actionIds) do
+				table.insert(pairsOut, actionId .. ":" .. value[actionId])
+			end
+			table.insert(lines, "binds=" .. table.concat(pairsOut, ","))
+		elseif type(value) == "table" then
 			local ids = {}
 			for id, off in pairs(value) do
 				if off then
@@ -714,7 +811,8 @@ local function parseState(text)
 				local number = tonumber(value)
 				if number then
 					local bounds = RANGE_KEYS[key]
-					result[key] = math.clamp(math.floor(number + 0.5), bounds[1], bounds[2])
+					local step = bounds[3] or 1
+					result[key] = math.clamp(math.floor(number / step + 0.5) * step, bounds[1], bounds[2])
 				end
 			elseif COLOR_KEYS[key] then
 				local upper = string.upper(value)
@@ -739,6 +837,15 @@ local function parseState(text)
 					end
 				end
 				result.navCollapsed = table.concat(kept, ",")
+			elseif key == "binds" then
+				-- A binds line replaces the defaults, so clearing every shortcut stays cleared.
+				local parsed = {}
+				for actionId, keyName in string.gmatch(value, "([%w_]+):([%w_]+)") do
+					if #actionId <= 32 and #keyName <= 24 and parsed[actionId] == nil then
+						parsed[actionId] = keyName
+					end
+				end
+				result.binds = parsed
 			end
 		end
 	end
@@ -822,6 +929,7 @@ local function new(className, parent, properties)
 				if not propertyWarnings[warnKey] then
 					propertyWarnings[warnKey] = true
 					pcall(warn, "[XTRAA] Skipped unsupported property " .. warnKey .. ": " .. tostring(problem))
+					recordIssue("warning", "Interface", "A window control setting was skipped", warnKey .. ": " .. tostring(problem), "Your executor does not support this control property. The rest of the window keeps working.")
 				end
 			end
 		end
@@ -961,6 +1069,174 @@ local function hexColor(hex)
 	V2.hexColors[hex] = color
 	return color
 end
+
+-- ============================================================================
+-- Error log: errors and warnings in plain language (the Error Logs page reads this)
+-- ============================================================================
+V2.errorLog = (function()
+	local entries = {}
+	local MAX_ENTRIES = 80
+	local nextId = 0
+	local listeners = {}
+	local log = { entries = entries, max = MAX_ENTRIES }
+
+	local function dateText(format)
+		local ok, value = pcall(function()
+			return os.date(format)
+		end)
+		if ok and type(value) == "string" and value ~= "" then
+			return value
+		end
+		return nil
+	end
+
+	local function nowSeconds()
+		local ok, value = pcall(function()
+			return os.time()
+		end)
+		if ok and type(value) == "number" then
+			return value
+		end
+		return 0
+	end
+
+	local function changed()
+		for _, fn in ipairs(listeners) do
+			pcall(fn)
+		end
+	end
+
+	-- add(issue) takes { level, category, title, detail, hint }. The newest entry sits at
+	-- index 1. The same message repeated right after the last entry bumps a counter.
+	function log.add(issue)
+		if type(issue) ~= "table" then
+			return nil
+		end
+		local level = issue.level == "warning" and "warning" or "error"
+		local entry = {
+			level = level,
+			category = tostring(issue.category or "General"),
+			title = tostring(issue.title or "Something went wrong"),
+			detail = issue.detail ~= nil and tostring(issue.detail) or "",
+			hint = issue.hint ~= nil and tostring(issue.hint) or "",
+			at = nowSeconds(),
+			stamp = dateText("%H:%M:%S") or "--:--:--",
+			date = dateText("%Y-%m-%d %H:%M:%S") or "--",
+			count = 1,
+		}
+		local previous = entries[1]
+		if previous and previous.level == entry.level and previous.category == entry.category
+			and previous.title == entry.title and previous.detail == entry.detail then
+			previous.count = previous.count + 1
+			previous.stamp = entry.stamp
+			previous.date = entry.date
+			previous.at = entry.at
+			changed()
+			return previous
+		end
+		nextId = nextId + 1
+		entry.id = nextId
+		table.insert(entries, 1, entry)
+		while #entries > MAX_ENTRIES do
+			table.remove(entries)
+		end
+		changed()
+		return entry
+	end
+
+	function log.clear()
+		if #entries == 0 then
+			return
+		end
+		for index = #entries, 1, -1 do
+			entries[index] = nil
+		end
+		changed()
+	end
+
+	function log.subscribe(fn)
+		if type(fn) == "function" then
+			table.insert(listeners, fn)
+		end
+	end
+
+	function log.entryText(entry)
+		local lines = {
+			"[" .. tostring(entry.date) .. "] " .. string.upper(entry.level) .. "  " .. tostring(entry.category) .. "  -  " .. tostring(entry.title),
+		}
+		if entry.count and entry.count > 1 then
+			table.insert(lines, "  Seen: " .. tostring(entry.count) .. " times")
+		end
+		if entry.detail ~= "" then
+			table.insert(lines, "  Details: " .. tostring(entry.detail))
+		end
+		if entry.hint ~= "" then
+			table.insert(lines, "  What it means: " .. tostring(entry.hint))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	function log.reportText(list)
+		local source = list or entries
+		local errors, warnings = 0, 0
+		for _, entry in ipairs(source) do
+			if entry.level == "warning" then
+				warnings = warnings + 1
+			else
+				errors = errors + 1
+			end
+		end
+		local lines = {
+			CONFIG.Name .. " " .. CONFIG.Tag .. " v" .. CONFIG.Version .. " - Error Log",
+			"Saved: " .. (dateText("%Y-%m-%d %H:%M:%S") or "--"),
+			tostring(#source) .. " entries: " .. tostring(errors) .. " errors, " .. tostring(warnings) .. " warnings",
+			"",
+		}
+		-- Oldest first, so the report reads in time order.
+		for index = #source, 1, -1 do
+			local entry = source[index]
+			table.insert(lines, log.entryText(entry))
+			table.insert(lines, "")
+		end
+		return table.concat(lines, "\n")
+	end
+
+	function log.counts()
+		local errors, warnings = 0, 0
+		for _, entry in ipairs(entries) do
+			if entry.level == "warning" then
+				warnings = warnings + 1
+			else
+				errors = errors + 1
+			end
+		end
+		return errors, warnings
+	end
+
+	-- Export: write XTRAA_ErrorLog.txt (when file access exists) and copy the report.
+	function log.export()
+		local text = log.reportText()
+		local fileName = "XTRAA_ErrorLog.txt"
+		local wrote = false
+		if type(writefile) == "function" then
+			wrote = pcall(writefile, fileName, text) and true or false
+		end
+		local copied = false
+		if type(setclipboard) == "function" then
+			copied = pcall(setclipboard, text) and true or false
+		end
+		return wrote, copied, fileName
+	end
+
+	-- Take over the early feed: anything logged before V2 existed lands here now.
+	ISSUE_BOOT.sink = log.add
+	for _, item in ipairs(ISSUE_BOOT.entries) do
+		log.add(item)
+	end
+	ISSUE_BOOT.entries = {}
+
+	return log
+end)()
 
 -- ============================================================================
 -- Theme system
@@ -1260,6 +1536,15 @@ local espLayer = new("Frame", screenGui, {
 	Size = UDim2.fromScale(1, 1),
 	Active = false,
 })
+-- Hitbox Editor overlay: original and adjusted boundaries, drawn under the window.
+V2.hitboxLayer = new("Frame", screenGui, {
+	Name = "HitboxLayer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false,
+})
 -- Aimbot FOV circle: a ring centered on the viewport, drawn under the XTRAA window.
 V2.aimLayer = new("Frame", screenGui, {
 	Name = "AimLayer",
@@ -1536,87 +1821,6 @@ V2.sounds = (function()
 end)()
 
 -- ============================================================================
--- Toast notification
--- ============================================================================
-local toast = frame(screenGui, "Toast", 0, 0, 340, 44, P.Toast, 22)
-toast.AnchorPoint = Vector2.new(0.5, 1)
-toast.Position = UDim2.new(0.5, 0, 1, -22)
-toast.Visible = false
-toast.BackgroundTransparency = 1
--- Sibling ZIndex behaviour draws later siblings on top, so the toast needs a higher ZIndex than appHolder.
-toast.ZIndex = 50
-local toastStroke = addStroke(toast, P.Border, 1)
-local toastDot = frame(toast, "Dot", 16, 18, 8, 8, theme.Accent2, 4, 1)
-local toastText = label(toast, "Text", "", 32, 0, 292, 44, 12, P.Text, true)
-toastText.TextTransparency = 1
-toastText.TextTruncate = Enum.TextTruncate.AtEnd
-
-local toastToken = 0
-local toastShown = false
-
-local function setToastVisual(visible, duration, direction)
-	local easing = direction or Enum.EasingDirection.Out
-	animate(toast, duration, {
-		Position = UDim2.new(0.5, 0, 1, visible and -24 or -10),
-		BackgroundTransparency = visible and 0.03 or 1,
-	}, Enum.EasingStyle.Quad, easing)
-	animate(toastStroke, duration, { Transparency = visible and 0.86 or 1 }, Enum.EasingStyle.Quad, easing)
-	animate(toastText, duration, { TextTransparency = visible and 0 or 1 }, Enum.EasingStyle.Quad, easing)
-	animate(toastDot, duration, { BackgroundTransparency = visible and 0 or 1 }, Enum.EasingStyle.Quad, easing)
-end
-
-local function notify(message, accentColor, soundKey)
-	if destroyed then
-		return
-	end
-	toastToken = toastToken + 1
-	local token = toastToken
-	if soundKey ~= false and V2.sounds then
-		local resolved = soundKey
-		if resolved == nil then
-			local isError = false
-			if accentColor ~= nil and (type(accentColor) == "userdata" or type(accentColor) == "table") and accentColor.R ~= nil then
-				isError = accentColor.R == P.Red.R and accentColor.G == P.Red.G and accentColor.B == P.Red.B
-			end
-			resolved = isError and "error" or "notify"
-		end
-		V2.sounds.play(resolved)
-	end
-	local text = message
-	if text == nil or text == "" then
-		text = CONFIG.Name
-	end
-	local messageText = tostring(text)
-	local toastWidth = math.clamp(math.ceil(#messageText * 7.2) + 54, 220, 680)
-	toast.Size = UDim2.fromOffset(toastWidth, 44)
-	toastText.Size = UDim2.fromOffset(toastWidth - 48, 44)
-	toastText.Text = messageText
-	toastDot.BackgroundColor3 = typeof(accentColor) == "Color3" and accentColor or theme.Accent2
-
-	local wasShown = toastShown
-	toastShown = true
-	toast.Visible = true
-	if not wasShown then
-		setToastVisual(false, 0)
-	end
-	setToastVisual(true, 0.2)
-
-	task.delay(2.2, function()
-		if token ~= toastToken or destroyed then
-			return
-		end
-		setToastVisual(false, 0.22, Enum.EasingDirection.In)
-		task.delay(0.24, function()
-			if token ~= toastToken or destroyed then
-				return
-			end
-			toast.Visible = false
-			toastShown = false
-		end)
-	end)
-end
-
--- ============================================================================
 -- Frame-built icons (no image assets)
 -- ============================================================================
 local function makeIcon(parent, kind, x, y, size, color, name)
@@ -1848,6 +2052,39 @@ local function makeIcon(parent, kind, x, y, size, color, name)
 		addPart(s * 0.06, s * 0.38, s * 0.22, s * 0.24, s * 0.04)
 		addRotated(s * 0.4, s * 0.5, s * 0.36, s * 0.36, 45, s * 0.05)
 		addRing(s * 0.58, s * 0.26, s * 0.36, s * 0.48, s * 0.18, math.max(1.4, s * 0.08))
+	elseif kind == "arrowRight" then
+		local shaft = math.max(1.4, s * 0.14)
+		addPart(s * 0.12, s * 0.5 - shaft * 0.5, s * 0.64, shaft, shaft * 0.5)
+		addRotated(s * 0.66, s * 0.31, s * 0.36, shaft, 45, shaft * 0.5)
+		addRotated(s * 0.66, s * 0.69, s * 0.36, shaft, -45, shaft * 0.5)
+	elseif kind == "bell" then
+		addPart(s * 0.2, s * 0.2, s * 0.6, s * 0.5, s * 0.14)
+		addPart(s * 0.42, s * 0.08, s * 0.16, s * 0.16, s * 0.08)
+		addPart(s * 0.1, s * 0.68, s * 0.8, s * 0.12, s * 0.06)
+		addPart(s * 0.4, s * 0.84, s * 0.2, s * 0.14, s * 0.07)
+	elseif kind == "alert" then
+		addRing(0, 0, s, s, s / 2, 1.8)
+		addPart(s * 0.43, s * 0.2, s * 0.14, s * 0.38, s * 0.07)
+		addPart(s * 0.4, s * 0.64, s * 0.2, s * 0.2, s * 0.1)
+	elseif kind == "check" then
+		addRing(0, 0, s, s, s / 2, 1.8)
+		addRotated(s * 0.36, s * 0.53, s * 0.2, s * 0.36, -40, s * 0.05)
+		addRotated(s * 0.62, s * 0.46, s * 0.2, s * 0.5, 42, s * 0.05)
+	elseif kind == "folder" then
+		addPart(s * 0.06, s * 0.2, s * 0.38, s * 0.18, s * 0.05)
+		addRing(s * 0.05, s * 0.3, s * 0.9, s * 0.54, s * 0.1, 1.8)
+		addPart(s * 0.22, s * 0.5, s * 0.56, s * 0.07, s * 0.035)
+	elseif kind == "keyboard" then
+		addRing(s * 0.02, s * 0.2, s * 0.96, s * 0.6, s * 0.12, 1.7)
+		local kd = s * 0.1
+		addPart(s * 0.16, s * 0.35, kd, kd, kd * 0.3)
+		addPart(s * 0.34, s * 0.35, kd, kd, kd * 0.3)
+		addPart(s * 0.52, s * 0.35, kd, kd, kd * 0.3)
+		addPart(s * 0.7, s * 0.35, kd, kd, kd * 0.3)
+		addPart(s * 0.26, s * 0.57, s * 0.48, s * 0.09, s * 0.045)
+	elseif kind == "search" then
+		addRing(s * 0.06, s * 0.06, s * 0.6, s * 0.6, s * 0.3, math.max(1.6, s * 0.12))
+		addRotated(s * 0.75, s * 0.75, s * 0.38, math.max(1.8, s * 0.13), -45, s * 0.05)
 	else
 		addRotated(s * 0.5, s * 0.5, s * 0.68, s * 0.68, 45, s * 0.08)
 	end
@@ -1860,6 +2097,1589 @@ local function setIconColor(parts, color)
 		part.object[part.property] = color
 	end
 end
+
+-- ============================================================================
+-- Notification Center: live toast cards (bottom-right stack) and history.
+-- notify(message, accentColor, soundKey) keeps the old signature; alert() adds
+-- typed notifications with a title. History feeds the Notifications page.
+-- ============================================================================
+V2.notifyCenter = (function()
+	local KINDS = {
+		success = { label = "Success", icon = "check", color = P.Green, sound = "notify", bind = 0 },
+		warning = { label = "Warning", icon = "alert", color = P.Amber, sound = "notify", bind = 0 },
+		error = { label = "Error", icon = "alert", color = P.Red, sound = "error", bind = 0 },
+		update = { label = "Update", icon = "spark", color = nil, sound = "notify", bind = 1 },
+		saved = { label = "Saved", icon = "save", color = nil, sound = "save", bind = 2 },
+		info = { label = "Notice", icon = "info", color = nil, sound = "notify", bind = 2 },
+	}
+	local KIND_ORDER = { "success", "warning", "error", "update", "saved", "info" }
+	local TOAST_W = 304
+	local GAP = 8
+	local MAX_VISIBLE = 4
+	local MAX_ENTRIES = 60
+	local holders = {}
+	local entries = {}
+	local listeners = {}
+	local unread = 0
+	local nextId = 0
+	local center = { entries = entries, max = MAX_ENTRIES, kinds = KINDS, kindOrder = KIND_ORDER }
+	center.onUnread = nil
+	center.onOpen = nil
+
+	local stack = frame(screenGui, "NotifyStack", 0, 0, 1, 1, P.Black, 0, 1, 70)
+	stack.AnchorPoint = Vector2.new(1, 1)
+	stack.Position = UDim2.new(1, -10, 1, -10)
+	stack.Active = false
+
+	local function kindInfo(kind)
+		return KINDS[kind] or KINDS.info
+	end
+
+	local function resolvedColor(kind)
+		local info = kindInfo(kind)
+		if info.color then
+			return info.color
+		end
+		return info.bind == 1 and theme.Accent or theme.Accent2
+	end
+
+	local function timeStamp()
+		local ok, value = pcall(function()
+			return os.date("%H:%M:%S")
+		end)
+		if ok and type(value) == "string" then
+			return value
+		end
+		return "--:--:--"
+	end
+
+	local function changed()
+		for _, fn in ipairs(listeners) do
+			pcall(fn)
+		end
+	end
+
+	local function setUnread(value)
+		unread = math.max(0, value)
+		if center.onUnread then
+			center.onUnread(unread)
+		end
+	end
+
+	local function fadeHolder(holder, hidden, duration)
+		animate(holder.card, duration, { BackgroundTransparency = hidden and 1 or 0.04 })
+		animate(holder.stroke, duration, { Transparency = hidden and 1 or 0.8 })
+		animate(holder.bar, duration, { BackgroundTransparency = hidden and 1 or 0.1 })
+		animate(holder.badge, duration, { BackgroundTransparency = hidden and 1 or 0.8 })
+		animate(holder.badgeStroke, duration, { Transparency = hidden and 1 or 0.5 })
+		for _, part in ipairs(holder.iconParts) do
+			if part.property == "Color" then
+				animate(part.object, duration, { Transparency = hidden and 1 or 0 })
+			else
+				animate(part.object, duration, { BackgroundTransparency = hidden and 1 or 0 })
+			end
+		end
+		if holder.title then
+			animate(holder.title, duration, { TextTransparency = hidden and 1 or 0 })
+		end
+		animate(holder.message, duration, { TextTransparency = hidden and 1 or 0 })
+	end
+
+	local function makeHolder(entry)
+		local info = kindInfo(entry.kind)
+		local titled = entry.title ~= nil and entry.title ~= ""
+		local height = titled and 64 or 52
+		local card = new("TextButton", stack, {
+			Name = "Toast",
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Toast,
+			BackgroundTransparency = 1,
+			AnchorPoint = Vector2.new(1, 1),
+			Position = UDim2.fromOffset(26, 0),
+			Size = UDim2.fromOffset(TOAST_W, height),
+			ClipsDescendants = true,
+		})
+		addCorner(card, 12)
+		local stroke = addStroke(card, P.Border, 1, 1)
+		local bar = frame(card, "Bar", 0, 0, 3, height, P.White, 0, 1, 2)
+		local badgeY = titled and 10 or math.floor((height - 28) / 2)
+		local badge = frame(card, "Badge", 12, badgeY, 28, 28, P.White, 14, 1, 2)
+		local badgeStroke = addStroke(badge, P.White, 1, 1.1)
+		local _, iconParts = makeIcon(badge, info.icon, 8, 8, 12, P.White)
+		-- Cards live for a few seconds: take the theme colour now (history rows re-render on theme change).
+		local color = resolvedColor(entry.kind)
+		bar.BackgroundColor3 = color
+		badge.BackgroundColor3 = color
+		badgeStroke.Color = color
+		setIconColor(iconParts, color)
+		local titleLabel = nil
+		if titled then
+			titleLabel = label(card, "Title", entry.title, 48, 7, TOAST_W - 62, 15, 11, P.Text, true, LEFT)
+			titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			titleLabel.TextTransparency = 1
+		end
+		local messageLabel = label(card, "Message", entry.message, 48, titled and 22 or 0, TOAST_W - 62, titled and 34 or 52, titled and 10 or 11, titled and P.Subtext or P.Text, not titled, LEFT)
+		messageLabel.TextWrapped = true
+		messageLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		if titled then
+			messageLabel.TextYAlignment = Enum.TextYAlignment.Top
+		end
+		messageLabel.TextTransparency = 1
+		local holder = {
+			card = card,
+			stroke = stroke,
+			bar = bar,
+			badge = badge,
+			badgeStroke = badgeStroke,
+			iconParts = iconParts,
+			title = titleLabel,
+			message = messageLabel,
+			height = height,
+			offset = 0,
+			token = 0,
+			leaving = false,
+		}
+		card.Activated:Connect(function()
+			if destroyed or holder.leaving then
+				return
+			end
+			if center.onOpen then
+				center.onOpen(entry)
+			end
+		end)
+		card.MouseEnter:Connect(function()
+			if destroyed or holder.leaving then
+				return
+			end
+			animate(stroke, 0.12, { Color = P.White, Transparency = 0.55 })
+		end)
+		card.MouseLeave:Connect(function()
+			if destroyed or holder.leaving then
+				return
+			end
+			animate(stroke, 0.12, { Color = P.Border, Transparency = 0.8 })
+		end)
+		return holder
+	end
+
+	local function place(holder, slideX, duration)
+		local target = UDim2.fromOffset(slideX or 0, -holder.offset)
+		if duration and duration > 0 then
+			animate(holder.card, duration, { Position = target })
+		else
+			holder.card.Position = target
+		end
+	end
+
+	local function layout(duration)
+		local offset = 0
+		for _, holder in ipairs(holders) do
+			holder.offset = offset
+			offset = offset + holder.height + GAP
+			place(holder, 0, duration)
+		end
+	end
+
+	local function removeHolder(holder)
+		for index, item in ipairs(holders) do
+			if item == holder then
+				table.remove(holders, index)
+				break
+			end
+		end
+		if holder.card and holder.card.Parent then
+			holder.card:Destroy()
+		end
+		layout(0.18)
+	end
+
+	local function dismiss(holder, duration)
+		if holder.leaving then
+			return
+		end
+		holder.leaving = true
+		holder.token = holder.token + 1
+		duration = duration or 0.2
+		animate(holder.card, duration, { Position = UDim2.fromOffset(26, -holder.offset) })
+		fadeHolder(holder, true, duration)
+		if state.animations and duration > 0 then
+			task.delay(duration + 0.02, function()
+				if destroyed then
+					return
+				end
+				removeHolder(holder)
+			end)
+		else
+			removeHolder(holder)
+		end
+	end
+
+	local function showToast(entry, hold)
+		if destroyed then
+			return
+		end
+		local holder = makeHolder(entry)
+		table.insert(holders, 1, holder)
+		while #holders > MAX_VISIBLE do
+			local oldest = holders[#holders]
+			holders[#holders] = nil
+			if oldest.card and oldest.card.Parent then
+				oldest.card:Destroy()
+			end
+		end
+		-- The newest card sits at the bottom; older cards move up one slot.
+		local offset = 0
+		for _, item in ipairs(holders) do
+			item.offset = offset
+			offset = offset + item.height + GAP
+			if item ~= holder then
+				place(item, 0, state.animations and 0.18 or 0)
+			end
+		end
+		holder.card.Position = UDim2.fromOffset(26, 0)
+		fadeHolder(holder, true, 0)
+		local duration = state.animations and 0.22 or 0
+		animate(holder.card, duration, { Position = UDim2.fromOffset(0, 0) })
+		fadeHolder(holder, false, duration)
+		local token = holder.token
+		task.delay(hold or 2.2, function()
+			if destroyed or holder.token ~= token then
+				return
+			end
+			dismiss(holder, 0.2)
+		end)
+	end
+
+	-- push(kind, title, message, options) records the alert and pops a card.
+	-- options: sound (cue name or false), hold (seconds), silent (no card), record (false = no history).
+	function center.push(kind, title, message, options)
+		if destroyed then
+			return nil
+		end
+		local opts = type(options) == "table" and options or {}
+		kind = KINDS[kind] and kind or "info"
+		local text = message == nil and "" or tostring(message)
+		if text == "" and title == nil then
+			text = CONFIG.Name
+		end
+		local displayTitle = title ~= nil and tostring(title) or nil
+		if displayTitle == "" then
+			displayTitle = nil
+		end
+		nextId = nextId + 1
+		local entry = {
+			id = nextId,
+			kind = kind,
+			title = displayTitle,
+			message = text,
+			at = V2.clockSeconds or 0,
+			stamp = timeStamp(),
+		}
+		if opts.record ~= false then
+			table.insert(entries, 1, entry)
+			while #entries > MAX_ENTRIES do
+				table.remove(entries)
+			end
+			if currentTab ~= "notifications" then
+				setUnread(unread + 1)
+			end
+			changed()
+		end
+		local cue = opts.sound
+		if cue == nil then
+			cue = kindInfo(kind).sound
+		end
+		if cue ~= false and cue ~= nil and V2.sounds then
+			V2.sounds.play(cue)
+		end
+		if not opts.silent then
+			showToast(entry, opts.hold or 2.2)
+		end
+		return entry
+	end
+
+	function center.alert(kind, title, message, options)
+		return center.push(kind, title, message, options)
+	end
+
+	function center.clear()
+		for index = #entries, 1, -1 do
+			entries[index] = nil
+		end
+		setUnread(0)
+		changed()
+		local snapshot = {}
+		for index = 1, #holders do
+			snapshot[index] = holders[index]
+		end
+		for _, holder in ipairs(snapshot) do
+			dismiss(holder, 0.16)
+		end
+	end
+
+	function center.markRead()
+		if unread ~= 0 then
+			setUnread(0)
+		end
+	end
+
+	function center.subscribe(fn)
+		if type(fn) == "function" then
+			table.insert(listeners, fn)
+		end
+	end
+
+	function center.unreadCount()
+		return unread
+	end
+
+	function center.kindInfo(kind)
+		return kindInfo(kind)
+	end
+
+	function center.kindColor(kind)
+		return resolvedColor(kind)
+	end
+
+	function center.counts()
+		local result = { total = #entries, success = 0, warning = 0, error = 0, update = 0, saved = 0, info = 0 }
+		for _, entry in ipairs(entries) do
+			local key = KINDS[entry.kind] and entry.kind or "info"
+			result[key] = result[key] + 1
+		end
+		return result
+	end
+
+	-- destroy() drops every visible card at once (used when XTRAA closes).
+	function center.destroy()
+		for index = #holders, 1, -1 do
+			local holder = holders[index]
+			holders[index] = nil
+			holder.token = holder.token + 1
+			holder.leaving = true
+			if holder.card and holder.card.Parent then
+				holder.card:Destroy()
+			end
+		end
+		for index = #listeners, 1, -1 do
+			listeners[index] = nil
+		end
+	end
+
+	return center
+end)()
+
+-- notify(message, accentColor, soundKey) keeps the old call style for every existing caller.
+local function notify(message, accentColor, soundKey)
+	if destroyed then
+		return
+	end
+	local kind = "info"
+	if typeof(accentColor) == "Color3" then
+		if accentColor.R == P.Red.R and accentColor.G == P.Red.G and accentColor.B == P.Red.B then
+			kind = "error"
+		elseif accentColor.R == P.Amber.R and accentColor.G == P.Amber.G and accentColor.B == P.Amber.B then
+			kind = "warning"
+		elseif accentColor.R == P.Green.R and accentColor.G == P.Green.G and accentColor.B == P.Green.B then
+			kind = "success"
+		end
+	end
+	if soundKey == "save" then
+		kind = "saved"
+	elseif soundKey == "error" then
+		kind = "error"
+	end
+	local sound = soundKey
+	if soundKey == false then
+		sound = false
+	elseif sound == nil then
+		sound = kind == "error" and "error" or (kind == "saved" and "save" or "notify")
+	end
+	local text = message
+	if text == nil or text == "" then
+		text = CONFIG.Name
+	end
+	V2.notifyCenter.push(kind, nil, tostring(text), { sound = sound })
+end
+V2.alert = V2.notifyCenter.alert
+
+-- ============================================================================
+-- Keybind Manager: window shortcuts and page shortcuts (saved in XTRAA.cfg)
+-- ============================================================================
+V2.keybinds = (function()
+	local WINDOW_DEFS = {
+		{ id = "open", title = "Open GUI", desc = "Show the window, or hide it when it is open" },
+		{ id = "close", title = "Close GUI", desc = "Hide the window; XTRAA keeps running" },
+		{ id = "minimize", title = "Minimize GUI", desc = "Collapse into the small floating bar" },
+		{ id = "restore", title = "Restore GUI", desc = "Bring the full window back" },
+	}
+	local DEFAULT_BINDS = { open = "RightShift" }
+	local DIGITS = { One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0" }
+	local binds = {}
+	local listeners = {}
+	local kb = { defs = WINDOW_DEFS, defaults = DEFAULT_BINDS, capture = nil }
+	kb.onCapture = nil
+	kb.perform = nil
+
+	local function cleanKey(name)
+		if type(name) ~= "string" then
+			return nil
+		end
+		if #name == 0 or #name > 24 or not string.match(name, "^[%w_]+$") then
+			return nil
+		end
+		return name
+	end
+
+	local function actionExists(actionId)
+		if type(actionId) ~= "string" then
+			return false
+		end
+		for _, def in ipairs(WINDOW_DEFS) do
+			if def.id == actionId then
+				return true
+			end
+		end
+		if string.sub(actionId, 1, 4) == "nav_" then
+			local pageId = string.sub(actionId, 5)
+			return #pageId > 0 and #pageId <= 28 and string.match(pageId, "^[%w_]+$") ~= nil
+		end
+		return false
+	end
+
+	local function notifyChanged(event)
+		for _, fn in ipairs(listeners) do
+			pcall(fn, event)
+		end
+	end
+
+	local function writeState()
+		local copy = {}
+		for actionId, keyName in pairs(binds) do
+			copy[actionId] = keyName
+		end
+		state.binds = copy
+	end
+
+	local function finishChange(kind, title, message, event, hold)
+		writeState()
+		if saveSettings then
+			saveSettings(true)
+		end
+		notifyChanged(event)
+		if V2.alert then
+			V2.alert(kind, title, message, { hold = hold })
+		end
+	end
+
+	function kb.reload()
+		binds = {}
+		local saved = type(state.binds) == "table" and state.binds or {}
+		local names = {}
+		for actionId in pairs(saved) do
+			if actionExists(actionId) then
+				table.insert(names, actionId)
+			end
+		end
+		table.sort(names)
+		local used = {}
+		for _, actionId in ipairs(names) do
+			local keyName = cleanKey(saved[actionId])
+			if keyName and not used[keyName] then
+				binds[actionId] = keyName
+				used[keyName] = true
+			end
+		end
+		writeState()
+		kb.capture = nil
+		notifyChanged({ type = "reload" })
+	end
+
+	function kb.actions()
+		local list = {}
+		for _, def in ipairs(WINDOW_DEFS) do
+			list[#list + 1] = { id = def.id, title = def.title, desc = def.desc, group = "window" }
+		end
+		if V2.nav and V2.nav.list then
+			for _, def in ipairs(V2.nav.list()) do
+				list[#list + 1] = { id = "nav_" .. def.id, title = "Open " .. tostring(def.labelText or def.id), desc = "Jump to the " .. tostring(def.labelText or def.id) .. " page", group = "nav", page = def.id }
+			end
+		end
+		return list
+	end
+
+	function kb.titleFor(actionId)
+		for _, def in ipairs(WINDOW_DEFS) do
+			if def.id == actionId then
+				return def.title
+			end
+		end
+		local pageId = string.sub(tostring(actionId), 5)
+		local pageName = (V2.nav and V2.nav.pageLabel and V2.nav.pageLabel(pageId)) or pageId
+		return "Open " .. tostring(pageName)
+	end
+
+	function kb.keyText(keyName)
+		if keyName == nil or keyName == "" then
+			return "Not set"
+		end
+		if DIGITS[keyName] then
+			return DIGITS[keyName]
+		end
+		return (string.gsub(tostring(keyName), "(%l)(%u)", "%1 %2"))
+	end
+
+	function kb.get(actionId)
+		return binds[actionId]
+	end
+
+	function kb.conflict(actionId, keyName)
+		if not keyName or keyName == "" then
+			return nil
+		end
+		for other, bound in pairs(binds) do
+			if other ~= actionId and bound == keyName then
+				return other
+			end
+		end
+		return nil
+	end
+
+	function kb.assign(actionId, keyName)
+		if not actionExists(actionId) then
+			return false, "invalid"
+		end
+		local clean = cleanKey(keyName)
+		if not clean then
+			return false, "invalid"
+		end
+		local other = kb.conflict(actionId, clean)
+		if other then
+			return false, other
+		end
+		binds[actionId] = clean
+		finishChange("success", "Shortcut updated", kb.titleFor(actionId) .. " is now " .. kb.keyText(clean) .. ".", { type = "assign", action = actionId, key = clean })
+		return true
+	end
+
+	function kb.clear(actionId)
+		if not actionExists(actionId) or binds[actionId] == nil then
+			return false
+		end
+		binds[actionId] = nil
+		finishChange("info", "Shortcut removed", kb.titleFor(actionId) .. " has no key now.", { type = "clear", action = actionId })
+		return true
+	end
+
+	function kb.reset()
+		binds = {}
+		for actionId, keyName in pairs(DEFAULT_BINDS) do
+			binds[actionId] = keyName
+		end
+		kb.capture = nil
+		finishChange("saved", "Shortcuts reset", "Window and page shortcuts are back to their defaults.", { type = "reset" })
+		if V2.logEvent then
+			V2.logEvent("Shortcut defaults restored", "change")
+		end
+		return true
+	end
+
+	function kb.beginCapture(actionId)
+		if not actionExists(actionId) then
+			return false
+		end
+		kb.capture = { action = actionId }
+		if kb.onCapture then
+			kb.onCapture()
+		end
+		return true
+	end
+
+	function kb.cancelCapture()
+		if kb.capture == nil then
+			return
+		end
+		kb.capture = nil
+		if kb.onCapture then
+			kb.onCapture()
+		end
+	end
+
+	function kb.subscribe(fn)
+		if type(fn) == "function" then
+			table.insert(listeners, fn)
+		end
+	end
+
+	function kb.actionExists(actionId)
+		return actionExists(actionId)
+	end
+
+	-- handleInput runs on every UserInputService.InputBegan. It returns true when the
+	-- key belonged to a shortcut (or to capture mode), so other handlers leave it alone.
+	function kb.handleInput(input, gameProcessed)
+		if destroyed or input == nil then
+			return false
+		end
+		local capture = kb.capture
+		if capture then
+			local uiType = input.UserInputType
+			if uiType == Enum.UserInputType.MouseButton1 or uiType == Enum.UserInputType.MouseButton2 or uiType == Enum.UserInputType.MouseButton3 or uiType == Enum.UserInputType.MouseMovement then
+				-- Mouse clicks stay free, so the Change Key / Cancel buttons still work.
+				return false
+			end
+			if uiType ~= Enum.UserInputType.Keyboard and input.KeyCode == nil then
+				return false
+			end
+			if gameProcessed then
+				return true
+			end
+			local name = input.KeyCode and input.KeyCode.Name or nil
+			if not name or name == "Unknown" then
+				return true
+			end
+			if name == "Escape" then
+				kb.cancelCapture()
+				return true
+			end
+			-- The aimbot and Trigger Bot keys also listen to the keyboard: do not shadow them.
+			local reserved = nil
+			if name == state.aimKey then
+				reserved = "the Aimbot activation key"
+			elseif name == state.triggerKey then
+				reserved = "the Trigger Bot activation key"
+			end
+			if reserved then
+				local keyName = kb.keyText(name)
+				if V2.alert then
+					V2.alert("warning", "Shortcut not changed", keyName .. " is set as " .. reserved .. ". Pick another key or Esc to cancel.")
+				end
+				if V2.errorLog then
+					V2.errorLog.add({ level = "warning", category = "Keybinds", title = "A shortcut key is used by another feature", detail = keyName .. " -> " .. reserved, hint = "Each shortcut needs its own key. Pick another key, or change the aimbot or trigger key first." })
+				end
+				return true
+			end
+			if name == "Backspace" or name == "Delete" then
+				kb.capture = nil
+				kb.clear(capture.action)
+				if kb.onCapture then
+					kb.onCapture()
+				end
+				return true
+			end
+			local ok, result = kb.assign(capture.action, name)
+			if ok then
+				kb.capture = nil
+				if kb.onCapture then
+					kb.onCapture()
+				end
+				return true
+			end
+			if result ~= "invalid" then
+				local keyName = kb.keyText(name)
+				local text = keyName .. " is already used by " .. kb.titleFor(result) .. ". Press another key or Esc to cancel."
+				if V2.alert then
+					V2.alert("warning", "Shortcut not changed", text)
+				end
+				if V2.errorLog then
+					V2.errorLog.add({ level = "warning", category = "Keybinds", title = "A shortcut key was already in use", detail = keyName .. " -> " .. kb.titleFor(result), hint = "Each shortcut needs its own key. Pick another key, or clear the other shortcut first." })
+				end
+			end
+			return true
+		end
+		if gameProcessed then
+			return false
+		end
+		local name = input.KeyCode and input.KeyCode.Name or nil
+		if not name or name == "Unknown" then
+			return false
+		end
+		for actionId, bound in pairs(binds) do
+			if bound == name then
+				if kb.perform then
+					kb.perform(actionId)
+				end
+				return true
+			end
+		end
+		return false
+	end
+
+	kb.reload()
+	return kb
+end)()
+
+-- ============================================================================
+-- Configuration Manager: named setups stored in XTRAA_Configs.cfg
+-- Only writes XTRAA_Configs.cfg and export files named XTRAA_Export_<name>.cfg.
+-- ============================================================================
+V2.configs = (function()
+	local FILE_NAME = "XTRAA_Configs.cfg"
+	local EXPORT_PREFIX = "XTRAA_Export_"
+	local MAX_NAME = 24
+	local profiles = {}
+	local active = nil
+	local fileOk = true
+	local loadedFromFile = false
+	local listeners = {}
+	local cfg = { fileName = FILE_NAME }
+
+	local function dateText(format)
+		local ok, value = pcall(function()
+			return os.date(format)
+		end)
+		if ok and type(value) == "string" and value ~= "" then
+			return value
+		end
+		return nil
+	end
+
+	local function stampNow()
+		return dateText("%Y-%m-%d %H:%M") or "Session start"
+	end
+
+	local function sanitizeName(text)
+		local name = tostring(text or "")
+		name = (string.gsub(name, "[^%w %-_%.%+]", " "))
+		name = (string.gsub(name, "%s+", " "))
+		name = string.match(name, "^%s*(.-)%s*$") or ""
+		if #name > MAX_NAME then
+			name = string.sub(name, 1, MAX_NAME)
+			name = string.match(name, "^(.-)%s*$") or name
+		end
+		return name
+	end
+
+	local function readTextFile(name)
+		if type(isfile) == "function" and type(readfile) == "function" then
+			local ok, exists = pcall(isfile, name)
+			if ok and exists then
+				local readOk, data = pcall(readfile, name)
+				if readOk and type(data) == "string" then
+					return data
+				end
+			end
+		end
+		return nil
+	end
+
+	local function writeTextFile(name, data)
+		if type(writefile) == "function" then
+			local ok = pcall(writefile, name, data)
+			return ok and true or false
+		end
+		return false
+	end
+
+	local knownKeys = { xtraa = true }
+	for _, key in ipairs(SAVE_KEYS) do
+		knownKeys[key] = true
+	end
+
+	-- cleanConfigText keeps only recognised "key=value" lines. It returns the number of
+	-- setting lines (everything except the version line) and the cleaned text.
+	local function cleanConfigText(text)
+		local kept = {}
+		local settings = 0
+		local hasVersion = false
+		for line in string.gmatch(tostring(text or ""), "[^\r\n]+") do
+			local key = string.match(line, "^([%w_]+)=.*$")
+			if key and knownKeys[key] then
+				if key == "xtraa" then
+					if not hasVersion then
+						hasVersion = true
+						table.insert(kept, line)
+					end
+				else
+					settings = settings + 1
+					table.insert(kept, line)
+				end
+			end
+		end
+		return settings, table.concat(kept, "\n")
+	end
+
+	local function find(name)
+		for index, profile in ipairs(profiles) do
+			if profile.name == name then
+				return profile, index
+			end
+		end
+		return nil, nil
+	end
+
+	local function uniqueName(base)
+		local root = sanitizeName(base)
+		if root == "" then
+			root = "Configuration"
+		end
+		if not find(root) then
+			return root
+		end
+		for number = 2, 999 do
+			local suffix = " " .. tostring(number)
+			local trimmed = string.sub(root, 1, MAX_NAME - #suffix)
+			trimmed = string.match(trimmed, "^(.-)%s*$") or trimmed
+			local candidate = trimmed .. suffix
+			if not find(candidate) then
+				return candidate
+			end
+		end
+		return "Configuration"
+	end
+
+	local function changed()
+		for _, fn in ipairs(listeners) do
+			pcall(fn)
+		end
+	end
+
+	local function persist()
+		local out = { "xtraa_configs=1", "active=" .. tostring(active or "") }
+		for _, profile in ipairs(profiles) do
+			table.insert(out, "[profile]")
+			table.insert(out, "name=" .. profile.name)
+			table.insert(out, "created=" .. profile.created)
+			table.insert(out, "updated=" .. profile.updated)
+			table.insert(out, "data=" .. (string.gsub(profile.data or "", "\n", "|")))
+		end
+		fileOk = writeTextFile(FILE_NAME, table.concat(out, "\n"))
+		return fileOk
+	end
+
+	local function loadFromFile()
+		profiles = {}
+		active = nil
+		local text = readTextFile(FILE_NAME)
+		loadedFromFile = text ~= nil
+		if text then
+			local current = nil
+			for line in string.gmatch(text, "[^\r\n]+") do
+				if line == "[profile]" then
+					current = { name = "", created = stampNow(), updated = stampNow(), data = "" }
+					table.insert(profiles, current)
+				elseif current then
+					local key, value = string.match(line, "^([%w_]+)=(.*)$")
+					if key == "name" then
+						current.name = sanitizeName(value)
+					elseif key == "created" then
+						current.created = value
+					elseif key == "updated" then
+						current.updated = value
+					elseif key == "data" then
+						current.data = (string.gsub(value, "|", "\n"))
+					end
+				else
+					local key, value = string.match(line, "^([%w_]+)=(.*)$")
+					if key == "active" then
+						active = sanitizeName(value)
+					end
+				end
+			end
+		end
+		local seen = {}
+		for index = #profiles, 1, -1 do
+			local profile = profiles[index]
+			local settings, clean = cleanConfigText(profile.data)
+			if profile.name == "" or seen[profile.name] or settings == 0 then
+				table.remove(profiles, index)
+			else
+				seen[profile.name] = true
+				profile.data = clean
+			end
+		end
+		if #profiles == 0 then
+			profiles = { { name = "Default", created = stampNow(), updated = stampNow(), data = serializeState() } }
+			active = "Default"
+			loadedFromFile = false
+		end
+		if not active or not seen[active] then
+			active = profiles[1].name
+		end
+	end
+
+	function cfg.list()
+		return profiles
+	end
+
+	function cfg.activeName()
+		return active
+	end
+
+	function cfg.get(name)
+		return (find(name))
+	end
+
+	function cfg.subscribe(fn)
+		if type(fn) == "function" then
+			table.insert(listeners, fn)
+		end
+	end
+
+	function cfg.info()
+		return {
+			count = #profiles,
+			active = active,
+			fileName = FILE_NAME,
+			hasFiles = type(writefile) == "function",
+			loadedFromFile = loadedFromFile,
+			fileOk = fileOk,
+		}
+	end
+
+	function cfg.uniqueName(base)
+		return uniqueName(base)
+	end
+
+	function cfg.settingCount(name)
+		local profile = find(name)
+		if not profile then
+			return 0
+		end
+		local count = 0
+		for line in string.gmatch(profile.data or "", "[^\r\n]+") do
+			local key = string.match(line, "^([%w_]+)=")
+			if key and key ~= "xtraa" then
+				count = count + 1
+			end
+		end
+		return count
+	end
+
+	-- new(name): a new configuration with the current settings becomes active.
+	function cfg.new(name)
+		local clean = sanitizeName(name)
+		if clean == "" then
+			return false, "empty"
+		end
+		if find(clean) then
+			return false, "exists"
+		end
+		local profile = { name = clean, created = stampNow(), updated = stampNow(), data = serializeState() }
+		table.insert(profiles, profile)
+		active = clean
+		persist()
+		changed()
+		return true, clean
+	end
+
+	function cfg.rename(oldName, newName)
+		local profile = find(oldName)
+		if not profile then
+			return false, "missing"
+		end
+		local clean = sanitizeName(newName)
+		if clean == "" then
+			return false, "empty"
+		end
+		if clean == oldName then
+			return true, clean
+		end
+		if find(clean) then
+			return false, "exists"
+		end
+		profile.name = clean
+		if active == oldName then
+			active = clean
+		end
+		persist()
+		changed()
+		return true, clean
+	end
+
+	function cfg.duplicate(name)
+		local profile, index = find(name)
+		if not profile then
+			return false, "missing"
+		end
+		local newName = uniqueName(profile.name .. " Copy")
+		local copy = { name = newName, created = stampNow(), updated = stampNow(), data = profile.data }
+		table.insert(profiles, (index or #profiles) + 1, copy)
+		persist()
+		changed()
+		return true, newName
+	end
+
+	-- delete(name): removing the active configuration activates the first remaining one.
+	function cfg.delete(name)
+		if #profiles <= 1 then
+			return false, "last"
+		end
+		local profile, index = find(name)
+		if not profile then
+			return false, "missing"
+		end
+		table.remove(profiles, index)
+		local switched = nil
+		if active == name then
+			active = profiles[1].name
+			switched = active
+			state = parseState(profiles[1].data)
+			if applyStateToUi then
+				applyStateToUi()
+			end
+			if saveSettings then
+				saveSettings(true)
+			else
+				persist()
+			end
+		else
+			persist()
+		end
+		changed()
+		return true, switched
+	end
+
+	-- save(name): the current settings are stored in that configuration, which becomes active.
+	function cfg.save(name)
+		local profile = find(name)
+		if not profile then
+			return false, "missing"
+		end
+		active = profile.name
+		if saveSettings then
+			saveSettings(true)
+		else
+			profile.data = serializeState()
+			profile.updated = stampNow()
+			persist()
+		end
+		changed()
+		return true, profile.name
+	end
+
+	-- load(name): apply a configuration and make it active.
+	function cfg.load(name)
+		local profile = find(name)
+		if not profile then
+			return false, "missing"
+		end
+		state = parseState(profile.data)
+		active = profile.name
+		if applyStateToUi then
+			applyStateToUi()
+		end
+		if saveSettings then
+			saveSettings(true)
+		else
+			persist()
+		end
+		changed()
+		return true, profile.name
+	end
+
+	-- syncActive runs after every settings save: the active configuration follows the state.
+	function cfg.syncActive()
+		local profile = find(active)
+		if not profile then
+			return
+		end
+		local data = serializeState()
+		if profile.data ~= data then
+			profile.data = data
+			profile.updated = stampNow()
+		end
+		persist()
+		changed()
+	end
+
+	local function slug(name)
+		local clean = string.gsub(tostring(name or "Config"), "[^%w_%-]", "_")
+		clean = string.gsub(clean, "_+", "_")
+		clean = string.gsub(clean, "^_+", "")
+		clean = string.gsub(clean, "_+$", "")
+		if clean == "" then
+			clean = "Config"
+		end
+		return clean
+	end
+
+	function cfg.exportText(name)
+		local profile = find(name)
+		if not profile then
+			return nil
+		end
+		local lines = {
+			"# XTRAA V2 configuration export",
+			"# name: " .. profile.name,
+			"# created: " .. profile.created,
+			"# updated: " .. profile.updated,
+			"# exported: " .. (dateText("%Y-%m-%d %H:%M:%S") or stampNow()),
+		}
+		table.insert(lines, profile.data or "")
+		return table.concat(lines, "\n")
+	end
+
+	-- export(name): write XTRAA_Export_<slug>.cfg and copy the same text.
+	function cfg.export(name)
+		local profile = find(name)
+		if not profile then
+			return false, "missing"
+		end
+		local text = cfg.exportText(name)
+		local fileName = EXPORT_PREFIX .. slug(profile.name) .. ".cfg"
+		local wrote = writeTextFile(fileName, text)
+		local copied = false
+		if type(setclipboard) == "function" then
+			copied = pcall(setclipboard, text) and true or false
+		end
+		return true, fileName, wrote, copied, text
+	end
+
+	function cfg.importText(text)
+		local raw = tostring(text or "")
+		local headerName = nil
+		for line in string.gmatch(raw, "[^\r\n]+") do
+			local found = string.match(line, "^#%s*name:%s*(.-)%s*$")
+			if found and found ~= "" then
+				headerName = found
+				break
+			end
+		end
+		local settings, clean = cleanConfigText(raw)
+		if settings == 0 then
+			return false, "invalid"
+		end
+		local name = uniqueName(headerName or "Imported Config")
+		local profile = { name = name, created = stampNow(), updated = stampNow(), data = clean }
+		table.insert(profiles, profile)
+		persist()
+		changed()
+		return true, name
+	end
+
+	loadFromFile()
+	return cfg
+end)()
+
+-- ============================================================================
+-- Hitbox Editor client (V2.hitbox)
+-- The client draws the live preview and the on-screen outlines only. Every
+-- change to a character is done by the server script XTRAA_Hitbox.server.luau
+-- (ServerScriptService, own experience or private test session). When that
+-- service is missing or not authorized, the Hitbox page stays locked and
+-- nothing here touches a character in a game you do not control.
+-- ============================================================================
+V2.hitbox = (function()
+	local SERVICE_NAME = "XTRAA_Hitbox"
+	local EVENT_NAME = "XTRAA_HitboxChanged"
+	local hb = {
+		connected = false,
+		authorized = false,
+		reason = "Not checked yet",
+		lastError = nil,
+		note = "",
+		version = nil,
+		studio = false,
+		privateServer = false,
+		players = {},
+		state = { enabled = false, width = 4, height = 6, depth = 2, preset = "Default", revision = 0 },
+		revision = 0,
+		applyToggle = nil,
+	}
+	local listeners = {}
+	local remote = nil
+	local eventConn = nil
+	local wiredEvent = nil
+	local storageConn = nil
+	local started = false
+	local quiet = false
+
+	local function changed()
+		for _, fn in ipairs(listeners) do
+			pcall(fn)
+		end
+	end
+
+	function hb.subscribe(fn)
+		table.insert(listeners, fn)
+	end
+
+	function hb.presetList()
+		return HITBOX_PRESETS
+	end
+
+	function hb.presetNamed(id)
+		for _, preset in ipairs(HITBOX_PRESETS) do
+			if preset.id == id then
+				return preset
+			end
+		end
+		return nil
+	end
+
+	local function getStorage()
+		local ok, storage = pcall(function()
+			return game:GetService("ReplicatedStorage")
+		end)
+		if ok then
+			return storage
+		end
+		return nil
+	end
+
+	local function wire()
+		local storage = getStorage()
+		if storage == nil then
+			return
+		end
+		local okRemote, foundRemote = pcall(function()
+			return storage:FindFirstChild(SERVICE_NAME)
+		end)
+		if okRemote and foundRemote ~= nil and foundRemote ~= remote then
+			remote = foundRemote
+		end
+		if wiredEvent == nil then
+			local okEvent, foundEvent = pcall(function()
+				return storage:FindFirstChild(EVENT_NAME)
+			end)
+			if okEvent and foundEvent ~= nil then
+				wiredEvent = foundEvent
+				pcall(function()
+					eventConn = foundEvent.OnClientEvent:Connect(function(payload)
+						if destroyed then
+							return
+						end
+						hb.receive(payload)
+					end)
+				end)
+			end
+		end
+		if storageConn == nil then
+			pcall(function()
+				storageConn = storage.ChildAdded:Connect(function(child)
+					if destroyed then
+						return
+					end
+					if child.Name == SERVICE_NAME or child.Name == EVENT_NAME then
+						wire()
+						if child.Name == SERVICE_NAME then
+							hb.refresh()
+						end
+					end
+				end)
+			end)
+		end
+	end
+
+	local function resetLocked(reason)
+		hb.connected = false
+		hb.authorized = false
+		hb.reason = reason
+		hb.players = {}
+		hb.state.enabled = false
+		if hb.applyToggle then
+			hb.applyToggle:Set(false, true)
+		end
+	end
+
+	function hb.applyStatus(resp)
+		if type(resp) ~= "table" then
+			hb.connected = remote ~= nil
+			hb.authorized = false
+			hb.reason = "The hitbox server sent an unexpected reply."
+			return
+		end
+		hb.version = resp.version
+		hb.studio = resp.studio == true
+		hb.privateServer = resp.privateServer == true
+		if resp.authorized ~= true then
+			hb.connected = true
+			hb.authorized = false
+			hb.reason = tostring(resp.reason or "The hitbox server did not authorize this session.")
+			hb.players = {}
+			hb.state.enabled = false
+			if hb.applyToggle then
+				hb.applyToggle:Set(false, true)
+			end
+			return
+		end
+		hb.connected = true
+		hb.authorized = true
+		hb.reason = ""
+		if resp.ok ~= true then
+			-- Authorized, but that one change was refused (bad sizes, unknown player...).
+			hb.lastError = tostring(resp.reason or "The hitbox server refused that change.")
+			return
+		end
+		hb.lastError = nil
+		hb.note = tostring(resp.accessNote or "")
+		local server = resp.state
+		if type(server) == "table" then
+			hb.state = {
+				enabled = server.enabled == true,
+				width = tonumber(server.width) or HITBOX_DEFAULTS.hitboxWidth,
+				height = tonumber(server.height) or HITBOX_DEFAULTS.hitboxHeight,
+				depth = tonumber(server.depth) or HITBOX_DEFAULTS.hitboxDepth,
+				preset = tostring(server.preset or "Default"),
+				revision = tonumber(server.revision) or 0,
+			}
+		end
+		if type(resp.players) == "table" then
+			hb.players = resp.players
+		end
+		hb.revision = hb.state.revision
+		if hb.applyToggle then
+			hb.applyToggle:Set(hb.state.enabled == true, true)
+		end
+	end
+
+	function hb.receive(payload)
+		if destroyed then
+			return
+		end
+		hb.applyStatus(payload)
+		changed()
+	end
+
+	function hb.refresh()
+		if destroyed then
+			return false
+		end
+		wire()
+		if remote == nil then
+			resetLocked("The server script XTRAA_Hitbox.server.luau is not running in this place.")
+			changed()
+			return false
+		end
+		local ok, resp = pcall(function()
+			return remote:InvokeServer("status")
+		end)
+		if not ok then
+			resetLocked("The hitbox server did not answer.")
+			changed()
+			return false
+		end
+		hb.applyStatus(resp)
+		changed()
+		return hb.authorized
+	end
+
+	function hb.request(action, payload)
+		if destroyed then
+			return false
+		end
+		wire()
+		if remote == nil then
+			hb.refresh()
+			return false
+		end
+		local ok, resp = pcall(function()
+			return remote:InvokeServer(action, payload)
+		end)
+		if not ok then
+			resetLocked("The hitbox server did not answer.")
+			changed()
+			return false
+		end
+		hb.applyStatus(resp)
+		changed()
+		return hb.authorized and type(resp) == "table" and resp.ok == true
+	end
+
+	-- pushConfig sends the saved editor sizes to the server (Apply and the player
+	-- selection stay server-owned and are never sent from here).
+	function hb.pushConfig()
+		if quiet or destroyed or not hb.authorized then
+			return
+		end
+		hb.request("setConfig", {
+			width = state.hitboxWidth,
+			height = state.hitboxHeight,
+			depth = state.hitboxDepth,
+			preset = state.hitboxPreset,
+		})
+	end
+
+	function hb.onStateChanged(key)
+		if destroyed then
+			return
+		end
+		if key == "hitboxPreset" then
+			local dims = hb.presetNamed(state.hitboxPreset)
+			if dims then
+				state.hitboxWidth = dims.width
+				state.hitboxHeight = dims.height
+				state.hitboxDepth = dims.depth
+				for _, dimKey in ipairs({ "hitboxWidth", "hitboxHeight", "hitboxDepth" }) do
+					local stepper = V2.reg.steppersByKey[dimKey]
+					if stepper then
+						stepper:Set(state[dimKey], true)
+					end
+				end
+				hb.pushConfig()
+			end
+		elseif key == "hitboxWidth" or key == "hitboxHeight" or key == "hitboxDepth" then
+			-- A manual size change makes the preset Custom, or matches a preset again.
+			local matched = "Custom"
+			for _, preset in ipairs(HITBOX_PRESETS) do
+				if preset.width == state.hitboxWidth and preset.height == state.hitboxHeight and preset.depth == state.hitboxDepth then
+					matched = preset.id
+					break
+				end
+			end
+			if state.hitboxPreset ~= matched then
+				state.hitboxPreset = matched
+				local segmented = V2.reg.segmentsByKey.hitboxPreset
+				if segmented then
+					segmented:Set(matched, true)
+				end
+			end
+			hb.pushConfig()
+		end
+		changed()
+	end
+
+	function hb.syncFromState()
+		-- After a loaded configuration or a reset: refresh the page and, when the server
+		-- is connected, send the editor sizes (Apply and the selection stay server-owned).
+		-- The sizes decide the preset label, so a saved file with an old label stays true.
+		local matched = "Custom"
+		for _, preset in ipairs(HITBOX_PRESETS) do
+			if preset.width == state.hitboxWidth and preset.height == state.hitboxHeight and preset.depth == state.hitboxDepth then
+				matched = preset.id
+				break
+			end
+		end
+		if state.hitboxPreset ~= matched then
+			state.hitboxPreset = matched
+			local segmented = V2.reg.segmentsByKey.hitboxPreset
+			if segmented then
+				segmented:Set(matched, true)
+			end
+		end
+		changed()
+		hb.pushConfig()
+	end
+
+	function hb.setApplyToggle(toggle)
+		hb.applyToggle = toggle
+		if toggle then
+			toggle:Set(hb.authorized and hb.state.enabled == true, true)
+		end
+	end
+
+	function hb.onApplyToggle(value)
+		if destroyed then
+			return
+		end
+		value = value == true
+		if not hb.authorized then
+			if hb.applyToggle then
+				hb.applyToggle:Set(false, true)
+			end
+			V2.alert("warning", "Hitbox server locked", tostring(hb.reason or "The hitbox service is not authorized in this place."))
+			return
+		end
+		local ok = hb.request("setConfig", { enabled = value })
+		if ok then
+			if V2.logEvent then
+				V2.logEvent(value and "Hitboxes applied to selected players" or "Hitboxes removed from selected players", "change")
+			end
+			V2.alert(value and "success" or "info", value and "Hitboxes applied" or "Hitboxes removed",
+				value and "Every selected player now has the edited hitbox." or "Selected characters are back to their original hitbox.")
+		else
+			if hb.applyToggle then
+				hb.applyToggle:Set(hb.authorized and hb.state.enabled == true, true)
+			end
+			if hb.authorized then
+				V2.alert("warning", "Hitbox change refused", tostring(hb.lastError or "Try again."))
+			end
+		end
+	end
+
+	function hb.setSelected(userId, value)
+		if destroyed then
+			return
+		end
+		local ok = hb.request("select", { userId = userId, selected = value == true })
+		if not ok and hb.authorized then
+			V2.alert("warning", "Player not selected", tostring(hb.lastError or "Try again."))
+		end
+	end
+
+	function hb.setAll(value)
+		if destroyed then
+			return
+		end
+		local ok = hb.request("select", value and { selectAll = true } or { selectNone = true })
+		if not ok and hb.authorized then
+			V2.alert("warning", "Selection not changed", tostring(hb.lastError or "Try again."))
+		end
+	end
+
+	function hb.resetServer(showAlert)
+		if destroyed or not hb.authorized then
+			return
+		end
+		local ok = hb.request("reset")
+		if showAlert then
+			if ok then
+				V2.alert("success", "Hitbox settings reset", "The Default preset is back and every edited hitbox was removed.")
+			elseif hb.authorized then
+				V2.alert("warning", "Reset refused", tostring(hb.lastError or "Try again."))
+			end
+		end
+	end
+
+	function hb.resetAll()
+		if destroyed then
+			return
+		end
+		quiet = true
+		for key, value in pairs(HITBOX_DEFAULTS) do
+			if state[key] ~= value then
+				setState(key, value, { silent = true })
+			end
+		end
+		quiet = false
+		markDirty()
+		changed()
+		if hb.authorized then
+			hb.resetServer(true)
+		else
+			V2.alert("success", "Hitbox settings reset", "Default preset, colors and switches are back.")
+		end
+		if V2.logEvent then
+			V2.logEvent("Hitbox settings reset to defaults", "change")
+		end
+	end
+
+	function hb.start()
+		if started or destroyed then
+			return
+		end
+		started = true
+		wire()
+		task.spawn(function()
+			if destroyed then
+				return
+			end
+			hb.refresh()
+		end)
+	end
+
+	function hb.destroy()
+		if eventConn then
+			pcall(function()
+				eventConn:Disconnect()
+			end)
+			eventConn = nil
+		end
+		if storageConn then
+			pcall(function()
+				storageConn:Disconnect()
+			end)
+			storageConn = nil
+		end
+	end
+
+	return hb
+end)()
 
 -- The XTRAA Christmas mark: a sharp angular X with a metallic rim, an icy arm, a crimson arm and a chrome core.
 local function makeLogoX(parent, size, x, y, name)
@@ -2544,6 +4364,144 @@ local function makeCard(parent, name, x, y, width, height, titleValue, iconKind)
 	end
 	return card
 end
+
+-- Compact text button for dense rows (Config Manager, Keybinds, Error Logs).
+V2.smallButtons = {}
+V2.makeSmallButton = function(parent, x, y, width, height, textValue, style, onClick, name, clickSound)
+	local primary = style == "primary"
+	local danger = style == "danger"
+	local button = new("TextButton", parent, {
+		Name = name or ("Button_" .. textValue),
+		Text = textValue,
+		Font = FONT_BOLD,
+		TextSize = 9,
+		AutoButtonColor = false,
+		Selectable = false,
+		Active = true,
+		BorderSizePixel = 0,
+		TextColor3 = primary and P.White or (danger and P.RoseText or P.Text),
+		BackgroundColor3 = primary and theme.Accent or P.Tile,
+		BackgroundTransparency = primary and 0 or 0.25,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(width, height),
+	})
+	addCorner(button, 8)
+	local stroke = addStroke(
+		button,
+		primary and mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.45) or (danger and P.Rose or P.Border),
+		primary and 0.55 or (danger and 0.7 or 0.88)
+	)
+	local info = { hovered = false, pressed = false }
+
+	local function rest()
+		button.BackgroundColor3 = primary and theme.Accent or P.Tile
+		button.BackgroundTransparency = primary and 0 or 0.25
+		stroke.Color = primary and mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.45) or (danger and P.Rose or P.Border)
+		stroke.Transparency = primary and 0.55 or (danger and 0.7 or 0.88)
+	end
+	local function hover()
+		if primary then
+			button.BackgroundColor3 = theme.AccentHover
+			button.BackgroundTransparency = 0
+			stroke.Transparency = 0.35
+		elseif danger then
+			button.BackgroundColor3 = Color3.fromRGB(56, 26, 38)
+			button.BackgroundTransparency = 0.05
+			stroke.Transparency = 0.45
+		else
+			button.BackgroundColor3 = P.TileHover
+			button.BackgroundTransparency = 0
+			stroke.Color = P.White
+			stroke.Transparency = 0.6
+		end
+	end
+	local function press()
+		if primary then
+			button.BackgroundColor3 = mixColor(theme.Accent, Color3.fromRGB(0, 0, 0), 0.16)
+		elseif danger then
+			button.BackgroundColor3 = Color3.fromRGB(40, 16, 26)
+		else
+			button.BackgroundColor3 = P.Field
+		end
+		button.BackgroundTransparency = 0.02
+	end
+
+	button.MouseEnter:Connect(function()
+		if destroyed then
+			return
+		end
+		info.hovered = true
+		local duration = state.animations and 0.12 or 0
+		if primary then
+			animate(button, duration, { BackgroundColor3 = theme.AccentHover, BackgroundTransparency = 0 })
+			animate(stroke, duration, { Transparency = 0.35 })
+		elseif danger then
+			animate(button, duration, { BackgroundColor3 = Color3.fromRGB(56, 26, 38), BackgroundTransparency = 0.05 })
+			animate(stroke, duration, { Transparency = 0.45 })
+		else
+			animate(button, duration, { BackgroundColor3 = P.TileHover, BackgroundTransparency = 0 })
+			animate(stroke, duration, { Color = P.White, Transparency = 0.6 })
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		if destroyed then
+			return
+		end
+		info.hovered = false
+		info.pressed = false
+		rest()
+	end)
+	button.MouseButton1Down:Connect(function()
+		if destroyed then
+			return
+		end
+		info.pressed = true
+		press()
+	end)
+	button.MouseButton1Up:Connect(function()
+		if destroyed then
+			return
+		end
+		info.pressed = false
+		if info.hovered then
+			hover()
+		else
+			rest()
+		end
+	end)
+	button.Activated:Connect(function()
+		if destroyed then
+			return
+		end
+		if clickSound ~= false and V2.sounds then
+			V2.sounds.play(clickSound or "click")
+		end
+		if onClick then
+			onClick()
+		end
+	end)
+	-- Drop buttons that were destroyed with their rows (dynamic lists rebuild often).
+	for index = #V2.smallButtons, 1, -1 do
+		if V2.smallButtons[index].button.Parent == nil then
+			table.remove(V2.smallButtons, index)
+		end
+	end
+	table.insert(V2.smallButtons, { info = info, hover = hover, rest = rest, button = button })
+	return button
+end
+
+table.insert(themeRefreshers, function()
+	for index = #V2.smallButtons, 1, -1 do
+		local entry = V2.smallButtons[index]
+		if entry.button.Parent == nil then
+			table.remove(V2.smallButtons, index)
+		elseif entry.info.hovered then
+			entry.hover()
+		else
+			entry.rest()
+		end
+	end
+end)
 
 -- ============================================================================
 -- Loading screen (own closure: keeps the main chunk under the 200-local limit)
@@ -3856,12 +5814,17 @@ local NAV_DEFS = {
 	{ id = "triggerbot", labelText = "Trigger Bot", icon = "target", group = "COMBAT" },
 	{ id = "tracers", labelText = "Tracers", icon = "tracer", group = "VISUALS" },
 	{ id = "visuals", labelText = "Visuals", icon = "eye", group = "VISUALS" },
+	{ id = "hitbox", labelText = "Hitbox", icon = "cube", group = "VISUALS" },
 	{ id = "players", labelText = "Players", icon = "users", group = "VISUALS" },
 	{ id = "world", labelText = "World", icon = "globe", group = "VISUALS" },
 	{ id = "misc", labelText = "Misc", icon = "gift", group = "UTILITIES" },
 	{ id = "extras", labelText = "Extras", icon = "spark", group = "UTILITIES" },
 	{ id = "interface", labelText = "Interface", icon = "window", group = "OTHER" },
 	{ id = "settings", labelText = "Settings", icon = "sliders", group = "OTHER" },
+	{ id = "notifications", labelText = "Notifications", icon = "bell", group = "OTHER", badge = "notifications" },
+	{ id = "configs", labelText = "Config Manager", icon = "folder", group = "OTHER" },
+	{ id = "keybinds", labelText = "Keybinds", icon = "keyboard", group = "OTHER" },
+	{ id = "errors", labelText = "Error Logs", icon = "alert", group = "OTHER" },
 }
 local navItems = {}
 
@@ -4006,13 +5969,23 @@ do
 		})
 		table.insert(accentGradients, { gradient = gradient, kind = "dark" })
 		local _, iconParts = makeIcon(button, def.icon, 13, 7, 16, P.Icon)
-		local textLabel = label(button, "Label", def.labelText, 38, 0, 138, NAV_ITEM_H, 12, P.Subtext, true)
+		local textLabel = label(button, "Label", def.labelText, 38, 0, def.badge and 116 or 138, NAV_ITEM_H, 12, P.Subtext, true)
+		local badge, badgeText = nil, nil
+		if def.badge then
+			-- Unread counter (Notifications row). Hidden while it is zero.
+			badge = frame(button, "NavBadge", 158, 7, 22, 16, P.White, 8, 0, 3)
+			bindAccent(badge, "BackgroundColor3")
+			badgeText = label(badge, "BadgeText", "", 0, 0, 22, 16, 9, P.White, true, CENTER)
+			badge.Visible = false
+		end
 		local item = {
 			id = def.id,
 			group = def.group,
 			button = button,
 			iconParts = iconParts,
 			label = textLabel,
+			badge = badge,
+			badgeText = badgeText,
 			hovered = false,
 			y = 0,
 		}
@@ -4046,6 +6019,18 @@ do
 			end
 		end)
 	end
+
+	-- Unread counter on the Notifications row.
+	local function refreshNotifyBadge(count)
+		local item = navItems["notifications"]
+		if item == nil or item.badge == nil then
+			return
+		end
+		item.badgeText.Text = count > 9 and "9+" or tostring(count)
+		item.badge.Visible = count > 0
+	end
+	V2.notifyCenter.onUnread = refreshNotifyBadge
+	refreshNotifyBadge(V2.notifyCenter.unreadCount())
 
 	-- Scroll the list only when the selected page is outside the visible part.
 	local function revealActive(smooth)
@@ -4206,6 +6191,10 @@ do
 				end
 			end
 			return tabId
+		end,
+		-- Page list for the Keybind Manager.
+		list = function()
+			return NAV_DEFS
 		end,
 		-- A page inside a folded category opens that category first.
 		ensureVisible = function(tabId)
@@ -4737,7 +6726,8 @@ do
 	local _, starParts = makeIcon(latestPanel, "star", 16, 10, 15, P.Icon, "LatestIcon")
 	bindIcon(starParts, false)
 	label(latestPanel, "Title", "Latest Update", 37, 7, 200, 22, 14, P.Text, true)
-	local newPill = frame(latestPanel, "NewPill", LU_W - 16 - 46, 10, 46, 20, P.White, 10)
+	-- NEW pill sits beside the heading so the top-right corner stays clear for the changelog button.
+	local newPill = frame(latestPanel, "NewPill", 154, 8, 46, 20, P.White, 10)
 	bindAccent(newPill, "BackgroundColor3")
 	newPill.BackgroundTransparency = 0.1
 	addStroke(newPill, P.White, 0.72, 1)
@@ -4761,7 +6751,7 @@ do
 		{ key = "fixes", title = "BUG FIXES", tone = 1 },
 	}
 	-- Notes wrap to two lines; with three sections on one release the cap drops
-	-- to one note each so the list always ends above the changelog button.
+	-- to one note each so the list always ends above the artwork along the bottom.
 	local sectionCount = 0
 	for _, spec in ipairs(sectionSpecs) do
 		local items = latest and latest[spec.key]
@@ -4834,16 +6824,83 @@ do
 		spark.Rotation = 45
 	end
 
-	local changelogButton = makeButton(latestPanel, LU_W - 16 - 156, 246, 156, 26, "View Full Changelog", "secondary", function()
-		if not destroyed and V2.changelog and V2.changelog.open then
-			V2.changelog.open()
+	-- Compact button in the top-right corner, on the heading row. It opens the same
+	-- Update History window. On hover a crimson-to-ice wash fades in over the tile,
+	-- the border brightens and the arrow slides 2 px right. Built in a closure so
+	-- its helpers add no locals to this page block.
+	local changelogButton = (function()
+		local button = new("TextButton", latestPanel, {
+			Name = "Button_viewChangelog",
+			Text = "",
+			AutoButtonColor = false,
+			Selectable = false,
+			Active = true,
+			BorderSizePixel = 0,
+			BackgroundColor3 = P.Tile,
+			BackgroundTransparency = 0.2,
+			Position = UDim2.fromOffset(LU_W - 16 - 156, 6),
+			Size = UDim2.fromOffset(156, 24),
+		})
+		addCorner(button, 8)
+		local stroke = addStroke(button, P.Border, 0.84, 1)
+		local wash = frame(button, "HoverWash", 0, 0, 156, 24, P.White, 8, 1, 1)
+		addGradient(wash, "duo", 0)
+		local text = label(button, "Label", "View Full Changelog", 10, 0, 120, 24, 10, P.Text, true)
+		local arrow, arrowParts = makeIcon(button, "arrowRight", 134, 7, 10, P.Icon, "Arrow")
+		bindIcon(arrowParts, true)
+
+		local hovered, pressed = false, false
+		local function paint()
+			local hot = hovered or pressed
+			animate(wash, 0.16, { BackgroundTransparency = pressed and 0.74 or (hot and 0.84 or 1) })
+			animate(button, 0.16, { BackgroundTransparency = pressed and 0.02 or (hot and 0.06 or 0.2) })
+			animate(stroke, 0.16, { Color = hot and P.White or P.Border, Transparency = hot and 0.45 or 0.84 })
+			animate(text, 0.16, { TextColor3 = hot and P.White or P.Text })
+			animate(arrow, 0.16, { Position = UDim2.fromOffset(hot and 136 or 134, 7) })
 		end
-	end, "Button_viewChangelog")
-	local changelogStroke = changelogButton:FindFirstChildOfClass("UIStroke")
-	if changelogStroke then
-		bindAccent(changelogStroke, "Color")
-		changelogStroke.Transparency = 0.45
-	end
+
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			hovered = true
+			paint()
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			hovered = false
+			pressed = false
+			paint()
+		end)
+		button.MouseButton1Down:Connect(function()
+			if destroyed then
+				return
+			end
+			pressed = true
+			paint()
+		end)
+		button.MouseButton1Up:Connect(function()
+			if destroyed then
+				return
+			end
+			pressed = false
+			paint()
+		end)
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			if V2.sounds then
+				V2.sounds.play("click")
+			end
+			if V2.changelog and V2.changelog.open then
+				V2.changelog.open()
+			end
+		end)
+		return button
+	end)()
 
 	-- ========================================================================
 	-- 4. Quick Actions: navigation shortcuts (open the matching page).
@@ -6956,7 +9013,7 @@ do
 		{ key = "version", titleText = "Version", value = "v" .. CONFIG.Version },
 		{ key = "theme", titleText = "Theme", value = THEMES[state.theme] and THEMES[state.theme].Name or "Christmas" },
 		{ key = "scale", titleText = "UI Scale", value = state.uiScale .. "%" },
-		{ key = "shortcut", titleText = "Show / Hide", value = keyLabel(CONFIG.ToggleKey) },
+		{ key = "shortcut", titleText = "Show / Hide", value = V2.keybinds.keyText(V2.keybinds.get("open")) },
 		{ key = "move", titleText = "Move Window", value = "Drag header" },
 	}
 	for index, def in ipairs(aboutRows) do
@@ -6967,6 +9024,11 @@ do
 			divider(aboutCard, "RowLine_" .. index, 24, ry + 24, 332, 0.95)
 		end
 	end
+	V2.keybinds.subscribe(function()
+		if V2.reg.aboutValues.shortcut then
+			V2.reg.aboutValues.shortcut.Text = V2.keybinds.keyText(V2.keybinds.get("open"))
+		end
+	end)
 	makeButton(aboutCard, 90, 404, 200, 42, "Close XTRAA", "danger", function()
 		destroy()
 	end, "Button_closeApp")
@@ -7016,7 +9078,7 @@ do
 
 	local keysCard = makeCard(body, "Card_Keybinds", 0, 224, 516, 262, "Controls & API", "info")
 	local keyRows = {
-		{ key = "Right Shift", value = "Show or hide the window" },
+		{ key = V2.keybinds.keyText(V2.keybinds.get("open")), value = "Show or hide the window" },
 		{ key = "Header drag", value = "Move the window" },
 		{ key = "- button", value = "Collapse into the floating bar" },
 		{ key = "Floating bar", value = "Click to restore, drag to move" },
@@ -7028,9 +9090,17 @@ do
 		local ry = 41 + (index - 1) * 31
 		local tile = frame(keysCard, "KeyRow_" .. index, 12, ry, 492, 28, P.Row, 9)
 		addStroke(tile, P.Border, 0.92)
-		label(tile, "Key", def.key, 12, 5, 160, 18, 10, P.Text, true)
+		local keyNameLabel = label(tile, "Key", def.key, 12, 5, 160, 18, 10, P.Text, true)
+		if index == 1 then
+			V2.reg.settingsBindKey = keyNameLabel
+		end
 		label(tile, "Value", def.value, 180, 5, 300, 18, 10, P.Subtext, false, RIGHT)
 	end
+	V2.keybinds.subscribe(function()
+		if V2.reg.settingsBindKey then
+			V2.reg.settingsBindKey.Text = V2.keybinds.keyText(V2.keybinds.get("open"))
+		end
+	end)
 
 	local sessionCard = makeCard(body, "Card_Session", 528, 0, 380, 486, "Session", "info")
 	local sessionRows = {
@@ -7199,6 +9269,1368 @@ do
 		end
 	end, "Button_resetSounds", "save")
 	label(soundCard, "SoundHint", "Built-in Roblox sounds. Play previews any sound; sound settings save with your configuration.", 232, 311, 660, 16, 10, P.Muted, false)
+end
+
+-- ============================================================================
+-- Notifications page: history, counts and Clear All for the Notification Center
+-- ============================================================================
+do
+	local _, body = createStandardPage("notifications", "Notifications", "Every alert from this session: updates, saves, warnings and errors.", "bell", "OTHER")
+	local center = V2.notifyCenter
+	local renderHistory
+
+	-- Left: summary card with counts, Clear All and sound notes.
+	local summaryCard = makeCard(body, "Card_NotifySummary", 0, 0, 272, 486, "Notification Center", "bell")
+	summaryCard.ClipsDescendants = true
+	local halo = frame(summaryCard, "HeroGlow", 126, 30, 210, 210, P.White, 105, 0.93)
+	bindAccent2(halo, "BackgroundColor3")
+	local heroBadge = frame(summaryCard, "HeroBadge", 16, 46, 58, 58, P.Tile, 18, 0.05)
+	addStroke(heroBadge, P.Border, 0.7, 1.2)
+	local _, heroIcon = makeIcon(heroBadge, "bell", 15, 15, 28, P.Ice, "HeroIcon")
+	bindIcon(heroIcon, true)
+	local totalLabel = label(summaryCard, "TotalCount", "0", 86, 40, 170, 42, 30, P.Text, true)
+	totalLabel.Font = FONT_BLACK
+	label(summaryCard, "TotalHint", "Alerts this session", 88, 82, 170, 16, 10, P.Muted, false)
+
+	local statDefs = {
+		{ kind = "success", title = "Success" },
+		{ kind = "warning", title = "Warnings" },
+		{ kind = "error", title = "Errors" },
+		{ kind = "update", title = "Updates" },
+	}
+	local statValues = {}
+	for index, def in ipairs(statDefs) do
+		local col = (index - 1) % 2
+		local row = math.floor((index - 1) / 2)
+		local tile = frame(summaryCard, "Stat_" .. def.kind, 16 + col * 124, 122 + row * 50, 116, 42, P.Row, 10)
+		addStroke(tile, P.Border, 0.93)
+		frame(tile, "Dot", 10, 17, 8, 8, center.kindColor(def.kind), 4)
+		label(tile, "Title", def.title, 24, 4, 84, 14, 9, P.Muted, false)
+		statValues[def.kind] = label(tile, "Value", "0", 24, 17, 84, 20, 14, P.Text, true)
+	end
+
+	makeButton(summaryCard, 16, 234, 240, 38, "Clear All Notifications", "danger", function()
+		if destroyed then
+			return
+		end
+		center.clear()
+		V2.alert("info", "Notifications cleared", "The notification history is empty.", { record = false, sound = false })
+		if V2.logEvent then
+			V2.logEvent("Notifications cleared", "change")
+		end
+	end, "Button_clearNotifications")
+
+	divider(summaryCard, "SoundDiv", 16, 286, 240, 0.9)
+	label(summaryCard, "SoundTitle", "Alert Sounds", 16, 296, 240, 16, 10, P.Text, true)
+	local soundText = label(summaryCard, "SoundText", "Pop-ups use the Notification sound. Error alerts use the Error sound, and saved alerts use the Save sound. Change or mute them in Settings \u{203A} Sound Effects.", 16, 316, 240, 82, 10, P.Muted, false)
+	soundText.TextWrapped = true
+	local noteText = label(summaryCard, "NoteText", "History keeps the newest 60 alerts. Clear All removes the list and closes open pop-ups.", 16, 414, 240, 54, 9, P.Faint, false)
+	noteText.TextWrapped = true
+
+	-- Right: filter chips, count and the history list.
+	local historyCard = makeCard(body, "Card_NotificationHistory", 284, 0, 624, 486, "History", "clock")
+	local countLabel = label(historyCard, "HistoryCount", "0 alerts", 624 - 16 - 180, 12, 180, 16, 9, P.Muted, false, RIGHT)
+	local filter = "all"
+	makeSegmented(historyCard, 16, 42, 592, 30, {
+		{ value = "all", label = "All" },
+		{ value = "success", label = "Success" },
+		{ value = "warning", label = "Warning" },
+		{ value = "error", label = "Error" },
+		{ value = "update", label = "Update" },
+		{ value = "saved", label = "Saved" },
+		{ value = "info", label = "Notice" },
+	}, "all", function(value)
+		filter = value
+		renderHistory()
+	end, 9, "Segmented_notifyFilter")
+
+	local list = new("ScrollingFrame", historyCard, {
+		Name = "NotifyList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 82),
+		Size = UDim2.fromOffset(600, 392),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.4,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollingEnabled = true,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Active = true,
+		Selectable = false,
+	})
+	table.insert(themeRefreshers, function()
+		list.ScrollBarImageColor3 = theme.AccentSoft
+	end)
+	local emptyTitle = label(historyCard, "NotifyEmptyTitle", "No notifications yet", 40, 226, 544, 24, 14, P.Subtext, true, CENTER)
+	local emptyHint = label(historyCard, "NotifyEmptyHint", "Alerts appear here the moment they pop up.", 40, 252, 544, 18, 10, P.Muted, false, CENTER)
+
+	renderHistory = function()
+		if destroyed then
+			return
+		end
+		for _, child in ipairs(list:GetChildren()) do
+			child:Destroy()
+		end
+		local counts = center.counts()
+		totalLabel.Text = tostring(counts.total)
+		for _, def in ipairs(statDefs) do
+			statValues[def.kind].Text = tostring(counts[def.kind] or 0)
+		end
+		local shown, rowIndex = 0, 0
+		for _, entry in ipairs(center.entries) do
+			if filter == "all" or entry.kind == filter then
+				shown = shown + 1
+				rowIndex = rowIndex + 1
+				local info = center.kindInfo(entry.kind)
+				local color = center.kindColor(entry.kind)
+				local row = frame(list, "NotifyRow_" .. tostring(rowIndex), 4, (rowIndex - 1) * 62, 590, 56, P.Row, 10)
+				addStroke(row, P.Border, 0.94)
+				local badge = frame(row, "Badge", 12, 15, 26, 26, color, 13, 0.82)
+				addStroke(badge, color, 0.5, 1)
+				makeIcon(badge, info.icon, 7, 7, 12, color)
+				local headlineLabel = label(row, "Headline", entry.title or entry.message, 46, entry.title and 9 or 18, 400, 16, 11, P.Text, true)
+				headlineLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				if entry.title then
+					local detailLabel = label(row, "Detail", entry.message, 46, 26, 400, 15, 10, P.Subtext, false)
+					detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				end
+				label(row, "Kind", info.label, 456, 9, 122, 15, 9, color, true, RIGHT)
+				label(row, "Time", entry.stamp or "", 456, 28, 122, 14, 9, P.Faint, false, RIGHT)
+			end
+		end
+		list.CanvasSize = UDim2.fromOffset(0, rowIndex * 62)
+		list.CanvasPosition = Vector2.new(0, 0)
+		if rowIndex == 0 then
+			if counts.total == 0 then
+				emptyTitle.Text = "No notifications yet"
+				emptyHint.Text = "Alerts appear here the moment they pop up."
+			else
+				emptyTitle.Text = "Nothing in this filter"
+				emptyHint.Text = "Choose All to see every notification again."
+			end
+			emptyTitle.Visible = true
+			emptyHint.Visible = true
+		else
+			emptyTitle.Visible = false
+			emptyHint.Visible = false
+		end
+		if filter == "all" then
+			countLabel.Text = tostring(counts.total) .. (counts.total == 1 and " alert" or " alerts")
+		else
+			countLabel.Text = tostring(shown) .. " of " .. tostring(counts.total)
+		end
+	end
+
+	center.subscribe(renderHistory)
+	table.insert(themeRefreshers, renderHistory)
+	renderHistory()
+end
+
+-- ============================================================================
+-- Configuration Manager page: create, rename, save, load, duplicate, export, import
+-- ============================================================================
+do
+	local _, body = createStandardPage("configs", "Configuration Manager", "Named setups for your settings and keybinds. XTRAA only writes its own files.", "folder", "OTHER")
+	local cfg = V2.configs
+	local renderConfigs, openEditor, closeEditor, confirmEditor
+
+	-- Left column: active configuration and storage notes.
+	local activeCard = makeCard(body, "Card_ActiveConfig", 0, 0, 280, 200, "Active Configuration", "folder")
+	activeCard.ClipsDescendants = true
+	local activeGlow = frame(activeCard, "Glow", 150, -60, 210, 210, P.White, 105, 0.93)
+	bindAccent2(activeGlow, "BackgroundColor3")
+	local activePill = frame(activeCard, "ActivePill", 16, 44, 62, 20, P.White, 10, 0.12, 2)
+	bindAccent(activePill, "BackgroundColor3")
+	addStroke(activePill, P.White, 0.72, 1)
+	label(activePill, "Text", "ACTIVE", 0, 0, 62, 20, 8, P.White, true, CENTER)
+	local activeName = label(activeCard, "ActiveName", "--", 16, 70, 248, 28, 17, P.Text, true)
+	activeName.TextTruncate = Enum.TextTruncate.AtEnd
+	local activeMeta = label(activeCard, "ActiveMeta", "Updated --", 16, 100, 248, 14, 9, P.Muted, false)
+	local activeCount = label(activeCard, "ActiveCount", "0 configurations", 16, 116, 248, 14, 9, P.Faint, false)
+	makeButton(activeCard, 16, 144, 248, 38, "New Configuration", "primary", function()
+		openEditor("create")
+	end, "Button_newConfig")
+
+	local storageCard = makeCard(body, "Card_ConfigStorage", 0, 210, 280, 276, "How It Works", "info")
+	local storageFile = label(storageCard, "StorageFile", "File: XTRAA_Configs.cfg", 16, 42, 248, 14, 10, P.Text, true)
+	local storageNote = label(storageCard, "StorageNote", "", 16, 60, 248, 30, 9, P.Muted, false)
+	storageNote.TextWrapped = true
+	local infoLines = {
+		"Each configuration stores your interface preferences, themes, feature settings and keybinds.",
+		"Load applies a configuration at once. Save stores your current settings in that configuration.",
+		"Export writes XTRAA_Export_<name>.cfg and copies the text. Import accepts an exported file or exported text.",
+	}
+	for index, text in ipairs(infoLines) do
+		local line = label(storageCard, "InfoLine_" .. index, text, 16, 96 + (index - 1) * 40, 248, 38, 9, P.Subtext, false)
+		line.TextWrapped = true
+	end
+	local trustText = label(storageCard, "TrustText", "XTRAA only writes XTRAA.cfg, XTRAA_Configs.cfg, XTRAA_ErrorLog.txt and XTRAA_Export_* files. It never touches other files.", 16, 218, 248, 46, 9, P.Faint, false)
+	trustText.TextWrapped = true
+
+	-- Right: the configuration list with an inline editor bar above it.
+	local listCard = makeCard(body, "Card_ConfigList", 292, 0, 616, 486, "Configurations", "save")
+	local listCount = label(listCard, "ListCount", "", 356, 12, 160, 16, 9, P.Muted, false, RIGHT)
+	V2.makeSmallButton(listCard, 532, 8, 68, 24, "Import", "secondary", function()
+		openEditor("import")
+	end, "Button_importConfig")
+
+	local editorMode, editorTarget = nil, nil
+	local editor = frame(listCard, "ConfigEditor", 12, 40, 592, 64, P.Tile, 12, 0.2)
+	editor.Visible = false
+	addStroke(editor, P.Border, 0.86, 1)
+	local editorTitle = label(editor, "EditorTitle", "", 12, 7, 320, 14, 9, P.Subtext, true)
+	local editorInput = new("TextBox", editor, {
+		Name = "EditorInput",
+		Text = "",
+		PlaceholderText = "Configuration name",
+		Font = FONT_BOLD,
+		TextSize = 11,
+		TextColor3 = P.Text,
+		PlaceholderColor3 = P.Faint,
+		ClearTextOnFocus = false,
+		MultiLine = false,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextWrapped = false,
+		BackgroundColor3 = P.Field,
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 24),
+		Size = UDim2.fromOffset(400, 30),
+		Active = true,
+	})
+	addCorner(editorInput, 8)
+	addStroke(editorInput, P.Border, 0.86, 1)
+	local editorHint = label(editor, "EditorHint", "", 12, 58, 410, 14, 9, P.Muted, false)
+	local editorOk = V2.makeSmallButton(editor, 424, 24, 72, 30, "Create", "primary", function()
+		confirmEditor()
+	end, "Button_editorConfirm")
+	V2.makeSmallButton(editor, 504, 24, 76, 30, "Cancel", "secondary", function()
+		closeEditor()
+	end, "Button_editorCancel")
+
+	local listScroll = new("ScrollingFrame", listCard, {
+		Name = "ConfigList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 112),
+		Size = UDim2.fromOffset(592, 362),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.4,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollingEnabled = true,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Active = true,
+		Selectable = false,
+	})
+	table.insert(themeRefreshers, function()
+		listScroll.ScrollBarImageColor3 = theme.AccentSoft
+	end)
+
+	local function applyEditorLayout()
+		local importMode = editorMode == "import"
+		local editorHeight = importMode and 96 or 64
+		editor.Size = UDim2.fromOffset(592, editorHeight)
+		editorInput.Size = UDim2.fromOffset(400, importMode and 54 or 30)
+		editorInput.TextYAlignment = importMode and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center
+		editorInput.TextWrapped = importMode
+		editorHint.Position = UDim2.fromOffset(12, importMode and 80 or 58)
+		editor.Visible = editorMode ~= nil
+		local top = editor.Visible and (40 + editorHeight + 8) or 40
+		listScroll.Position = UDim2.fromOffset(12, top)
+		listScroll.Size = UDim2.fromOffset(592, 486 - top - 12)
+	end
+
+	local function setEditorHint(text, bad)
+		editorHint.Text = text
+		editorHint.TextColor3 = bad and P.RoseText or P.Muted
+	end
+
+	closeEditor = function()
+		editorMode = nil
+		editorTarget = nil
+		editorInput.Text = ""
+		setEditorHint("", false)
+		applyEditorLayout()
+	end
+
+	openEditor = function(mode, target)
+		if destroyed then
+			return
+		end
+		editorMode = mode
+		editorTarget = target or nil
+		editorInput.Text = ""
+		editorInput.MultiLine = mode == "import"
+		if mode == "create" then
+			editorTitle.Text = "New configuration name"
+			editorInput.PlaceholderText = "My Configuration"
+			editorInput.Text = cfg.uniqueName("My Configuration")
+			editorOk.Text = "Create"
+			setEditorHint("Letters, numbers, spaces, dashes and dots (up to 24 characters).", false)
+		elseif mode == "rename" then
+			editorTitle.Text = "Rename \"" .. tostring(target) .. "\""
+			editorInput.PlaceholderText = "Configuration name"
+			editorInput.Text = tostring(target or "")
+			editorOk.Text = "Rename"
+			setEditorHint("Letters, numbers, spaces, dashes and dots (up to 24 characters).", false)
+		elseif mode == "import" then
+			editorTitle.Text = "Import a configuration"
+			editorInput.PlaceholderText = "Paste exported configuration text here..."
+			editorOk.Text = "Import"
+			setEditorHint("Paste export text or the contents of an XTRAA_Export file. Nothing else is imported.", false)
+		end
+		applyEditorLayout()
+		pcall(function()
+			editorInput:CaptureFocus()
+		end)
+	end
+
+	confirmEditor = function()
+		if destroyed or editorMode == nil then
+			return
+		end
+		local text = tostring(editorInput.Text or "")
+		if editorMode == "create" then
+			local ok, result = cfg.new(text)
+			if ok then
+				closeEditor()
+				if V2.logEvent then
+					V2.logEvent("Created configuration " .. result, "change")
+				end
+				V2.alert("success", "Configuration created", "'" .. result .. "' was created from your current settings.")
+			elseif result == "empty" then
+				setEditorHint("Enter a name for the configuration.", true)
+			else
+				setEditorHint("That name is already in use. Pick another name.", true)
+			end
+		elseif editorMode == "rename" then
+			local target = editorTarget
+			local ok, result = cfg.rename(target, text)
+			if ok and result == target then
+				-- Same name: nothing changed, so no toast and no log entry.
+				closeEditor()
+			elseif ok then
+				closeEditor()
+				if V2.logEvent then
+					V2.logEvent("Renamed configuration to " .. result, "change")
+				end
+				V2.alert("success", "Configuration renamed", "The configuration is now called '" .. result .. "'.")
+			elseif result == "empty" then
+				setEditorHint("Enter a new name for the configuration.", true)
+			elseif result == "exists" then
+				setEditorHint("Another configuration already uses that name.", true)
+			else
+				setEditorHint("That configuration no longer exists.", true)
+			end
+		elseif editorMode == "import" then
+			local ok, result = cfg.importText(text)
+			if ok then
+				closeEditor()
+				if V2.logEvent then
+					V2.logEvent("Imported configuration " .. result, "change")
+				end
+				V2.alert("success", "Configuration imported", "'" .. result .. "' was added. Use Load to apply it.")
+			else
+				setEditorHint("That text is not an XTRAA configuration. Paste a full exported file or export text.", true)
+				V2.alert("warning", "Import failed", "That text is not an XTRAA configuration. Paste a full exported file or export text.")
+				if V2.errorLog then
+					V2.errorLog.add({ level = "warning", category = "Configs", title = "A configuration import was rejected", detail = "The pasted text has no recognised XTRAA settings.", hint = "Paste the full text of an XTRAA_Export file, including its setting lines, then try again." })
+				end
+			end
+		end
+	end
+
+	local function loadConfig(name)
+		local ok, result = cfg.load(name)
+		if ok then
+			if V2.logEvent then
+				V2.logEvent("Loaded configuration " .. result, "change")
+			end
+			V2.alert("success", "Configuration loaded", "'" .. result .. "' is now active.")
+		end
+	end
+
+	local function saveConfig(name)
+		local ok, result = cfg.save(name)
+		if ok then
+			if V2.logEvent then
+				V2.logEvent("Saved configuration " .. result, "change")
+			end
+			V2.alert("saved", "Configuration saved", "Your current settings are stored in '" .. result .. "'.")
+		end
+	end
+
+	local function duplicateConfig(name)
+		local ok, result = cfg.duplicate(name)
+		if ok then
+			if V2.logEvent then
+				V2.logEvent("Duplicated configuration " .. name, "change")
+			end
+			V2.alert("success", "Configuration duplicated", "Created '" .. result .. "' from '" .. name .. "'.")
+		end
+	end
+
+	local function exportConfig(name)
+		local ok, fileName, wrote, copied = cfg.export(name)
+		if not ok then
+			return
+		end
+		local message
+		if wrote and copied then
+			message = "Saved to " .. fileName .. " and copied to the clipboard."
+		elseif wrote then
+			message = "Saved to " .. fileName .. ". Clipboard is not available in this executor."
+		elseif copied then
+			message = "Copied to the clipboard. No file access, so no file was written."
+		else
+			message = "Export failed: this executor has no file access and no clipboard."
+		end
+		if wrote or copied then
+			V2.alert("saved", "Configuration exported", message)
+		else
+			V2.alert("warning", "Export failed", message)
+			if V2.errorLog then
+				V2.errorLog.add({ level = "warning", category = "Configs", title = "A configuration could not be exported", detail = "writefile and setclipboard are both unavailable.", hint = "Your executor blocks file and clipboard access. Copy the configuration with Copy Config in Settings instead." })
+			end
+		end
+	end
+
+	local function deleteConfig(name)
+		local ok, switched = cfg.delete(name)
+		if ok then
+			if V2.logEvent then
+				V2.logEvent("Deleted configuration " .. name, "change")
+			end
+			local message = "'" .. name .. "' was removed."
+			if switched then
+				message = message .. " '" .. switched .. "' is now active."
+			end
+			V2.alert("success", "Configuration deleted", message)
+		elseif switched == "last" then
+			V2.alert("warning", "Cannot delete the last configuration", "Keep at least one configuration so your settings always have a home.")
+		end
+	end
+
+	renderConfigs = function()
+		if destroyed then
+			return
+		end
+		for _, child in ipairs(listScroll:GetChildren()) do
+			child:Destroy()
+		end
+		local info = cfg.info()
+		local profiles = cfg.list()
+		local activeNameNow = cfg.activeName()
+		local activeProfile = cfg.get(activeNameNow)
+		activeName.Text = tostring(activeNameNow or "--")
+		activeMeta.Text = "Updated " .. tostring(activeProfile and activeProfile.updated or "--")
+		activeCount.Text = tostring(#profiles) .. (#profiles == 1 and " configuration" or " configurations")
+		if info.hasFiles then
+			storageFile.Text = "File: " .. info.fileName
+			storageNote.Text = info.fileOk and "Stored in the Xeno workspace folder. Export files are written there too." or "The file could not be written. Changes stay for this session."
+		else
+			storageFile.Text = "Session only (no file access)"
+			storageNote.Text = "This executor has no writefile. Configurations last until the game closes."
+		end
+		listCount.Text = tostring(#profiles) .. " saved"
+		for index, profile in ipairs(profiles) do
+			local isActive = profile.name == activeNameNow
+			local row = frame(listScroll, "ConfigRow_" .. tostring(index), 0, (index - 1) * 98, 592, 88, P.Row, 12)
+			addStroke(row, isActive and theme.Accent or P.Border, isActive and 0.4 or 0.93, 1)
+			if isActive then
+				frame(row, "ActiveStrip", 0, 12, 3, 64, theme.Accent, 1.5, 0, 2)
+			end
+			local nameLabel = label(row, "Name", profile.name, 14, 8, 250, 20, 13, P.Text, true)
+			nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			if isActive then
+				local activeBadge = frame(row, "ActiveBadge", 388, 10, 56, 18, theme.Accent, 9, 0.12, 2)
+				addStroke(activeBadge, P.White, 0.72, 1)
+				label(activeBadge, "Text", "ACTIVE", 0, 0, 56, 18, 8, P.White, true, CENTER)
+			end
+			local createdLabel = label(row, "Created", "Created " .. tostring(profile.created or "--"), 14, 32, 240, 13, 9, P.Muted, false)
+			createdLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local updatedLabel = label(row, "Updated", "Updated " .. tostring(profile.updated or "--"), 14, 47, 240, 13, 9, P.Muted, false)
+			updatedLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			label(row, "SettingCount", tostring(cfg.settingCount(profile.name)) .. " settings", 14, 63, 240, 13, 9, P.Faint, false)
+
+			V2.makeSmallButton(row, 452, 7, 62, 22, "Load", "primary", function()
+				loadConfig(profile.name)
+			end, "Button_loadConfig_" .. tostring(index))
+			V2.makeSmallButton(row, 520, 7, 62, 22, "Save", "secondary", function()
+				saveConfig(profile.name)
+			end, "Button_saveConfig_" .. tostring(index))
+			V2.makeSmallButton(row, 452, 33, 62, 22, "Rename", "secondary", function()
+				openEditor("rename", profile.name)
+			end, "Button_renameConfig_" .. tostring(index))
+			V2.makeSmallButton(row, 520, 33, 62, 22, "Duplicate", "secondary", function()
+				duplicateConfig(profile.name)
+			end, "Button_duplicateConfig_" .. tostring(index))
+			V2.makeSmallButton(row, 452, 59, 62, 22, "Export", "secondary", function()
+				exportConfig(profile.name)
+			end, "Button_exportConfig_" .. tostring(index))
+			V2.makeSmallButton(row, 520, 59, 62, 22, "Delete", "danger", function()
+				deleteConfig(profile.name)
+			end, "Button_deleteConfig_" .. tostring(index))
+		end
+		listScroll.CanvasSize = UDim2.fromOffset(0, #profiles * 98)
+	end
+
+	cfg.subscribe(renderConfigs)
+	-- Rows take the theme accent directly, so a theme change rebuilds them with the new colour.
+	table.insert(themeRefreshers, renderConfigs)
+	applyEditorLayout()
+	renderConfigs()
+end
+
+-- ============================================================================
+-- Keybind Manager page: window shortcuts (left) and page shortcuts (right)
+-- ============================================================================
+do
+	local _, body = createStandardPage("keybinds", "Keybind Manager", "Choose your own keys for the window and for every page. Conflicting keys are blocked.", "keyboard", "OTHER")
+	local kb = V2.keybinds
+	local rowSets = {}
+	local refreshRows, toggleCapture, flashRow
+	local statusLabel
+	local flashToken = 0
+	local flashing = false
+	local flashAction = nil
+
+	-- Left: the four window shortcuts with descriptions.
+	local windowCard = makeCard(body, "Card_WindowShortcuts", 0, 0, 320, 486, "Window Shortcuts", "keyboard")
+	local windowSub = label(windowCard, "WindowSub", "Press Change Key, then press the key you want. Esc cancels the capture; Backspace or Delete clears the shortcut.", 16, 38, 288, 30, 9, P.Muted, false)
+	windowSub.TextWrapped = true
+
+	for index, def in ipairs(kb.defs) do
+		local tile = frame(windowCard, "KeybindRow_" .. def.id, 12, 72 + (index - 1) * 78, 296, 70, P.Row, 11)
+		addStroke(tile, P.Border, 0.93)
+		label(tile, "Title", def.title, 12, 8, 158, 16, 11, P.Text, true)
+		local descLabel = label(tile, "Desc", def.desc, 12, 24, 154, 28, 9, P.Muted, false)
+		descLabel.TextWrapped = true
+		descLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local chip = frame(tile, "KeyChip", 178, 8, 106, 24, P.Field, 8)
+		local chipStroke = addStroke(chip, P.Border, 0.86, 1)
+		local chipLabel = label(chip, "Key", "Not set", 2, 0, 102, 24, 10, P.Text, true, CENTER)
+		chipLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local button = V2.makeSmallButton(tile, 178, 38, 106, 24, "Change Key", "secondary", function()
+			toggleCapture(def.id)
+		end, "Button_bind_" .. def.id)
+		rowSets[def.id] = { chip = chip, chipStroke = chipStroke, chipLabel = chipLabel, button = button }
+	end
+
+	divider(windowCard, "WindowDiv", 16, 388, 288, 0.9)
+	makeButton(windowCard, 16, 398, 288, 36, "Reset Shortcut Defaults", "danger", function()
+		if destroyed then
+			return
+		end
+		kb.reset()
+	end, "Button_resetKeybinds")
+	local windowHint = label(windowCard, "WindowHint", "Open GUI keeps the classic Right Shift show / hide toggle by default. Each change saves to XTRAA.cfg at once.", 16, 440, 288, 32, 9, P.Faint, false, CENTER)
+	windowHint.TextWrapped = true
+
+	-- Right: one row per page.
+	local pageCard = makeCard(body, "Card_PageShortcuts", 332, 0, 576, 486, "Page Shortcuts", "grid")
+	label(pageCard, "PageSub", "Open any page from the keyboard. No page shortcut is set by default.", 16, 37, 350, 14, 9, P.Muted, false)
+	statusLabel = label(pageCard, "CaptureStatus", "", 372, 33, 188, 20, 9, P.Text, true, RIGHT)
+	statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	local navScroll = new("ScrollingFrame", pageCard, {
+		Name = "PageShortcutList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 58),
+		Size = UDim2.fromOffset(552, 416),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.4,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollingEnabled = true,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Active = true,
+		Selectable = false,
+	})
+	table.insert(themeRefreshers, function()
+		navScroll.ScrollBarImageColor3 = theme.AccentSoft
+	end)
+	local navIndex = 0
+	for _, action in ipairs(kb.actions()) do
+		if action.group == "nav" then
+			navIndex = navIndex + 1
+			local row = frame(navScroll, "PageBindRow_" .. action.page, 0, (navIndex - 1) * 50, 540, 44, P.Row, 10)
+			addStroke(row, P.Border, 0.93)
+			local marker = frame(row, "Marker", 13, 16, 12, 12, P.White, 3, 0.85, 1)
+			marker.Rotation = 45
+			bindAccent2(marker, "BackgroundColor3")
+			local titleLabel = label(row, "Title", action.title, 36, 0, 280, 44, 11, P.Text, true)
+			titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local chip = frame(row, "KeyChip", 326, 10, 106, 24, P.Field, 8)
+			local chipStroke = addStroke(chip, P.Border, 0.86, 1)
+			local chipLabel = label(chip, "Key", "Not set", 2, 0, 102, 24, 10, P.Text, true, CENTER)
+			chipLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local button = V2.makeSmallButton(row, 440, 10, 90, 24, "Change Key", "secondary", function()
+				toggleCapture(action.id)
+			end, "Button_pageBind_" .. action.page)
+			rowSets[action.id] = { chip = chip, chipStroke = chipStroke, chipLabel = chipLabel, button = button }
+		end
+	end
+	navScroll.CanvasSize = UDim2.fromOffset(0, navIndex * 50)
+
+	toggleCapture = function(actionId)
+		if destroyed then
+			return
+		end
+		local capture = kb.capture
+		if capture and capture.action == actionId then
+			kb.cancelCapture()
+		else
+			kb.beginCapture(actionId)
+		end
+	end
+
+	refreshRows = function()
+		if destroyed then
+			return
+		end
+		local capture = kb.capture
+		for actionId, row in pairs(rowSets) do
+			local keyName = kb.get(actionId)
+			local capturing = capture ~= nil and capture.action == actionId
+			row.chipLabel.Text = capturing and "Press a key..." or kb.keyText(keyName)
+			row.chipLabel.TextColor3 = capturing and P.White or (keyName and P.Text or P.Faint)
+			row.chipStroke.Color = capturing and P.White or P.Border
+			row.chipStroke.Transparency = capturing and 0.25 or 0.86
+			row.chip.BackgroundColor3 = capturing and P.TileHover or P.Field
+			row.button.Text = capturing and "Cancel" or "Change Key"
+		end
+		if capture then
+			flashing = false
+			flashAction = nil
+			statusLabel.Text = "Listening: " .. kb.titleFor(capture.action)
+			statusLabel.TextColor3 = P.Ice
+		elseif flashing then
+			-- Keep the green confirmation on the changed row until its timer ends.
+			if flashAction and rowSets[flashAction] then
+				local row = rowSets[flashAction]
+				row.chip.BackgroundColor3 = Color3.fromRGB(26, 54, 46)
+				row.chipStroke.Color = P.Green
+				row.chipStroke.Transparency = 0.35
+			end
+		else
+			statusLabel.Text = ""
+			statusLabel.TextColor3 = P.Muted
+		end
+	end
+
+	flashRow = function(row, actionId, text)
+		flashing = true
+		flashAction = actionId
+		flashToken = flashToken + 1
+		local token = flashToken
+		statusLabel.Text = text
+		statusLabel.TextColor3 = P.Green
+		if row then
+			row.chip.BackgroundColor3 = Color3.fromRGB(26, 54, 46)
+			row.chipStroke.Color = P.Green
+			row.chipStroke.Transparency = 0.35
+		end
+		task.delay(1.6, function()
+			if destroyed or flashToken ~= token then
+				return
+			end
+			flashing = false
+			flashAction = nil
+			refreshRows()
+		end)
+	end
+
+	kb.onCapture = refreshRows
+	kb.subscribe(function(event)
+		if destroyed or event == nil then
+			return
+		end
+		if event.type == "assign" then
+			refreshRows()
+			local row = rowSets[event.action]
+			if row then
+				row.chipLabel.Text = kb.keyText(event.key)
+				row.chipLabel.TextColor3 = P.Text
+			end
+			flashRow(row, event.action, "Saved: " .. kb.titleFor(event.action) .. " = " .. kb.keyText(event.key))
+		elseif event.type == "clear" then
+			refreshRows()
+			local row = rowSets[event.action]
+			if row then
+				row.chipLabel.Text = kb.keyText(kb.get(event.action))
+				row.chipLabel.TextColor3 = P.Faint
+			end
+			flashRow(row, event.action, "Saved: " .. kb.titleFor(event.action) .. " cleared")
+		elseif event.type == "reset" then
+			refreshRows()
+			flashRow(rowSets["open"], "open", "Defaults restored")
+		else
+			refreshRows()
+		end
+	end)
+	refreshRows()
+end
+
+-- ============================================================================
+-- Error Logs page: errors and warnings in plain words, with search and export
+-- ============================================================================
+do
+	local _, body = createStandardPage("errors", "Error Logs", "Errors and warnings in plain words, with details you can copy or save.", "alert", "OTHER")
+	local log = V2.errorLog
+	local renderErrors, copyReport, exportLogs, clearLogs
+	local filter, query = "all", ""
+
+	-- Toolbar: search box, severity filter and three actions.
+	local toolbar = makeCard(body, "Card_ErrorToolbar", 0, 0, 908, 62, nil)
+	makeIcon(toolbar, "search", 16, 22, 16, P.Faint, "SearchIcon")
+	local searchBox = new("TextBox", toolbar, {
+		Name = "ErrorSearch",
+		Text = "",
+		PlaceholderText = "Search logs: title, text, category...",
+		Font = FONT_REGULAR,
+		TextSize = 11,
+		TextColor3 = P.Text,
+		PlaceholderColor3 = P.Faint,
+		ClearTextOnFocus = false,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		BackgroundColor3 = P.Field,
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(40, 16),
+		Size = UDim2.fromOffset(286, 30),
+		Active = true,
+	})
+	addCorner(searchBox, 9)
+	addStroke(searchBox, P.Border, 0.86, 1)
+	makeSegmented(toolbar, 338, 17, 194, 28, {
+		{ value = "all", label = "All" },
+		{ value = "errors", label = "Errors" },
+		{ value = "warnings", label = "Warnings" },
+	}, "all", function(value)
+		filter = value
+		renderErrors()
+	end, 9, "Segmented_errorFilter")
+	V2.makeSmallButton(toolbar, 546, 15, 110, 32, "Copy Report", "secondary", function()
+		copyReport()
+	end, "Button_copyErrors")
+	V2.makeSmallButton(toolbar, 664, 15, 110, 32, "Export Logs", "secondary", function()
+		exportLogs()
+	end, "Button_exportErrors")
+	V2.makeSmallButton(toolbar, 782, 15, 110, 32, "Clear Logs", "danger", function()
+		clearLogs()
+	end, "Button_clearErrors")
+
+	-- List: newest first, each row in plain words with Copy.
+	local listCard = makeCard(body, "Card_ErrorLogs", 0, 72, 908, 414, "Log History", "alert")
+	local orderLabel = label(listCard, "OrderLabel", "Newest first", 590, 13, 90, 16, 9, P.Faint, false, RIGHT)
+	local countPill = frame(listCard, "CountPill", 692, 10, 200, 20, P.Tile, 10, 0.2, 2)
+	addStroke(countPill, P.Border, 0.86, 1)
+	local countLabel = label(countPill, "CountText", "0 entries", 0, 0, 200, 20, 9, P.Subtext, true, CENTER)
+	local scroll = new("ScrollingFrame", listCard, {
+		Name = "ErrorList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 40),
+		Size = UDim2.fromOffset(884, 362),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.4,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollingEnabled = true,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Active = true,
+		Selectable = false,
+	})
+	table.insert(themeRefreshers, function()
+		scroll.ScrollBarImageColor3 = theme.AccentSoft
+	end)
+	local emptyTitle = label(listCard, "ErrorEmptyTitle", "No errors or warnings", 40, 180, 828, 24, 14, P.Subtext, true, CENTER)
+	local emptyHint = label(listCard, "ErrorEmptyHint", "XTRAA has not logged any problems this session.", 40, 206, 828, 18, 10, P.Muted, false, CENTER)
+
+	local function matches(entry, needle)
+		if filter == "errors" and entry.level ~= "error" then
+			return false
+		end
+		if filter == "warnings" and entry.level ~= "warning" then
+			return false
+		end
+		if needle == "" then
+			return true
+		end
+		local haystack = string.lower(tostring(entry.title or "") .. " " .. tostring(entry.detail or "") .. " " .. tostring(entry.hint or "") .. " " .. tostring(entry.category or "") .. " " .. tostring(entry.level or ""))
+		return string.find(haystack, needle, 1, true) ~= nil
+	end
+
+	renderErrors = function()
+		if destroyed then
+			return
+		end
+		for _, child in ipairs(scroll:GetChildren()) do
+			child:Destroy()
+		end
+		local needle = string.lower(string.match(tostring(query or ""), "^%s*(.-)%s*$") or "")
+		local errors, warnings = log.counts()
+		local shown, rowIndex = 0, 0
+		for _, entry in ipairs(log.entries) do
+			if matches(entry, needle) then
+				shown = shown + 1
+				rowIndex = rowIndex + 1
+				local isWarning = entry.level == "warning"
+				local color = isWarning and P.Amber or P.Red
+				local levelText = isWarning and "WARNING" or "ERROR"
+				if entry.count and entry.count > 1 then
+					levelText = levelText .. "  x" .. tostring(entry.count)
+				end
+				local row = frame(scroll, "LogRow_" .. tostring(rowIndex), 0, (rowIndex - 1) * 82, 872, 74, P.Row, 10)
+				addStroke(row, P.Border, 0.93)
+				frame(row, "SeverityBar", 0, 10, 3, 54, color, 1.5, 0, 2)
+				local badge = frame(row, "SeverityBadge", 12, 10, 26, 26, color, 13, 0.82, 2)
+				addStroke(badge, color, 0.5, 1)
+				makeIcon(badge, "alert", 7, 7, 12, color)
+				label(row, "Level", levelText, 48, 8, 82, 14, 9, color, true)
+				local categoryPill = frame(row, "CategoryPill", 132, 7, 110, 17, P.Tile, 8, 0.15, 2)
+				addStroke(categoryPill, P.Border, 0.88, 1)
+				local categoryLabel = label(categoryPill, "Category", entry.category, 2, 0, 106, 17, 8, P.Subtext, true, CENTER)
+				categoryLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				local titleLabel = label(row, "Title", entry.title, 48, 25, 596, 15, 11, P.Text, true)
+				titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				local detailText = entry.detail ~= "" and ("Details: " .. entry.detail) or ""
+				local detailLabel = label(row, "Detail", detailText, 48, 40, 596, 13, 9, P.Subtext, false)
+				detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				local hintLabel = label(row, "Hint", entry.hint, 48, 54, 596, 13, 9, P.Muted, false)
+				hintLabel.TextTruncate = Enum.TextTruncate.AtEnd
+				V2.makeSmallButton(row, 790, 9, 68, 22, "Copy", "secondary", function()
+					V2.copyToClipboard(log.entryText(entry), "Log entry")
+				end, "Button_copyLog_" .. tostring(rowIndex))
+				label(row, "Time", entry.stamp or "", 660, 46, 198, 14, 9, P.Faint, false, RIGHT)
+			end
+		end
+		scroll.CanvasSize = UDim2.fromOffset(0, rowIndex * 82)
+		scroll.CanvasPosition = Vector2.new(0, 0)
+		if rowIndex == 0 then
+			if #log.entries == 0 then
+				emptyTitle.Text = "No errors or warnings"
+				emptyHint.Text = "XTRAA has not logged any problems this session."
+			else
+				emptyTitle.Text = "No matching logs"
+				emptyHint.Text = "Try another search or choose All."
+			end
+			emptyTitle.Visible = true
+			emptyHint.Visible = true
+		else
+			emptyTitle.Visible = false
+			emptyHint.Visible = false
+		end
+		if shown == #log.entries then
+			countLabel.Text = tostring(#log.entries) .. (#log.entries == 1 and " entry  \u{2022}  " or " entries  \u{2022}  ") .. tostring(errors) .. " errors, " .. tostring(warnings) .. " warnings"
+		else
+			countLabel.Text = tostring(shown) .. " of " .. tostring(#log.entries) .. " entries shown"
+		end
+	end
+
+	copyReport = function()
+		if destroyed then
+			return
+		end
+		if #log.entries == 0 then
+			V2.alert("warning", "Nothing to copy", "The error log is empty.")
+			return
+		end
+		V2.copyToClipboard(log.reportText(), "Error report")
+	end
+
+	exportLogs = function()
+		if destroyed then
+			return
+		end
+		if #log.entries == 0 then
+			V2.alert("warning", "Nothing to export", "The error log is empty.")
+			return
+		end
+		local wrote, copied, fileName = log.export()
+		local message
+		if wrote and copied then
+			message = "Saved to " .. fileName .. " and copied to the clipboard."
+		elseif wrote then
+			message = "Saved to " .. fileName .. "."
+		elseif copied then
+			message = "Copied to the clipboard. No file access, so no file was written."
+		else
+			message = "Export failed: this executor has no file access and no clipboard."
+		end
+		if wrote or copied then
+			V2.alert("saved", "Error log exported", message)
+		else
+			V2.alert("warning", "Export failed", message)
+		end
+	end
+
+	clearLogs = function()
+		if destroyed then
+			return
+		end
+		if #log.entries == 0 then
+			V2.alert("info", "The log is already empty", "There is nothing to clear.", { record = false, sound = false })
+			return
+		end
+		log.clear()
+		if V2.logEvent then
+			V2.logEvent("Error logs cleared", "change")
+		end
+		V2.alert("info", "Error logs cleared", "The error and warning list is empty.", { record = false, sound = false })
+	end
+
+	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		if destroyed then
+			return
+		end
+		query = tostring(searchBox.Text or "")
+		renderErrors()
+	end)
+	log.subscribe(renderErrors)
+	table.insert(themeRefreshers, renderErrors)
+	renderErrors()
+end
+
+-- ============================================================================
+-- Hitbox Editor page: presets, sizes, colors, player selection and live preview
+-- ============================================================================
+do
+	local _, body = createStandardPage("hitbox", "Hitbox Editor", "Edit player hitboxes in your own test session with presets, colors and a live preview.", "cube", "VISUALS")
+	local hb = V2.hitbox
+	local refreshPreview, renderPlayers
+
+	local function studText(value)
+		value = tonumber(value) or 0
+		if math.abs(value - math.floor(value + 0.5)) < 0.01 then
+			return tostring(math.floor(value + 0.5))
+		end
+		return string.format("%.1f", value)
+	end
+	local function sizeFormat(value)
+		return studText(value) .. " studs"
+	end
+	local function percentFormat(value)
+		return tostring(value) .. "%"
+	end
+	local function pixelFormat(value)
+		return tostring(value) .. " px"
+	end
+
+	-- Toolbar: server authorization status, Check Server, Apply and Reset Defaults.
+	local toolbar = makeCard(body, "Card_HitboxServer", 0, 0, 908, 62, nil)
+	local statusDot = frame(toolbar, "StatusDot", 16, 26, 10, 10, P.Amber, 5)
+	local serverTitle = label(toolbar, "ServerTitle", "Hitbox Server: Not Connected", 34, 8, 420, 18, 12, P.Text, true)
+	local serverDetail = label(toolbar, "ServerDetail", "", 34, 26, 424, 30, 9, P.Muted, false)
+	serverDetail.TextWrapped = true
+	local applyLabel = label(toolbar, "ApplyLabel", "Apply Hitboxes", 470, 10, 180, 16, 11, P.Text, true)
+	local applyDesc = label(toolbar, "ApplyDesc", "Edited hitbox on selected players", 470, 27, 186, 24, 9, P.Muted, false)
+	applyDesc.TextWrapped = true
+	local applyToggle = makeToggle(toolbar, 660, 15, false, function(value)
+		if destroyed then
+			return
+		end
+		hb.onApplyToggle(value)
+	end, "Toggle_hitboxApply")
+	V2.hitbox.setApplyToggle(applyToggle)
+	V2.makeSmallButton(toolbar, 722, 15, 78, 32, "Check Server", "secondary", function()
+		if destroyed then
+			return
+		end
+		local ok = hb.refresh()
+		if ok then
+			V2.alert("success", "Hitbox server connected", tostring(hb.note or "Authorized") .. ". Hitbox changes are applied by the server.")
+			if V2.logEvent then
+				V2.logEvent("Hitbox server connected", "ok")
+			end
+		else
+			V2.alert("warning", "Hitbox server locked", tostring(hb.reason or "The hitbox service is not available in this place."))
+		end
+	end, "Button_hitboxRetry")
+	V2.makeSmallButton(toolbar, 806, 15, 86, 32, "Reset Defaults", "danger", function()
+		if destroyed then
+			return
+		end
+		hb.resetAll()
+	end, "Button_hitboxReset")
+
+	-- Left: sizes, transparency, outline and reset.
+	local settingsCard = makeCard(body, "Card_HitboxSettings", 0, 70, 300, 416, "Hitbox Settings", "cube")
+	label(settingsCard, "Label_hitboxVisual", "Show Hitbox Overlay", 16, 40, 205, 16, 12, P.Text, true)
+	label(settingsCard, "Desc_hitboxVisual", "Enable hitbox visualization on screen", 16, 56, 205, 14, 9, P.Muted, false)
+	V2.reg.togglesByKey.hitboxVisual = makeToggle(settingsCard, 234, 42, state.hitboxVisual, function(value)
+		setState("hitboxVisual", value)
+	end, "Toggle_hitboxVisual")
+	divider(settingsCard, "Div1", 16, 80, 268, 0.9)
+
+	local sizeRows = {
+		{ key = "hitboxWidth", titleText = "Width", desc = "Left to right, in studs", y = 90 },
+		{ key = "hitboxHeight", titleText = "Height", desc = "Bottom to top, in studs", y = 130 },
+		{ key = "hitboxDepth", titleText = "Depth", desc = "Front to back, in studs", y = 170 },
+	}
+	for _, row in ipairs(sizeRows) do
+		label(settingsCard, "Label_" .. row.key, row.titleText, 16, row.y, 104, 15, 11, P.Text, true)
+		local descLabel = label(settingsCard, "Desc_" .. row.key, row.desc, 16, row.y + 16, 104, 22, 9, P.Muted, false)
+		descLabel.TextWrapped = true
+		V2.reg.steppersByKey[row.key] = makeStepper(settingsCard, 126, row.y + 2, 158, 30, {
+			min = HITBOX_LIMITS.min,
+			max = HITBOX_LIMITS.max,
+			step = HITBOX_LIMITS.step,
+			value = state[row.key],
+			format = sizeFormat,
+			onChange = function(value)
+				setState(row.key, value)
+			end,
+			name = "Stepper_" .. row.key,
+		})
+	end
+	divider(settingsCard, "Div2", 16, 212, 268, 0.9)
+
+	label(settingsCard, "Label_hitboxTransparency", "Transparency", 16, 220, 104, 15, 11, P.Text, true)
+	local transDesc = label(settingsCard, "Desc_hitboxTransparency", "0% solid fill, 90% nearly clear", 16, 236, 104, 24, 9, P.Muted, false)
+	transDesc.TextWrapped = true
+	V2.reg.steppersByKey.hitboxTransparency = makeStepper(settingsCard, 126, 222, 158, 30, {
+		min = 0,
+		max = 90,
+		step = 10,
+		value = state.hitboxTransparency,
+		format = percentFormat,
+		onChange = function(value)
+			setState("hitboxTransparency", value)
+		end,
+		name = "Stepper_hitboxTransparency",
+	})
+	divider(settingsCard, "Div3", 16, 264, 268, 0.9)
+
+	label(settingsCard, "Label_hitboxOutline", "Outline", 16, 272, 205, 15, 12, P.Text, true)
+	label(settingsCard, "Desc_hitboxOutline", "Bright edge around the adjusted hitbox", 16, 288, 205, 14, 9, P.Muted, false)
+	V2.reg.togglesByKey.hitboxOutline = makeToggle(settingsCard, 234, 274, state.hitboxOutline, function(value)
+		setState("hitboxOutline", value)
+	end, "Toggle_hitboxOutline")
+	label(settingsCard, "Label_hitboxOutlineWidth", "Outline Width", 16, 310, 104, 15, 11, P.Text, true)
+	label(settingsCard, "Desc_hitboxOutlineWidth", "In pixels", 16, 326, 104, 13, 9, P.Muted, false)
+	V2.reg.steppersByKey.hitboxOutlineWidth = makeStepper(settingsCard, 126, 312, 158, 30, {
+		min = 1,
+		max = 4,
+		step = 1,
+		value = state.hitboxOutlineWidth,
+		format = pixelFormat,
+		onChange = function(value)
+			setState("hitboxOutlineWidth", value)
+		end,
+		name = "Stepper_hitboxOutlineWidth",
+	})
+	makeButton(settingsCard, 16, 356, 268, 36, "Reset to Default Settings", "danger", function()
+		if destroyed then
+			return
+		end
+		hb.resetAll()
+	end, "Button_hitboxResetDefaults")
+	label(settingsCard, "Hint", "Sizes use 0.5 stud steps.", 16, 398, 268, 12, 9, P.Faint, false, CENTER)
+
+	-- Middle: colors, presets and the three boundary switches.
+	local styleCard = makeCard(body, "Card_HitboxAppearance", 308, 70, 288, 416, "Colors & Presets", "palette")
+	label(styleCard, "ColorLabel", "Hitbox Color", 16, 40, 200, 15, 11, P.Text, true)
+	label(styleCard, "ColorDesc", "Fill and edge color of the adjusted hitbox", 16, 55, 256, 12, 9, P.Muted, false)
+	V2.reg.swatchesByKey.hitboxColor = makeSwatches(styleCard, 16, 72, state.hitboxColor, function(value)
+		setState("hitboxColor", value)
+	end, "Swatches_hitboxColor")
+	local colorBar = frame(styleCard, "HitboxColorBar", 16, 104, 256, 28, hexColor(state.hitboxColor), 8)
+	addStroke(colorBar, P.Border, 0.85)
+	label(colorBar, "BarTag", "HITBOX COLOR", 10, 0, 140, 28, 8, P.Dark, true)
+	local colorHex = label(colorBar, "Hex", "#" .. tostring(state.hitboxColor), 150, 0, 96, 28, 10, P.Dark, true, RIGHT)
+	label(styleCard, "OutlineColorLabel", "Outline Color", 16, 140, 200, 15, 11, P.Text, true)
+	label(styleCard, "OutlineColorDesc", "Edge color when the outline is on", 16, 155, 256, 12, 9, P.Muted, false)
+	V2.reg.swatchesByKey.hitboxOutlineColor = makeSwatches(styleCard, 16, 172, state.hitboxOutlineColor, function(value)
+		setState("hitboxOutlineColor", value)
+	end, "Swatches_hitboxOutlineColor")
+	divider(styleCard, "Div1", 16, 204, 256, 0.9)
+
+	label(styleCard, "PresetLabel", "Presets", 16, 212, 100, 15, 11, P.Text, true)
+	label(styleCard, "PresetHint", "Tap to fill the sizes", 116, 214, 156, 13, 9, P.Muted, false, RIGHT)
+	V2.reg.segmentsByKey.hitboxPreset = makeSegmented(styleCard, 16, 232, 256, 30, {
+		{ value = "Default", label = "Default" },
+		{ value = "Small", label = "Small" },
+		{ value = "Medium", label = "Medium" },
+		{ value = "Large", label = "Large" },
+		{ value = "Custom", label = "Custom" },
+	}, state.hitboxPreset, function(value)
+		setState("hitboxPreset", value)
+	end, 9, "Segmented_hitboxPreset")
+	local presetDims = label(styleCard, "PresetDims", "", 16, 268, 256, 15, 10, P.Subtext, true, CENTER)
+	divider(styleCard, "Div2", 16, 290, 256, 0.9)
+
+	local boundaryRows = {
+		{ key = "hitboxShowNames", titleText = "Display Player Names", desc = "Name beside each hitbox", y = 298, toggleY = 300 },
+		{ key = "hitboxShowOriginal", titleText = "Original Boundaries", desc = "Outline of the real character parts", y = 332, toggleY = 334 },
+		{ key = "hitboxShowAdjusted", titleText = "Adjusted Boundaries", desc = "Outline of the edited hitbox size", y = 366, toggleY = 368 },
+	}
+	for _, row in ipairs(boundaryRows) do
+		label(styleCard, "Label_" .. row.key, row.titleText, 16, row.y, 200, 15, 11, P.Text, true)
+		label(styleCard, "Desc_" .. row.key, row.desc, 16, row.y + 16, 200, 12, 9, P.Muted, false)
+		V2.reg.togglesByKey[row.key] = makeToggle(styleCard, 222, row.toggleY, state[row.key], function(value)
+			setState(row.key, value)
+		end, "Toggle_" .. row.key)
+	end
+
+	-- Right: live preview stage, dimension readout and the player list.
+	local previewCard = makeCard(body, "Card_HitboxPreview", 604, 70, 304, 416, "Live Preview", "eye")
+	local stage = frame(previewCard, "PreviewStage", 16, 42, 272, 156, P.Dark, 12)
+	addStroke(stage, P.Border, 0.9)
+	stage.ClipsDescendants = true
+	new("UIGradient", stage, {
+		Color = colorPair(Color3.fromRGB(16, 22, 40), Color3.fromRGB(8, 10, 19)),
+		Rotation = 90,
+	})
+	frame(stage, "GridV", 136, 0, 1, 156, P.Border, 0, 0.95)
+	frame(stage, "GridH", 0, 78, 272, 1, P.Border, 0, 0.95)
+	local depthTag = label(stage, "PreviewDepthTag", "DEPTH 2", 8, 6, 100, 12, 8, P.Faint, true)
+	local sizeTag = label(stage, "PreviewSizeTag", "W 4  H 6", 160, 6, 104, 12, 8, P.Faint, true, RIGHT)
+	local bodyColor = Color3.fromRGB(70, 84, 116)
+	local previewBody = frame(stage, "PreviewBody", 0, 0, 20, 30, bodyColor, 4)
+	local previewHead = frame(stage, "PreviewHead", 0, 0, 11, 11, bodyColor, 6)
+	local previewOriginal = frame(stage, "PreviewOriginal", 0, 0, 40, 60, P.White, 4, 1)
+	local originalStroke = addStroke(previewOriginal, P.Silver, 0.35, 1.4)
+	local previewDepth = frame(stage, "PreviewDepth", 0, 0, 20, 30, hexColor(state.hitboxColor), 4, 0.8)
+	local previewAdjusted = frame(stage, "PreviewAdjusted", 0, 0, 20, 30, hexColor(state.hitboxColor), 4, 0.6)
+	local adjustedStroke = addStroke(previewAdjusted, hexColor(state.hitboxOutlineColor), 0.05, state.hitboxOutlineWidth or 2)
+	V2.reg.hitboxPreview = {
+		stage = stage,
+		body = previewBody,
+		head = previewHead,
+		original = previewOriginal,
+		originalStroke = originalStroke,
+		depth = previewDepth,
+		adjusted = previewAdjusted,
+		adjustedStroke = adjustedStroke,
+		depthTag = depthTag,
+		sizeTag = sizeTag,
+	}
+	local previewDims = label(previewCard, "PreviewDims", "", 16, 204, 272, 15, 10, P.Subtext, true, CENTER)
+	divider(previewCard, "Div1", 16, 224, 272, 0.9)
+
+	label(previewCard, "PlayersTitle", "Players", 16, 232, 76, 15, 11, P.Text, true)
+	local playerCount = label(previewCard, "HitboxPlayerCount", "Locked", 92, 234, 108, 13, 9, P.Muted, false)
+	V2.makeSmallButton(previewCard, 204, 230, 38, 22, "All", "secondary", function()
+		if destroyed then
+			return
+		end
+		hb.setAll(true)
+	end, "Button_hitboxSelectAll")
+	V2.makeSmallButton(previewCard, 246, 230, 42, 22, "None", "secondary", function()
+		if destroyed then
+			return
+		end
+		hb.setAll(false)
+	end, "Button_hitboxSelectNone")
+	local playerList = new("ScrollingFrame", previewCard, {
+		Name = "HitboxPlayerList",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(12, 258),
+		Size = UDim2.fromOffset(280, 128),
+		CanvasSize = UDim2.fromOffset(0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.4,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollingEnabled = true,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Active = true,
+		Selectable = false,
+	})
+	table.insert(themeRefreshers, function()
+		playerList.ScrollBarImageColor3 = theme.AccentSoft
+	end)
+	local emptyTitle = label(previewCard, "HitboxPlayerEmpty", "Server locked", 24, 300, 256, 16, 11, P.Subtext, true, CENTER)
+	local emptyHint = label(previewCard, "HitboxPlayerEmptyHint", "", 24, 318, 256, 36, 9, P.Muted, false, CENTER)
+	emptyHint.TextWrapped = true
+	label(previewCard, "PreviewHint", "Original edges are thin; adjusted edges use your color.", 16, 394, 272, 14, 9, P.Faint, false, CENTER)
+
+	-- Live preview: the stage follows size, color, transparency, outline and switches.
+	refreshPreview = function()
+		local preview = V2.reg.hitboxPreview
+		if not preview then
+			return
+		end
+		local width = math.max(tonumber(state.hitboxWidth) or 4, 0.5)
+		local height = math.max(tonumber(state.hitboxHeight) or 6, 0.5)
+		local depth = math.max(tonumber(state.hitboxDepth) or 2, 0.5)
+		local scale = math.min(170 / math.max(width, 4), 112 / math.max(height, 5.5), 15)
+		scale = math.max(scale, 4)
+		local cx, cy = 136, 80
+		local bodyW, bodyH = 2.0 * scale, 3.0 * scale
+		preview.body.Size = UDim2.fromOffset(bodyW, bodyH)
+		preview.body.Position = UDim2.fromOffset(cx - bodyW / 2, cy - bodyH / 2)
+		local headSize = 1.1 * scale
+		preview.head.Size = UDim2.fromOffset(headSize, headSize)
+		preview.head.Position = UDim2.fromOffset(cx - headSize / 2, cy - bodyH / 2 - headSize + 0.15 * scale)
+		preview.original.Size = UDim2.fromOffset(4 * scale, 6 * scale)
+		preview.original.Position = UDim2.fromOffset(cx - 2 * scale, cy - 3 * scale)
+		preview.original.Visible = state.hitboxShowOriginal == true
+		local fillColor = hexColor(state.hitboxColor)
+		local fillTransparency = math.clamp((tonumber(state.hitboxTransparency) or 0) / 100, 0, 0.9)
+		local boxW, boxH = width * scale, height * scale
+		local offset = math.clamp(depth * scale * 0.45, 2, 22)
+		preview.depth.Size = UDim2.fromOffset(boxW, boxH)
+		preview.depth.Position = UDim2.fromOffset(cx - boxW / 2 + offset, cy - boxH / 2 - offset * 0.72)
+		preview.depth.BackgroundColor3 = fillColor
+		preview.depth.BackgroundTransparency = math.min(0.96, fillTransparency + 0.28)
+		preview.depth.Visible = state.hitboxShowAdjusted == true
+		preview.adjusted.Size = UDim2.fromOffset(boxW, boxH)
+		preview.adjusted.Position = UDim2.fromOffset(cx - boxW / 2, cy - boxH / 2)
+		preview.adjusted.BackgroundColor3 = fillColor
+		preview.adjusted.BackgroundTransparency = fillTransparency
+		preview.adjusted.Visible = state.hitboxShowAdjusted == true
+		preview.adjustedStroke.Color = hexColor(state.hitboxOutlineColor)
+		preview.adjustedStroke.Thickness = tonumber(state.hitboxOutlineWidth) or 2
+		preview.adjustedStroke.Transparency = state.hitboxOutline and 0.05 or 1
+		preview.depthTag.Text = "DEPTH " .. studText(depth)
+		preview.sizeTag.Text = "W " .. studText(width) .. "  H " .. studText(height)
+	end
+
+	-- Player list: rebuilt only when the server list or a selection changes.
+	local playerRows = {}
+	local lastPlayerSignature = nil
+	renderPlayers = function()
+		if destroyed then
+			return
+		end
+		local list = hb.players or {}
+		local signature = hb.authorized and "on" or "off"
+		if not hb.authorized then
+			signature = signature .. "|" .. tostring(hb.reason or "")
+		else
+			for _, entry in ipairs(list) do
+				signature = signature .. "|" .. tostring(entry.userId) .. (entry.selected and "s" or "-") .. (entry.modified and "m" or "-") .. (entry.hasCharacter and "c" or "-")
+			end
+		end
+		if signature == lastPlayerSignature then
+			-- Same list: snap the row switches back to the server value (a refused request).
+			for _, row in pairs(playerRows) do
+				row.toggle:Set(row.selected == true, true)
+			end
+			return
+		end
+		lastPlayerSignature = signature
+		for _, row in pairs(playerRows) do
+			pcall(function()
+				row.row:Destroy()
+			end)
+		end
+		playerRows = {}
+		if not hb.authorized then
+			playerList.CanvasSize = UDim2.fromOffset(0, 0)
+			playerCount.Text = "Locked"
+			emptyTitle.Text = hb.connected and "Server locked" or "Server not connected"
+			if hb.connected then
+				emptyHint.Text = tostring(hb.reason or "This session is not authorized.") .. " Hitbox changes stay locked."
+			else
+				emptyHint.Text = "Add XTRAA_Hitbox.server.luau (Script) to ServerScriptService of your own experience, then press Check Server."
+			end
+			emptyTitle.Visible = true
+			emptyHint.Visible = true
+			return
+		end
+		local index = 0
+		for _, entry in ipairs(list) do
+			local userId = tonumber(entry.userId) or 0
+			index = index + 1
+			local row = frame(playerList, "HbPlayerRow_" .. tostring(userId), 0, (index - 1) * 46, 272, 42, P.Row, 9)
+			addStroke(row, P.Border, 0.93)
+			local toggle = makeToggle(row, 6, 11, entry.selected == true, function(value)
+				if destroyed then
+					return
+				end
+				hb.setSelected(userId, value)
+			end, "Toggle_hbPlayer_" .. tostring(userId))
+			local nameLabel = label(row, "Name", tostring(entry.displayName or entry.name or ("Player " .. tostring(userId))), 58, 5, 150, 15, 11, P.Text, true)
+			nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			local modified = entry.modified == true
+			local statusText = "Not modified"
+			if modified then
+				statusText = "Modified hitbox"
+			elseif entry.selected == true then
+				statusText = entry.hasCharacter and "Selected - waiting for apply" or "Selected - no character yet"
+			elseif entry.hasCharacter ~= true then
+				statusText = "No character yet"
+			end
+			label(row, "Status", statusText, 58, 21, 160, 12, 9, modified and P.Green or P.Muted, false)
+			if modified then
+				local tag = frame(row, "ModifiedTag", 204, 11, 62, 18, P.Green, 9, 0.84)
+				label(tag, "Tag", "MODIFIED", 0, 0, 62, 18, 8, P.White, true, CENTER)
+			end
+			playerRows[userId] = { row = row, toggle = toggle, selected = entry.selected == true }
+		end
+		playerList.CanvasSize = UDim2.fromOffset(0, index * 46)
+		playerCount.Text = string.format("%d %s", index, index == 1 and "player" or "players")
+		if index == 0 then
+			emptyTitle.Text = "No players found"
+			emptyHint.Text = "Players in this session appear here. Join with a test player to select them."
+			emptyTitle.Visible = true
+			emptyHint.Visible = true
+		else
+			emptyTitle.Visible = false
+			emptyHint.Visible = false
+		end
+	end
+
+	local function refreshServerBanner()
+		local authorized = hb.authorized
+		statusDot.BackgroundColor3 = authorized and P.Green or (hb.connected and P.Red or P.Amber)
+		if authorized then
+			serverTitle.Text = "Hitbox Server: Authorized"
+			serverTitle.TextColor3 = P.Text
+			local count = #(hb.players or {})
+			serverDetail.Text = string.format("%s. %d %s in this session. The server applies the edited hitbox to selected players.",
+				hb.note ~= "" and hb.note or "Authorized", count, count == 1 and "player" or "players")
+		elseif hb.connected then
+			serverTitle.Text = "Hitbox Server: Locked"
+			serverTitle.TextColor3 = P.RoseText
+			serverDetail.Text = tostring(hb.reason or "This session is not authorized.") .. " Hitbox changes stay locked."
+		else
+			serverTitle.Text = "Hitbox Server: Not Connected"
+			serverTitle.TextColor3 = P.Text
+			serverDetail.Text = "Add XTRAA_Hitbox.server.luau (Script) to ServerScriptService of your own experience, then press Check Server."
+		end
+		applyLabel.TextColor3 = authorized and P.Text or P.Muted
+		applyDesc.TextColor3 = authorized and P.Muted or P.Faint
+		if hb.applyToggle then
+			hb.applyToggle:Set(authorized and hb.state.enabled == true, true)
+		end
+	end
+
+	local function refreshHitboxUi()
+		if destroyed then
+			return
+		end
+		refreshServerBanner()
+		colorBar.BackgroundColor3 = hexColor(state.hitboxColor)
+		colorHex.Text = "#" .. tostring(state.hitboxColor)
+		local dimsText = studText(state.hitboxWidth) .. " x " .. studText(state.hitboxHeight) .. " x " .. studText(state.hitboxDepth) .. " studs"
+		presetDims.Text = dimsText
+		previewDims.Text = dimsText .. "  \u{2022}  " .. tostring(state.hitboxPreset) .. " preset"
+		refreshPreview()
+		renderPlayers()
+	end
+
+	hb.subscribe(refreshHitboxUi)
+	table.insert(themeRefreshers, refreshHitboxUi)
+	refreshHitboxUi()
 end
 
 V2.build.advance("pages")
@@ -7653,26 +11085,47 @@ finishLoading = function()
 	else
 		LOADING.stop()
 	end
-	pcall(print, "[XTRAA] Loaded. Press " .. keyLabel(CONFIG.ToggleKey) .. " to show or hide the window.")
+	local openKeyLabel = (V2.keybinds and V2.keybinds.keyText(V2.keybinds.get("open"))) or keyLabel(CONFIG.ToggleKey)
+	pcall(print, "[XTRAA] Loaded. Press " .. openKeyLabel .. " to show or hide the window.")
 
 	refreshStatusUi()
 	refreshPreview()
 	refreshTracerPreview()
 	refreshPlayerLists(true)
 	refreshBotCharacters()
+	if V2.hitbox and V2.hitbox.start then
+		-- Connect to the hitbox server service when it runs in this place.
+		V2.hitbox.start()
+	end
 	if updateFps then
 		updateFps(60, true)
 	end
 	if V2.logEvent then
 		V2.logEvent("Client loaded successfully", "ok")
 	end
-	if state.welcomeToast then
-		task.delay(state.animations and 0.6 or 0.05, function()
-			if not destroyed then
-				notify(CONFIG.Name .. " " .. CONFIG.Tag .. " loaded.", theme.Accent2, false)
+	-- Startup alerts: the welcome toast follows the Welcome Message switch; the update alert
+	-- always joins the notification history (as a card only while welcome pop-ups are on).
+	task.delay(state.animations and 0.6 or 0.05, function()
+		if destroyed then
+			return
+		end
+		if state.welcomeToast then
+			notify(CONFIG.Name .. " " .. CONFIG.Tag .. " loaded.", theme.Accent2, false)
+		end
+		local newestName, newestVersion, newestSummary, newestDate = nil, nil, nil, nil
+		for _, release in ipairs(CONFIG.UpdateHistory or {}) do
+			local stamp = tostring(release.date or "")
+			if newestDate == nil or stamp > newestDate then
+				newestDate = stamp
+				newestName = release.name
+				newestVersion = release.version
+				newestSummary = release.summary
 			end
-		end)
-	end
+		end
+		if V2.notifyCenter and newestName then
+			V2.notifyCenter.push("update", "v" .. tostring(newestVersion or CONFIG.Version) .. "  \u{2022}  " .. tostring(newestName), tostring(newestSummary or "Open What's New for the full release notes."), { sound = false, hold = 2.2, silent = not state.welcomeToast })
+		end
+	end)
 end
 
 -- ============================================================================
@@ -7702,6 +11155,10 @@ end
 			V2.hideTooltip()
 		end
 		value = value == true
+		if value and V2.keybinds and V2.keybinds.cancelCapture then
+			-- Leaving the window stops any shortcut capture, so keys typed elsewhere stay free.
+			V2.keybinds.cancelCapture()
+		end
 		if value and V2.changelog then
 		-- The What's New window belongs to the full window: close it when minimizing.
 		V2.changelog.close(true)
@@ -7846,6 +11303,10 @@ end))
 
 	local function setGuiVisible(value)
 		guiVisible = value == true
+		if not guiVisible and V2.keybinds and V2.keybinds.cancelCapture then
+			-- A hidden window must never keep listening for a new shortcut key.
+			V2.keybinds.cancelCapture()
+		end
 		if V2.hideTooltip then
 			V2.hideTooltip()
 		end
@@ -8076,14 +11537,59 @@ track(UserInputService.WindowFocusReleased:Connect(function()
 	end
 end))
 
--- Right Shift show / hide --------------------------------------------------------
-track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if destroyed or gameProcessed or not loaded then
+-- Keybind Manager: window shortcuts (Open, Close, Minimize, Restore) and page shortcuts.
+V2.keybinds.perform = function(actionId)
+	if destroyed then
 		return
 	end
-	if input.KeyCode == CONFIG.ToggleKey then
+	if actionId == "open" then
+		-- Open GUI keeps the classic toggle: it shows the window when hidden and hides it when open.
 		toggleGuiVisibility()
+	elseif actionId == "close" then
+		if guiVisible then
+			setGuiVisible(false)
+		end
+	elseif actionId == "minimize" then
+		if not minimized then
+			setMinimized(true)
+		end
+	elseif actionId == "restore" then
+		if minimized then
+			setMinimized(false)
+		end
+		if not guiVisible then
+			setGuiVisible(true)
+		end
+	elseif string.sub(actionId, 1, 4) == "nav_" then
+		if minimized then
+			setMinimized(false)
+		end
+		if not guiVisible then
+			setGuiVisible(true)
+		end
+		selectTab(string.sub(actionId, 5))
 	end
+end
+
+-- Clicking a pop-up card opens the Notifications page.
+V2.notifyCenter.onOpen = function()
+	if destroyed then
+		return
+	end
+	if minimized then
+		setMinimized(false)
+	end
+	if not guiVisible then
+		setGuiVisible(true)
+	end
+	selectTab("notifications")
+end
+
+track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if destroyed or not loaded then
+		return
+	end
+	V2.keybinds.handleInput(input, gameProcessed)
 end))
 
 track(screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
@@ -10055,6 +13561,9 @@ end
 function V2.copyToClipboard(text, what)
 	if type(setclipboard) ~= "function" then
 		notify("Clipboard is not available in this executor.", P.Amber)
+		if V2.errorLog then
+			V2.errorLog.add({ level = "warning", category = "Clipboard", title = "Copy is not available in this executor", detail = tostring(what) .. ": setclipboard is missing.", hint = "Your executor blocks clipboard access. Copy the text by hand, or save the report with Export instead." })
+		end
 		return false
 	end
 	local ok = pcall(setclipboard, text)
@@ -10063,6 +13572,9 @@ function V2.copyToClipboard(text, what)
 		return true
 	end
 	notify("Copy failed.", P.Red)
+	if V2.errorLog then
+		V2.errorLog.add({ level = "error", category = "Clipboard", title = "Text could not be copied", detail = tostring(what) .. ": the clipboard call failed.", hint = "Another program may be holding the clipboard. Try again, or save the text with Export instead." })
+	end
 	return false
 end
 
@@ -11292,6 +14804,436 @@ local SKELETON_JOINT = {
 }
 local SKELETON_BONES = { { 1, 2 }, { 2, 3 }, { 2, 5 }, { 2, 6 }, { 3, 7 }, { 3, 8 } }
 local CROSSHAIR_DIRS = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }
+
+-- ============================================================================
+-- Hitbox overlay: original and adjusted boundaries drawn on the screen
+-- The overlay only reads characters (their parts and the server hitbox part).
+-- It never writes to a character. It stays off unless the server service has
+-- authorized this session and "Show Hitbox Overlay" is on.
+-- ============================================================================
+local hitboxLayer = V2.hitboxLayer
+local hitboxEntries = {}
+local hitboxFrame = 0
+-- Corner signs of a box (x, y, z) and its 12 edges.
+local HITBOX_SIGNS = {
+	{ -1, -1, -1 }, { 1, -1, -1 }, { -1, 1, -1 }, { 1, 1, -1 },
+	{ -1, -1, 1 }, { 1, -1, 1 }, { -1, 1, 1 }, { 1, 1, 1 },
+}
+local HITBOX_EDGES = {
+	{ 1, 2 }, { 2, 4 }, { 4, 3 }, { 3, 1 },
+	{ 5, 6 }, { 6, 8 }, { 8, 7 }, { 7, 5 },
+	{ 1, 5 }, { 2, 6 }, { 3, 7 }, { 4, 8 },
+}
+local HITBOX_TAG_TEXT = "MODIFIED"
+
+-- True when a part belongs to a Tool held by the character (not part of the body box).
+local function hitboxInTool(part, character)
+	local ancestor = part.Parent
+	while ancestor ~= nil and ancestor ~= character do
+		if ancestor:IsA("Tool") then
+			return true
+		end
+		ancestor = ancestor.Parent
+	end
+	return false
+end
+
+local function hideHitboxEntry(entry)
+	if entry.vFill then
+		entry.vFill = false
+		entry.fill.Visible = false
+	end
+	if entry.vAdjusted then
+		entry.vAdjusted = false
+		for _, edge in ipairs(entry.adjustedEdges) do
+			edge.Visible = false
+		end
+	end
+	if entry.vOriginal then
+		entry.vOriginal = false
+		for _, edge in ipairs(entry.originalEdges) do
+			edge.Visible = false
+		end
+	end
+	if entry.vName then
+		entry.vName = false
+		entry.name.Visible = false
+	end
+	if entry.vTag then
+		entry.vTag = false
+		entry.tag.Visible = false
+	end
+end
+
+local function destroyHitboxEntry(entry)
+	for _, object in ipairs({ entry.fill, entry.name, entry.tag }) do
+		pcall(function()
+			object:Destroy()
+		end)
+	end
+	for _, edge in ipairs(entry.adjustedEdges) do
+		pcall(function()
+			edge:Destroy()
+		end)
+	end
+	for _, edge in ipairs(entry.originalEdges) do
+		pcall(function()
+			edge:Destroy()
+		end)
+	end
+	hitboxEntries[entry.userId] = nil
+end
+
+local function createHitboxEntry(userId)
+	local entry = {
+		userId = userId,
+		adjustedEdges = {},
+		originalEdges = {},
+		corners = {},
+		origCorners = {},
+	}
+	entry.fill = new("Frame", hitboxLayer, {
+		Name = "HbxFill_" .. userId,
+		BackgroundColor3 = P.Crimson,
+		BackgroundTransparency = 0.7,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(1, 1),
+		Visible = false,
+		Active = false,
+		ZIndex = 1,
+	})
+	addCorner(entry.fill, 4)
+	for index = 1, 12 do
+		entry.adjustedEdges[index] = new("Frame", hitboxLayer, {
+			Name = "HbxEdge_" .. userId .. "_" .. index,
+			BackgroundColor3 = P.White,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(1, 1),
+			Visible = false,
+			Active = false,
+			ZIndex = 2,
+		})
+		entry.originalEdges[index] = new("Frame", hitboxLayer, {
+			Name = "HbxOrigEdge_" .. userId .. "_" .. index,
+			BackgroundColor3 = P.Silver,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(1, 1),
+			Visible = false,
+			Active = false,
+			ZIndex = 1,
+		})
+	end
+	entry.name = new("TextLabel", hitboxLayer, {
+		Name = "HbxName_" .. userId,
+		Text = "",
+		Font = FONT_BOLD,
+		TextSize = 11,
+		TextColor3 = P.Text,
+		TextXAlignment = CENTER,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(150, 16),
+		Visible = false,
+		Active = false,
+		ZIndex = 3,
+	})
+	entry.name.TextStrokeTransparency = 0.35
+	entry.name.TextStrokeColor3 = P.Black
+	entry.tag = new("TextLabel", hitboxLayer, {
+		Name = "HbxTag_" .. userId,
+		Text = HITBOX_TAG_TEXT,
+		Font = FONT_BOLD,
+		TextSize = 9,
+		TextColor3 = Color3.fromRGB(8, 30, 22),
+		BackgroundColor3 = P.Green,
+		BackgroundTransparency = 0.08,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(66, 16),
+		Visible = false,
+		Active = false,
+		ZIndex = 3,
+	})
+	addCorner(entry.tag, 8)
+	hitboxEntries[userId] = entry
+	return entry
+end
+
+local function placeHitboxEdge(edge, x1, y1, x2, y2, color, thickness, alpha)
+	local dx, dy = x2 - x1, y2 - y1
+	local length = math.sqrt(dx * dx + dy * dy)
+	if length < 1 then
+		if edge.Visible then
+			edge.Visible = false
+		end
+		return
+	end
+	if not edge.Visible then
+		edge.Visible = true
+	end
+	edge.BackgroundColor3 = color
+	edge.BackgroundTransparency = alpha or 0
+	edge.Position = UDim2.fromOffset((x1 + x2) * 0.5, (y1 + y2) * 0.5)
+	edge.Size = UDim2.fromOffset(length, thickness)
+	edge.Rotation = math.deg(math.atan2(dy, dx))
+end
+
+-- Projects the eight corners of an oriented box into one screen-point array.
+local function projectHitboxCorners(camera, corners, ox, oy, oz, rX, rY, rZ, uX, uY, uZ, lX, lY, lZ, hx, hy, hz)
+	local any = false
+	local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+	for index = 1, 8 do
+		local sign = HITBOX_SIGNS[index]
+		local ax, ay, az = sign[1] * hx, sign[2] * hy, sign[3] * hz
+		local world = Vector3.new(
+			ox + rX * ax + uX * ay + lX * az,
+			oy + rY * ax + uY * ay + lY * az,
+			oz + rZ * ax + uZ * ay + lZ * az
+		)
+		local point = camera:WorldToViewportPoint(world)
+		if point and point.Z > 0 then
+			corners[index * 2 - 1] = point.X
+			corners[index * 2] = point.Y
+			if point.X < minX then minX = point.X end
+			if point.X > maxX then maxX = point.X end
+			if point.Y < minY then minY = point.Y end
+			if point.Y > maxY then maxY = point.Y end
+			any = true
+		else
+			corners[index * 2 - 1] = nil
+			corners[index * 2] = nil
+		end
+	end
+	return any, minX, minY, maxX, maxY
+end
+
+function V2.updateHitboxOverlay(dt)
+	local hb = V2.hitbox
+	if destroyed or not loaded or hb == nil or hb.authorized ~= true or state.hitboxVisual ~= true then
+		-- Idle: hide every entry once, then no work and no property writes per frame.
+		if not V2.hitboxIdle then
+			V2.hitboxIdle = true
+			for _, entry in pairs(hitboxEntries) do
+				hideHitboxEntry(entry)
+			end
+		end
+		-- Remove entries of players who left while the overlay was off.
+		if next(hitboxEntries) ~= nil then
+			for playerId, entry in pairs(hitboxEntries) do
+				if Players:GetPlayerByUserId(playerId) == nil then
+					destroyHitboxEntry(entry)
+				end
+			end
+		end
+		return
+	end
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		return
+	end
+	V2.hitboxIdle = false
+	local color = hexColor(state.hitboxColor)
+	local outlineColor = hexColor(state.hitboxOutlineColor)
+	local outlineThickness = tonumber(state.hitboxOutlineWidth) or 2
+	local outlineOn = state.hitboxOutline == true
+	local fillTransparency = math.clamp((tonumber(state.hitboxTransparency) or 0) / 100, 0, 0.9)
+	local showAdjusted = state.hitboxShowAdjusted == true
+	local showOriginal = state.hitboxShowOriginal == true
+	local showNames = state.hitboxShowNames == true
+	local editWidth = tonumber(state.hitboxWidth) or 4
+	local editHeight = tonumber(state.hitboxHeight) or 6
+	local editDepth = tonumber(state.hitboxDepth) or 2
+	local originalColor = P.Silver
+	local viewport = screenGui.AbsoluteSize
+	local vpX = viewport.X > 0 and viewport.X or 1280
+	local vpY = viewport.Y > 0 and viewport.Y or 720
+	hitboxFrame += 1
+	local frameId = hitboxFrame
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		local userId = player.UserId
+		local character = player.Character
+		local root = nil
+		local humanoid = nil
+		if character ~= nil and character.Parent ~= nil then
+			root = character:FindFirstChild("HumanoidRootPart")
+			humanoid = character:FindFirstChildOfClass("Humanoid")
+		end
+		local alive = humanoid == nil or (tonumber(humanoid.Health) or 0) > 0
+		if root == nil or not alive then
+			local existing = hitboxEntries[userId]
+			if existing ~= nil then
+				hideHitboxEntry(existing)
+			end
+		else
+			local entry = hitboxEntries[userId]
+			if entry == nil then
+				entry = createHitboxEntry(userId)
+			end
+			entry.seenFrame = frameId
+
+			-- A server hitbox part means this character is modified by the game server.
+			local serverPart = character:FindFirstChild("XTRAA_Hitbox")
+			local modified = serverPart ~= nil and serverPart:IsA("BasePart") == true
+				and character:GetAttribute("XTRAA_HitboxModified") == true
+
+			-- Adjusted hitbox: the server part when modified, otherwise the editor size
+			-- around the root part (live preview of the size being edited).
+			local ox, oy, oz
+			local rX, rY, rZ, uX, uY, uZ, lX, lY, lZ
+			local hx, hy, hz
+			local sourceCF
+			if modified then
+				local pos = serverPart.Position
+				ox, oy, oz = pos.X, pos.Y, pos.Z
+				sourceCF = serverPart.CFrame
+				local size = serverPart.Size
+				hx, hy, hz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
+			else
+				local pos = root.Position
+				ox, oy, oz = pos.X, pos.Y, pos.Z
+				sourceCF = root.CFrame
+				hx, hy, hz = editWidth * 0.5, editHeight * 0.5, editDepth * 0.5
+			end
+			local right = sourceCF.RightVector
+			local up = sourceCF.UpVector
+			local look = sourceCF.LookVector
+			rX, rY, rZ = right.X, right.Y, right.Z
+			uX, uY, uZ = up.X, up.Y, up.Z
+			lX, lY, lZ = look.X, look.Y, look.Z
+
+			local anyBox, minX, minY, maxX, maxY = projectHitboxCorners(camera, entry.corners, ox, oy, oz,
+				rX, rY, rZ, uX, uY, uZ, lX, lY, lZ, hx, hy, hz)
+			local corners = entry.corners
+
+			-- Translucent fill behind the adjusted edges.
+			local fillOn = showAdjusted and anyBox and maxX > 0 and minX < vpX and maxY > 0 and minY < vpY
+			if entry.vFill ~= fillOn then
+				entry.vFill = fillOn
+				entry.fill.Visible = fillOn
+			end
+			if fillOn then
+				local fx1 = math.clamp(minX, -vpX, vpX * 2)
+				local fx2 = math.clamp(maxX, -vpX, vpX * 2)
+				local fy1 = math.clamp(minY, -vpY, vpY * 2)
+				local fy2 = math.clamp(maxY, -vpY, vpY * 2)
+				entry.fill.Position = UDim2.fromOffset(fx1, fy1)
+				entry.fill.Size = UDim2.fromOffset(math.max(1, fx2 - fx1), math.max(1, fy2 - fy1))
+				entry.fill.BackgroundColor3 = color
+				entry.fill.BackgroundTransparency = modified and fillTransparency or math.min(0.92, fillTransparency + 0.15)
+			end
+
+			-- Adjusted boundaries (outline): full strength for modified characters, lighter for the preview.
+			if showAdjusted and outlineOn then
+				entry.vAdjusted = true
+				local alpha = modified and 0.05 or 0.45
+				for index = 1, 12 do
+					local pair = HITBOX_EDGES[index]
+					local x1, y1 = corners[pair[1] * 2 - 1], corners[pair[1] * 2]
+					local x2, y2 = corners[pair[2] * 2 - 1], corners[pair[2] * 2]
+					local edge = entry.adjustedEdges[index]
+					if x1 and x2 then
+						placeHitboxEdge(edge, x1, y1, x2, y2, outlineColor, outlineThickness, alpha)
+					elseif edge.Visible then
+						edge.Visible = false
+					end
+				end
+			elseif entry.vAdjusted then
+				entry.vAdjusted = false
+				for _, edge in ipairs(entry.adjustedEdges) do
+					edge.Visible = false
+				end
+			end
+
+			-- Original boundaries: world-axis box around the real body parts, read only.
+			local usedParts = 0
+			local minWX, minWY, minWZ = math.huge, math.huge, math.huge
+			local maxWX, maxWY, maxWZ = -math.huge, -math.huge, -math.huge
+			if showOriginal then
+				-- Every body part, including accessory handles (hats, hair), but not Tool parts.
+				for _, part in ipairs(character:GetDescendants()) do
+					if part:IsA("BasePart") and part.Name ~= "XTRAA_Hitbox" and not hitboxInTool(part, character) then
+						local size = part.Size
+						if size.X <= 32 and size.Y <= 32 and size.Z <= 32 then
+							local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = part.CFrame:GetComponents()
+							local phx, phy, phz = size.X * 0.5, size.Y * 0.5, size.Z * 0.5
+							local ex = math.abs(r00) * phx + math.abs(r01) * phy + math.abs(r02) * phz
+							local ey = math.abs(r10) * phx + math.abs(r11) * phy + math.abs(r12) * phz
+							local ez = math.abs(r20) * phx + math.abs(r21) * phy + math.abs(r22) * phz
+							if px - ex < minWX then minWX = px - ex end
+							if px + ex > maxWX then maxWX = px + ex end
+							if py - ey < minWY then minWY = py - ey end
+							if py + ey > maxWY then maxWY = py + ey end
+							if pz - ez < minWZ then minWZ = pz - ez end
+							if pz + ez > maxWZ then maxWZ = pz + ez end
+							usedParts += 1
+						end
+					end
+				end
+			end
+			if showOriginal and usedParts > 0 then
+				local bcx, bcy, bcz = (minWX + maxWX) * 0.5, (minWY + maxWY) * 0.5, (minWZ + maxWZ) * 0.5
+				local bhx, bhy, bhz = (maxWX - minWX) * 0.5, (maxWY - minWY) * 0.5, (maxWZ - minWZ) * 0.5
+				projectHitboxCorners(camera, entry.origCorners, bcx, bcy, bcz,
+					1, 0, 0, 0, 1, 0, 0, 0, 1, bhx, bhy, bhz)
+				entry.vOriginal = true
+				local orig = entry.origCorners
+				for index = 1, 12 do
+					local pair = HITBOX_EDGES[index]
+					local x1, y1 = orig[pair[1] * 2 - 1], orig[pair[1] * 2]
+					local x2, y2 = orig[pair[2] * 2 - 1], orig[pair[2] * 2]
+					local edge = entry.originalEdges[index]
+					if x1 and x2 then
+						placeHitboxEdge(edge, x1, y1, x2, y2, originalColor, 1, 0.35)
+					elseif edge.Visible then
+						edge.Visible = false
+					end
+				end
+			elseif entry.vOriginal then
+				entry.vOriginal = false
+				for _, edge in ipairs(entry.originalEdges) do
+					edge.Visible = false
+				end
+			end
+
+			-- Name and "MODIFIED" marker above the adjusted box.
+			local nameOn = showNames and anyBox
+			if entry.vName ~= nameOn then
+				entry.vName = nameOn
+				entry.name.Visible = nameOn
+			end
+			if nameOn then
+				entry.name.Text = tostring(player.DisplayName or player.Name)
+				entry.name.Position = UDim2.fromOffset(math.floor((minX + maxX) * 0.5 - 75 + 0.5), math.floor(minY - 35 + 0.5))
+			end
+			local tagOn = modified and anyBox
+			if entry.vTag ~= tagOn then
+				entry.vTag = tagOn
+				entry.tag.Visible = tagOn
+			end
+			if tagOn then
+				entry.tag.Position = UDim2.fromOffset(math.floor((minX + maxX) * 0.5 - 33 + 0.5), math.floor(minY - 51 + 0.5))
+			end
+		end
+	end
+
+	-- Entries not seen this frame: hide, or remove when the player has left.
+	for playerId, entry in pairs(hitboxEntries) do
+		if entry.seenFrame ~= frameId then
+			if Players:GetPlayerByUserId(playerId) == nil then
+				destroyHitboxEntry(entry)
+			else
+				hideHitboxEntry(entry)
+			end
+		end
+	end
+end
 
 local function extrasLine(x1, y1, x2, y2, color)
 	local dx, dy = x2 - x1, y2 - y1
@@ -13815,7 +17757,8 @@ setState = function(key, value, options)
 		if value ~= value then
 			return
 		end
-		value = math.clamp(math.floor(value + 0.5), bounds[1], bounds[2])
+		local step = bounds[3] or 1
+		value = math.clamp(math.floor(value / step + 0.5) * step, bounds[1], bounds[2])
 	end
 	local allowed = ENUM_KEYS[key]
 	if allowed then
@@ -13887,6 +17830,17 @@ setState = function(key, value, options)
 		V2.syncAmmo()
 	elseif key == "animations" or key == "startMinimized" or key == "welcomeToast" then
 		-- Preferences only: animate(), startup and finishLoading read these when needed.
+	elseif key == "binds" then
+		-- Shortcut table changed through the API: clean it up and refresh the Keybinds page.
+		if V2.keybinds and V2.keybinds.reload then
+			V2.keybinds.reload()
+		end
+	elseif string.sub(key, 1, 6) == "hitbox" then
+		-- Hitbox Editor: presets fill the sizes, manual sizes make the preset Custom,
+		-- and the page preview follows every change.
+		if V2.hitbox and V2.hitbox.onStateChanged then
+			V2.hitbox.onStateChanged(key)
+		end
 	end
 	if string.sub(key, 1, 3) == "aim" and V2.refreshAimUi then
 		-- Aimbot values are read every frame; refresh the status card at once too.
@@ -13940,6 +17894,14 @@ applyStateToUi = function()
 	refreshPlayerLists(true)
 	V2.refreshInspector()
 	V2.refreshSessionUi()
+	if V2.keybinds and V2.keybinds.reload then
+		-- A loaded configuration can carry its own shortcuts; refresh from state.
+		V2.keybinds.reload()
+	end
+	if V2.hitbox and V2.hitbox.syncFromState then
+		-- A loaded configuration or a reset refreshed the hitbox settings.
+		V2.hitbox.syncFromState()
+	end
 	refreshSaveStatus()
 end
 
@@ -13996,6 +17958,14 @@ selectTab = function(tabId)
 	end
 	local previousPage = currentTab and V2.reg.pages[currentTab] or nil
 	currentTab = tabId
+	if currentTab == "notifications" and V2.notifyCenter then
+		-- Opening the Notifications page reads every alert and clears the sidebar badge.
+		V2.notifyCenter.markRead()
+	end
+	if currentTab ~= "keybinds" and V2.keybinds and V2.keybinds.cancelCapture then
+		-- Capture mode belongs to the Keybinds page: leaving it drops the capture.
+		V2.keybinds.cancelCapture()
+	end
 	if previousPage then
 		resetPage(previousPage)
 	end
@@ -14034,6 +18004,13 @@ saveSettings = function(silent)
 	else
 		lastSaveMessage = "Saved for this session (no file access)."
 	end
+	if V2.configs and V2.configs.syncActive then
+		-- The active configuration follows every save (XTRAA_Configs.cfg).
+		V2.configs.syncActive()
+	end
+	if not fileOk and V2.errorLog then
+		V2.errorLog.add({ level = "warning", category = "Saving", title = "Settings are kept for this session only", detail = "writefile is not available in this executor.", hint = "Your executor cannot write files, so settings and keybinds reset when the game closes. Everything else keeps working." })
+	end
 	refreshSaveStatus()
 	if V2.logEvent then
 		if fileOk then
@@ -14057,6 +18034,14 @@ resetSettings = function()
 		lastSaveMessage = "Defaults restored for this session."
 	end
 	applyStateToUi()
+	if V2.hitbox and V2.hitbox.resetServer then
+		-- A full reset also removes applied hitboxes and selections on the server.
+		V2.hitbox.resetServer(false)
+	end
+	if V2.configs and V2.configs.syncActive then
+		-- The active configuration is reset with the settings.
+		V2.configs.syncActive()
+	end
 	if V2.reg.recentLabel then
 		V2.reg.recentLabel.Text = "Settings reset to defaults"
 		V2.reg.recentLabel.TextColor3 = P.Ice
@@ -14078,7 +18063,12 @@ destroy = function()
 		return
 	end
 	destroyed = true
-	toastToken = toastToken + 1
+	if V2.hitbox and V2.hitbox.destroy then
+		pcall(V2.hitbox.destroy)
+	end
+	if V2.notifyCenter and V2.notifyCenter.destroy then
+		pcall(V2.notifyCenter.destroy)
+	end
 	-- Clear the public handles first so a teardown problem can never leave a dead API behind.
 	if sharedEnv.XTRAA == api then
 		sharedEnv.XTRAA = nil
@@ -14404,11 +18394,23 @@ local function onRender(dt)
 	-- An ESP error must never stop the aimbot below it.
 	local espOk, espProblem = pcall(updateESP, dt)
 	if not espOk then
-		local message = "ESP: " .. tostring(espProblem)
+				local message = "ESP: " .. tostring(espProblem)
 		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
 			renderErrorSeen[message] = true
-		renderErrorCount = renderErrorCount + 1
+			renderErrorCount = renderErrorCount + 1
 			pcall(warn, "[XTRAA] Render loop error: " .. message)
+			recordIssue("error", "ESP", "The ESP drawing stopped for a frame", message, "The ESP code hit a problem and skipped that frame. Other features kept running. If it repeats, switch ESP off and on and check your ESP settings.")
+		end
+	end
+	-- Hitbox overlay: reads characters only and never stops the aimbot below.
+	local hitboxOk, hitboxProblem = pcall(V2.updateHitboxOverlay, dt)
+	if not hitboxOk then
+		local message = "Hitbox: " .. tostring(hitboxProblem)
+		if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+			renderErrorSeen[message] = true
+			renderErrorCount = renderErrorCount + 1
+			pcall(warn, "[XTRAA] Render loop error: " .. message)
+			recordIssue("error", "Hitbox", "The hitbox overlay stopped for a frame", message, "The hitbox overlay hit a problem and skipped that frame. Other features kept running. Switch the overlay off and on to try again.")
 		end
 	end
 	-- Extras (skeleton, arrows, items, crosshair, hit markers, feed, movement) must
@@ -14420,6 +18422,7 @@ local function onRender(dt)
 			renderErrorSeen[message] = true
 			renderErrorCount = renderErrorCount + 1
 			pcall(warn, "[XTRAA] Render loop error: " .. message)
+			recordIssue("error", "Extras", "An extra visual stopped for a frame", message, "A visual extra (skeleton, arrows, items, crosshair, markers or movement) hit a problem for one frame. Everything else kept running.")
 		end
 	end
 	-- An aim error must never stop Trigger Bot or the ammo refill below.
@@ -14430,6 +18433,7 @@ local function onRender(dt)
 			renderErrorSeen[message] = true
 			renderErrorCount = renderErrorCount + 1
 			pcall(warn, "[XTRAA] Render loop error: " .. message)
+			recordIssue("error", "Aimbot", "The aimbot stopped for a frame", message, "The aimbot hit a problem and skipped that frame. Trigger Bot and the other features kept running. Check the aimbot settings if it repeats.")
 		end
 	end
 	-- A Trigger Bot error must never stop the ammo refill or the UI updates below.
@@ -14440,6 +18444,7 @@ local function onRender(dt)
 			renderErrorSeen[message] = true
 			renderErrorCount = renderErrorCount + 1
 			pcall(warn, "[XTRAA] Render loop error: " .. message)
+			recordIssue("error", "Trigger Bot", "Trigger Bot stopped for a frame", message, "Trigger Bot hit a problem and skipped that frame. ESP and the aimbot kept running.")
 		end
 	end
 	V2.acc.aimUi = V2.acc.aimUi + dt
@@ -14462,12 +18467,13 @@ local function onRender(dt)
 		-- An ammo error must never stop ESP, the aimbot or anything else.
 		local ammoOk, ammoProblem = pcall(V2.updateAmmo, dt)
 		if not ammoOk then
-			local message = "Ammo: " .. tostring(ammoProblem)
-			if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
-				renderErrorSeen[message] = true
-				renderErrorCount = renderErrorCount + 1
-				pcall(warn, "[XTRAA] Render loop error: " .. message)
-			end
+							local message = "Ammo: " .. tostring(ammoProblem)
+				if not renderErrorSeen[message] and renderErrorCount < RENDER_ERROR_LIMIT then
+					renderErrorSeen[message] = true
+					renderErrorCount = renderErrorCount + 1
+					pcall(warn, "[XTRAA] Render loop error: " .. message)
+					recordIssue("error", "Ammo", "Infinite ammo refill stopped for a frame", message, "The ammo refill hit a problem and skipped that frame. Everything else kept running. Turn the ammo refill off and on to try again.")
+				end
 		end
 	end
 	V2.updateWatch()
@@ -14490,6 +18496,7 @@ track(RunService.RenderStepped:Connect(function(dt)
 				renderErrorSeen[key] = true
 				renderErrorCount = renderErrorCount + 1
 				pcall(warn, "[XTRAA] Render loop error: " .. message)
+				recordIssue("error", "Runtime", "A frame update failed", key, "One frame could not finish. XTRAA skipped it and kept running. If this repeats, the detail text helps the developer find the cause.")
 			end
 		end
 	end
