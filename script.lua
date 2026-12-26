@@ -563,6 +563,23 @@ local function defaultState()
 		startMinimized = false,
 		welcomeToast = true,
 		navCollapsed = "",             -- folded sidebar categories, e.g. "COMBAT,VISUALS"
+		-- Sound effects (optional interface sounds)
+		soundEnabled = true,          -- master switch for all interface sounds
+		soundVolume = 60,             -- percent 0..100
+		sound_click = true,           -- button clicks
+		sound_tab = true,             -- tab switching
+		sound_toggleOn = true,        -- toggle activation
+		sound_toggleOff = true,       -- toggle deactivation
+		sound_dropdown = true,        -- dropdown and color selections
+		sound_menuOpen = true,        -- menus opening
+		sound_menuClose = true,       -- menus closing
+		sound_window = true,          -- minimize, restore and maximize
+		sound_notify = true,          -- notifications
+		sound_save = true,            -- settings saved
+		sound_error = true,           -- error notifications
+		sound_startup = true,         -- initial client startup
+		sound_reveal = true,          -- logo reveal
+		sound_complete = true,        -- loading complete
 	}
 end
 
@@ -583,6 +600,9 @@ local SAVE_KEYS = {
 	"moveWalkEnabled", "moveWalkSpeed", "moveJumpEnabled", "moveJumpPower", "moveNoclip",
 	"infAmmo", "infAmmoSync",
 	"uiScale", "animations", "theme", "startMinimized", "welcomeToast", "navCollapsed",
+	"soundEnabled", "soundVolume", "sound_click", "sound_tab", "sound_toggleOn", "sound_toggleOff",
+	"sound_dropdown", "sound_menuOpen", "sound_menuClose", "sound_window",
+	"sound_notify", "sound_save", "sound_error", "sound_startup", "sound_reveal", "sound_complete",
 }
 
 local BOOL_KEYS = {}
@@ -595,6 +615,9 @@ for _, key in ipairs({
 	"worldFullbright", "worldClockEnabled", "worldFovEnabled", "worldFogEnabled", "infAmmo", "infAmmoSync", "startMinimized", "welcomeToast",
 	"espSkeleton", "espArrows", "espItems", "crosshairEnabled", "hitMarkersEnabled", "killFeedEnabled", "aimLead",
 	"moveWalkEnabled", "moveJumpEnabled", "moveNoclip",
+	"soundEnabled", "sound_click", "sound_tab", "sound_toggleOn", "sound_toggleOff",
+	"sound_dropdown", "sound_menuOpen", "sound_menuClose", "sound_window",
+	"sound_notify", "sound_save", "sound_error", "sound_startup", "sound_reveal", "sound_complete",
 }) do
 	BOOL_KEYS[key] = true
 end
@@ -622,6 +645,7 @@ local RANGE_KEYS = {
 	triggerBurstPause = { 0, 1000 },
 	moveWalkSpeed = { 8, 200 },
 	moveJumpPower = { 50, 300 },
+	soundVolume = { 0, 100 },
 }
 
 local COLOR_KEYS = { espColor = true, tracerColor = true, highlightColor = true }
@@ -1164,6 +1188,59 @@ end
 local function divider(parent, name, x, y, width, transparency)
 	return frame(parent, name, x, y, width, 1, P.Border, 0, transparency or 0.93)
 end
+
+-- Shared tooltip: one floating label that follows the hovered control.
+do
+	local tooltip = frame(screenGui, "Tooltip", 0, 0, 120, 20, P.Toast, 6, 0, 60)
+	tooltip.Visible = false
+	tooltip.Active = false
+	addStroke(tooltip, P.Border, 0.78)
+	local tooltipText = label(tooltip, "Text", "", 0, 0, 120, 20, 10, P.Text, true, CENTER)
+	tooltipText.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local function hideTooltip()
+		if tooltip.Visible then
+			tooltip.Visible = false
+		end
+	end
+
+	V2.hideTooltip = hideTooltip
+	V2.attachTooltip = function(target, textOrFn, below)
+		target.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			local text = type(textOrFn) == "function" and textOrFn() or tostring(textOrFn or "")
+			if text == "" then
+				return
+			end
+			local width = math.ceil(#text * 6.4) + 18
+			local pos = target.AbsolutePosition
+			local size = target.AbsoluteSize
+			local screen = screenGui.AbsoluteSize
+			tooltipText.Text = text
+			tooltip.Size = UDim2.fromOffset(width, 20)
+			tooltipText.Size = UDim2.fromOffset(width - 8, 20)
+			local cx = pos.X + size.X * 0.5
+			local half = width * 0.5
+			local minX = half + 6
+			local maxX = screen.X - half - 6
+			if maxX >= minX then
+				cx = math.clamp(cx, minX, maxX)
+			end
+			if below then
+				tooltip.AnchorPoint = Vector2.new(0.5, 0)
+				tooltip.Position = UDim2.fromOffset(math.floor(cx), math.floor(pos.Y + size.Y + 6))
+			else
+				tooltip.AnchorPoint = Vector2.new(0.5, 1)
+				tooltip.Position = UDim2.fromOffset(math.floor(cx), math.floor(pos.Y - 6))
+			end
+			tooltip.Visible = true
+		end)
+		target.MouseLeave:Connect(hideTooltip)
+		target.MouseButton1Down:Connect(hideTooltip)
+	end
+end
 -- ============================================================================
 -- Full-screen visualization layers (behind the window)
 -- ============================================================================
@@ -1324,6 +1401,141 @@ V2.extrasLayer = new("Frame", screenGui, {
 })
 
 -- ============================================================================
+-- Sound effects: optional interface sounds from built-in Roblox sound files.
+-- One Sound instance per effect; global and per-sound rate limits stop overlaps.
+-- ============================================================================
+V2.sounds = (function()
+	local soundDefs = {
+		{ key = "click", title = "Button Click", stateKey = "sound_click", id = "rbxasset://sounds/button.wav", speed = 1.35, volume = 0.5 },
+		{ key = "tab", title = "Tab Switch", stateKey = "sound_tab", id = "rbxasset://sounds/clickfast.wav", speed = 1.15, volume = 0.38 },
+		{ key = "toggleOn", title = "Toggle On", stateKey = "sound_toggleOn", id = "rbxasset://sounds/switch.wav", speed = 1.2, volume = 0.5 },
+		{ key = "toggleOff", title = "Toggle Off", stateKey = "sound_toggleOff", id = "rbxasset://sounds/switch3.wav", speed = 0.95, volume = 0.42 },
+		{ key = "dropdown", title = "Dropdown Select", stateKey = "sound_dropdown", id = "rbxasset://sounds/snap.wav", speed = 1.65, volume = 0.3 },
+		{ key = "menuOpen", title = "Menu Open", stateKey = "sound_menuOpen", id = "rbxasset://sounds/action_jump.mp3", speed = 1.2, volume = 0.34 },
+		{ key = "menuClose", title = "Menu Close", stateKey = "sound_menuClose", id = "rbxasset://sounds/action_jump_land.mp3", speed = 1.1, volume = 0.34 },
+		{ key = "window", title = "Minimize & Restore", stateKey = "sound_window", id = "rbxasset://sounds/unsheath.wav", speed = 1.7, volume = 0.3 },
+		{ key = "notify", title = "Notification", stateKey = "sound_notify", id = "rbxasset://sounds/electronicpingshort.wav", speed = 1.05, volume = 0.42 },
+		{ key = "save", title = "Settings Saved", stateKey = "sound_save", id = "rbxasset://sounds/electronicpingshort.wav", speed = 1.45, volume = 0.38 },
+		{ key = "error", title = "Error", stateKey = "sound_error", id = "rbxasset://sounds/hit.wav", speed = 0.8, volume = 0.42 },
+		{ key = "startup", title = "Client Startup", stateKey = "sound_startup", id = "rbxasset://sounds/electronicpingshort.wav", speed = 0.85, volume = 0.4 },
+		{ key = "reveal", title = "Logo Reveal", stateKey = "sound_reveal", id = "rbxasset://sounds/swoosh.wav", speed = 1.55, volume = 0.26 },
+		{ key = "complete", title = "Loading Complete", stateKey = "sound_complete", id = "rbxasset://sounds/electronicpingshort.wav", speed = 1.25, volume = 0.36 },
+	}
+	local byKey = {}
+	for _, def in ipairs(soundDefs) do
+		byKey[def.key] = def
+	end
+	local instances = {}
+	local lastPlayed = {}
+	local REPEAT_GAP = 0.09    -- shortest gap before the same cue plays again
+	local loadingCues = { startup = true, reveal = true, complete = true }
+	local parent = screenGui
+
+	local okService, service = pcall(function()
+		return game:GetService("SoundService")
+	end)
+	if okService and service then
+		parent = service
+	end
+
+	local function ensure(def)
+		if instances[def.key] then
+			return instances[def.key]
+		end
+		if destroyed then
+			return nil
+		end
+		local sound
+		local ok = pcall(function()
+			sound = Instance.new("Sound")
+			sound.Name = "XTRAA_Sound_" .. def.key
+			sound.SoundId = def.id
+			sound.Looped = false
+			sound.PlaybackSpeed = def.speed
+			sound.Volume = 0
+			sound.Parent = parent
+		end)
+		if not ok or not sound then
+			return nil
+		end
+		instances[def.key] = sound
+		return sound
+	end
+
+	local function play(key, options)
+		if destroyed then
+			return false
+		end
+		local def = byKey[key]
+		if not def then
+			return false
+		end
+		local opts = type(options) == "table" and options or nil
+		local preview = opts ~= nil and opts.preview == true
+		if not preview then
+			if not loaded and not loadingCues[key] then
+				return false
+			end
+			if state.soundEnabled ~= true or state[def.stateKey] == false then
+				return false
+			end
+		end
+		local masterVolume = (tonumber(state.soundVolume) or 60) / 100
+		if masterVolume <= 0 then
+			return false
+		end
+		local now = os.clock()
+		if lastPlayed[key] and now - lastPlayed[key] < REPEAT_GAP then
+			return false
+		end
+		local sound = ensure(def)
+		if not sound then
+			return false
+		end
+		local speedMul = opts ~= nil and tonumber(opts.speed) or nil
+		local ok = pcall(function()
+			-- Single voice: stop every other effect so two sounds never overlap.
+			for otherKey, other in pairs(instances) do
+				if otherKey ~= key and other.IsPlaying then
+					other:Stop()
+				end
+			end
+			if sound.IsPlaying then
+				sound:Stop()
+			end
+			sound.TimePosition = 0
+			sound.PlaybackSpeed = def.speed * (speedMul or 1)
+			sound.Volume = math.clamp(def.volume * masterVolume, 0, 1)
+			sound:Play()
+		end)
+		if not ok then
+			return false
+		end
+		lastPlayed[key] = now
+		return true
+	end
+
+	local function destroyAll()
+		for key, sound in pairs(instances) do
+			pcall(function()
+				sound:Stop()
+				sound:Destroy()
+			end)
+			instances[key] = nil
+		end
+	end
+
+	return {
+		defs = soundDefs,
+		play = play,
+		destroy = function()
+			destroyAll()
+			lastPlayed = {}
+		end,
+	}
+end)()
+
+-- ============================================================================
 -- Toast notification
 -- ============================================================================
 local toast = frame(screenGui, "Toast", 0, 0, 340, 44, P.Toast, 22)
@@ -1353,17 +1565,32 @@ local function setToastVisual(visible, duration, direction)
 	animate(toastDot, duration, { BackgroundTransparency = visible and 0 or 1 }, Enum.EasingStyle.Quad, easing)
 end
 
-local function notify(message, accentColor)
+local function notify(message, accentColor, soundKey)
 	if destroyed then
 		return
 	end
 	toastToken = toastToken + 1
 	local token = toastToken
+	if soundKey ~= false and V2.sounds then
+		local resolved = soundKey
+		if resolved == nil then
+			local isError = false
+			if accentColor ~= nil and (type(accentColor) == "userdata" or type(accentColor) == "table") and accentColor.R ~= nil then
+				isError = accentColor.R == P.Red.R and accentColor.G == P.Red.G and accentColor.B == P.Red.B
+			end
+			resolved = isError and "error" or "notify"
+		end
+		V2.sounds.play(resolved)
+	end
 	local text = message
 	if text == nil or text == "" then
 		text = CONFIG.Name
 	end
-	toastText.Text = tostring(text)
+	local messageText = tostring(text)
+	local toastWidth = math.clamp(math.ceil(#messageText * 7.2) + 54, 220, 680)
+	toast.Size = UDim2.fromOffset(toastWidth, 44)
+	toastText.Size = UDim2.fromOffset(toastWidth - 48, 44)
+	toastText.Text = messageText
 	toastDot.BackgroundColor3 = typeof(accentColor) == "Color3" and accentColor or theme.Accent2
 
 	local wasShown = toastShown
@@ -1617,6 +1844,10 @@ local function makeIcon(parent, kind, x, y, size, color, name)
 	elseif kind == "cube" then
 		addPart(s * 0.18, s * 0.3, s * 0.64, s * 0.6, s * 0.08)
 		addRotated(s * 0.5, s * 0.26, s * 0.34, s * 0.34, 45, s * 0.07)
+	elseif kind == "speaker" then
+		addPart(s * 0.06, s * 0.38, s * 0.22, s * 0.24, s * 0.04)
+		addRotated(s * 0.4, s * 0.5, s * 0.36, s * 0.36, 45, s * 0.05)
+		addRing(s * 0.58, s * 0.26, s * 0.36, s * 0.48, s * 0.18, math.max(1.4, s * 0.08))
 	else
 		addRotated(s * 0.5, s * 0.5, s * 0.68, s * 0.68, 45, s * 0.08)
 	end
@@ -1832,9 +2063,9 @@ local function makeToggle(parent, x, y, value, onChange, name, registry)
 		Size = UDim2.fromOffset(52, 32),
 	})
 	local track = frame(button, "Track", 4, 4, 44, 24, P.TrackOff, 12)
-	addStroke(track, P.Border, 0.88)
+	local trackStroke = addStroke(track, P.Border, 0.88)
 	local knob = frame(track, "Knob", 3, 3, 18, 18, P.Knob, 9)
-	addStroke(knob, P.Silver, 0.45, 1)
+	local knobStroke = addStroke(knob, P.Silver, 0.45, 1)
 
 	local toggle = {
 		Value = value == true,
@@ -1864,6 +2095,9 @@ local function makeToggle(parent, x, y, value, onChange, name, registry)
 		if not silent and self.OnChanged then
 			self.OnChanged(newValue)
 		end
+		if not silent and V2.sounds then
+			V2.sounds.play(newValue and "toggleOn" or "toggleOff")
+		end
 	end
 
 	button.Activated:Connect(function()
@@ -1871,6 +2105,20 @@ local function makeToggle(parent, x, y, value, onChange, name, registry)
 			return
 		end
 		toggle:Set(not toggle.Value)
+	end)
+	button.MouseEnter:Connect(function()
+		if destroyed then
+			return
+		end
+		trackStroke.Transparency = 0.5
+		knobStroke.Transparency = 0.15
+	end)
+	button.MouseLeave:Connect(function()
+		if destroyed then
+			return
+		end
+		trackStroke.Transparency = 0.88
+		knobStroke.Transparency = 0.45
 	end)
 
 	toggle:Refresh(false)
@@ -1915,7 +2163,12 @@ local function makeSegmented(parent, x, y, width, height, options, value, onChan
 			if destroyed then
 				return
 			end
-			segmented:Set(optionValue)
+			if segmented.Value ~= optionValue then
+				segmented:Set(optionValue)
+				if V2.sounds then
+					V2.sounds.play("click")
+				end
+			end
 		end)
 		button.MouseEnter:Connect(function()
 			if destroyed or segmented.Value == optionValue then
@@ -1962,7 +2215,9 @@ local function makeStepper(parent, x, y, width, height, options)
 	addStroke(holder, P.Border, 0.9)
 	local buttonWidth = 30
 
-	local function arrowButton(buttonName, textValue, px)
+	local stepper
+
+	local function arrowButton(buttonName, textValue, px, atLimit)
 		local button = new("TextButton", holder, {
 			Name = buttonName,
 			Text = textValue,
@@ -1980,25 +2235,42 @@ local function makeStepper(parent, x, y, width, height, options)
 		})
 		addCorner(button, 7)
 		button.MouseEnter:Connect(function()
-			if destroyed then
+			if destroyed or atLimit() then
 				return
 			end
-			animate(button, 0.1, { BackgroundTransparency = 0 })
+			animate(button, 0.1, { BackgroundTransparency = 0, TextColor3 = P.Text })
 		end)
 		button.MouseLeave:Connect(function()
 			if destroyed then
 				return
 			end
-			animate(button, 0.1, { BackgroundTransparency = 1 })
+			animate(button, 0.1, { BackgroundColor3 = P.TileHover, BackgroundTransparency = 1 })
+			button.TextColor3 = atLimit() and P.Faint or P.Subtext
+		end)
+		button.MouseButton1Down:Connect(function()
+			if destroyed or atLimit() then
+				return
+			end
+			animate(button, 0.06, { BackgroundColor3 = P.Tile, BackgroundTransparency = 0 })
+		end)
+		button.MouseButton1Up:Connect(function()
+			if destroyed then
+				return
+			end
+			animate(button, 0.1, { BackgroundColor3 = P.TileHover })
 		end)
 		return button
 	end
 
-	local minus = arrowButton("Down", "-", 2)
-	local plus = arrowButton("Up", "+", width - buttonWidth - 2)
+	local minus = arrowButton("Down", "-", 2, function()
+		return stepper ~= nil and stepper.Value <= stepper.Min
+	end)
+	local plus = arrowButton("Up", "+", width - buttonWidth - 2, function()
+		return stepper ~= nil and stepper.Value >= stepper.Max
+	end)
 	local valueLabel = label(holder, "Value", "", buttonWidth, 0, width - buttonWidth * 2, height, 11, P.Text, true, CENTER)
 
-	local stepper = {
+	stepper = {
 		Value = options.value,
 		Min = options.min,
 		Max = options.max,
@@ -2012,8 +2284,18 @@ local function makeStepper(parent, x, y, width, height, options)
 
 	function stepper:Refresh()
 		self.Label.Text = self.Format(self.Value)
-		self.Minus.TextColor3 = self.Value <= self.Min and P.Faint or P.Subtext
-		self.Plus.TextColor3 = self.Value >= self.Max and P.Faint or P.Subtext
+		local atMin = self.Value <= self.Min
+		local atMax = self.Value >= self.Max
+		self.Minus.TextColor3 = atMin and P.Faint or P.Subtext
+		self.Plus.TextColor3 = atMax and P.Faint or P.Subtext
+		if atMin then
+			self.Minus.BackgroundColor3 = P.TileHover
+			self.Minus.BackgroundTransparency = 1
+		end
+		if atMax then
+			self.Plus.BackgroundColor3 = P.TileHover
+			self.Plus.BackgroundTransparency = 1
+		end
 	end
 
 	function stepper:Set(newValue, silent)
@@ -2033,7 +2315,11 @@ local function makeStepper(parent, x, y, width, height, options)
 		if destroyed then
 			return
 		end
+		local previous = stepper.Value
 		stepper:Set(stepper.Value + direction * stepper.Step)
+		if stepper.Value ~= previous and V2.sounds then
+			V2.sounds.play("click", { speed = 1.08 })
+		end
 	end
 
 	minus.Activated:Connect(function()
@@ -2079,13 +2365,19 @@ local function makeSwatches(parent, x, y, value, onChange, name)
 			if destroyed then
 				return
 			end
-			swatches:Set(swatch.Hex)
+			if swatches.Value ~= swatch.Hex then
+				swatches:Set(swatch.Hex)
+				if V2.sounds then
+					V2.sounds.play("dropdown")
+				end
+			end
 		end)
 		button.MouseEnter:Connect(function()
 			if destroyed then
 				return
 			end
 			if swatches.Value ~= swatch.Hex then
+				stroke.Color = P.White
 				stroke.Transparency = 0.45
 			end
 		end)
@@ -2094,14 +2386,17 @@ local function makeSwatches(parent, x, y, value, onChange, name)
 				return
 			end
 			if swatches.Value ~= swatch.Hex then
+				stroke.Color = P.Border
 				stroke.Transparency = 0.85
 			end
 		end)
+		V2.attachTooltip(button, swatch.Name, true)
 	end
 
 	function swatches:Refresh()
 		for _, entry in ipairs(self.Buttons) do
 			local selected = entry.hex == self.Value
+			entry.stroke.Color = selected and P.White or P.Border
 			entry.stroke.Transparency = selected and 0 or 0.85
 			entry.stroke.Thickness = selected and 2 or 1
 		end
@@ -2122,7 +2417,7 @@ local function makeSwatches(parent, x, y, value, onChange, name)
 	return swatches
 end
 
-local function makeButton(parent, x, y, width, height, textValue, style, onClick, name)
+local function makeButton(parent, x, y, width, height, textValue, style, onClick, name, clickSound)
 	local primary = style == "primary"
 	local danger = style == "danger"
 	local button = new("TextButton", parent, {
@@ -2146,14 +2441,33 @@ local function makeButton(parent, x, y, width, height, textValue, style, onClick
 		primary and 0.55 or (danger and 0.65 or 0.9)
 	)
 
-	local info = { button = button, primary = primary, danger = danger, stroke = stroke, hovered = false }
+	local info = { button = button, primary = primary, danger = danger, stroke = stroke, hovered = false, pressed = false }
 
 	function info:Refresh()
 		if not self.primary then
 			return
 		end
-		self.button.BackgroundColor3 = self.hovered and theme.AccentHover or theme.Accent
+		if self.pressed then
+			self.button.BackgroundColor3 = mixColor(theme.Accent, Color3.fromRGB(0, 0, 0), 0.14)
+		else
+			self.button.BackgroundColor3 = self.hovered and theme.AccentHover or theme.Accent
+		end
 		self.stroke.Color = mixColor(theme.Accent, Color3.fromRGB(255, 255, 255), 0.45)
+	end
+
+	function info:SetPressed(down)
+		self.pressed = down
+		animate(button, 0.06, { TextTransparency = down and 0.25 or 0 })
+		if self.primary then
+			self:Refresh()
+			return
+		end
+		if down then
+			animate(button, 0.06, { BackgroundColor3 = self.danger and Color3.fromRGB(42, 19, 29) or P.Field })
+		else
+			local hoverColor = self.danger and Color3.fromRGB(58, 28, 40) or P.TileHover
+			animate(button, 0.1, { BackgroundColor3 = self.hovered and hoverColor or P.Tile })
+		end
 	end
 
 	button.MouseEnter:Connect(function()
@@ -2174,15 +2488,34 @@ local function makeButton(parent, x, y, width, height, textValue, style, onClick
 			return
 		end
 		info.hovered = false
+		if info.pressed then
+			info.pressed = false
+			animate(button, 0.1, { TextTransparency = 0 })
+		end
 		if primary then
 			info:Refresh()
 		else
 			animate(button, 0.12, { BackgroundColor3 = P.Tile })
 		end
 	end)
+	button.MouseButton1Down:Connect(function()
+		if destroyed then
+			return
+		end
+		info:SetPressed(true)
+	end)
+	button.MouseButton1Up:Connect(function()
+		if destroyed then
+			return
+		end
+		info:SetPressed(false)
+	end)
 	button.Activated:Connect(function()
 		if destroyed then
 			return
+		end
+		if clickSound ~= false and V2.sounds then
+			V2.sounds.play(clickSound or "click")
 		end
 		if onClick then
 			onClick()
@@ -2218,296 +2551,1022 @@ end
 local revealApp
 local finishLoading
 
-local LOADING = (function()
-local currentDefinition = THEMES[state.theme] or THEMES.Christmas
-local loadAccent = hexColor(currentDefinition.Accent)
-local loadAccent2 = hexColor(currentDefinition.Accent2)
-
-local loadingDuration = CONFIG.LoadingSeconds
-if not state.animations then
-	loadingDuration = math.max(5, CONFIG.LoadingSeconds - 2)
-end
-
-local loadingScreen = new("Frame", screenGui, {
-	Name = "LoadingScreen",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(0, 0),
-	Size = UDim2.fromScale(1, 1),
-	Active = true,
-	ZIndex = 100,
-})
-local loadingBg = new("Frame", loadingScreen, {
-	Name = "Backdrop",
-	BackgroundColor3 = Color3.fromRGB(6, 8, 12),
-	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(0, 0),
-	Size = UDim2.fromScale(1, 1),
-	Active = false,
-})
-loadingBg.ClipsDescendants = true
-new("UIGradient", loadingBg, {
-	Color = colorPair(Color3.fromRGB(24, 12, 18), Color3.fromRGB(5, 7, 11)),
-	Rotation = 90,
-})
-
-local loadingGlows = {}
-local loadingGlowSpecs = {
-	{ x = 0.08, y = 0.18, size = 520, two = false, phase = 0.0 },
-	{ x = 0.92, y = 0.82, size = 560, two = true, phase = 1.7 },
-	{ x = 0.8, y = 0.1, size = 300, two = false, phase = 3.1 },
-	{ x = 0.16, y = 0.9, size = 320, two = true, phase = 4.4 },
-}
-for index, spec in ipairs(loadingGlowSpecs) do
-	local blob = frame(loadingBg, "Glow" .. index, 0, 0, spec.size, spec.size, loadAccent, spec.size / 2, 0.88)
-	blob.AnchorPoint = Vector2.new(0.5, 0.5)
-	blob.Position = UDim2.fromScale(spec.x, spec.y)
-	if spec.two then
-		bindAccent2(blob, "BackgroundColor3")
-	else
-		bindAccent(blob, "BackgroundColor3")
+V2.build = (function()
+	local order = { "boot", "shell", "dashboard", "pages", "hooks", "ready" }
+	local milestones = { 4, 16, 34, 60, 80, 100 }
+	local messages = {
+		"Starting XTRAA core...",
+		"Building window shell...",
+		"Preparing dashboard and live status...",
+		"Loading modules and tools...",
+		"Connecting runtime hooks...",
+		"Finalizing interface...",
+	}
+	local indexByKey = {}
+	for index, key in ipairs(order) do
+		indexByKey[key] = index
 	end
-	table.insert(loadingGlows, { frame = blob, phase = spec.phase })
-end
-
--- Falling snow: small icy dots plus slow snowflake decorations.
-local loadingParticles = {}
-for index = 1, 24 do
-	local size = 2 + math.floor(math.random() * 4)
-	local roll = math.random()
-	local color = P.Snow
-	if roll > 0.55 and roll <= 0.85 then
-		color = P.Ice
-	elseif roll > 0.85 then
-		color = P.White
-	end
-	local particle = frame(
-		loadingBg, "SnowDot" .. index, 0, 0, size, size, color,
-		math.floor(size / 2), 0.4 + math.random() * 0.35
-	)
-	particle.AnchorPoint = Vector2.new(0.5, 0.5)
-	table.insert(loadingParticles, {
-		frame = particle,
-		x = math.random(),
-		y = math.random(),
-		vx = (math.random() - 0.5) * 0.022,
-		vy = 0.035 + math.random() * 0.06,
-		sway = 0.5 + math.random() * 0.8,
-		baseTransparency = 0.35 + math.random() * 0.35,
-		phase = math.random() * 6.283,
-	})
-end
-local loadingSnowIcons = {}
-for index = 1, 12 do
-	local flakeSize = 9 + (index % 4) * 3
-	local flake = makeIcon(
-		loadingBg, "snowflake", 0, 0, flakeSize,
-		(index % 2 == 0) and Color3.fromRGB(150, 192, 226) or Color3.fromRGB(108, 142, 176),
-		"Snowflake" .. index
-	)
-	flake.AnchorPoint = Vector2.new(0.5, 0.5)
-	flake.ZIndex = 2
-	table.insert(loadingSnowIcons, {
-		frame = flake,
-		x = math.random(),
-		y = math.random(),
-		vx = (math.random() - 0.5) * 0.016,
-		vy = 0.026 + math.random() * 0.034,
-		spin = (math.random() < 0.5 and -1 or 1) * (8 + math.random() * 16),
-		sway = 0.5 + math.random() * 0.7,
-		phase = math.random() * 6.283,
-	})
-end
-
--- Dark cover for the short fade from the loading screen into the main window.
-local loadCover = new("Frame", loadingScreen, {
-	Name = "FadeCover",
-	BackgroundColor3 = Color3.fromRGB(5, 7, 11),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(0, 0),
-	Size = UDim2.fromScale(1, 1),
-	Active = false,
-	ZIndex = 300,
-})
-local function fadeOutLoading()
-	if not state.animations then
-		return
-	end
-	animate(loadCover, 0.24, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-end
-
-local loadHolder = new("Frame", loadingScreen, {
-	Name = "LoadingHolder",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(640, 380),
-	Active = false,
-})
-local loadScale = new("UIScale", loadHolder, { Scale = 1 })
-
-local loadCard = frame(loadHolder, "Card", 0, 0, 640, 380, Color3.fromRGB(14, 12, 18), 24)
-loadCard.BackgroundTransparency = 0.03
-loadCard.ClipsDescendants = true
-new("UIGradient", loadCard, {
-	Color = colorPair(Color3.fromRGB(26, 15, 20), Color3.fromRGB(8, 10, 15)),
-	Rotation = 90,
-})
-new("UIStroke", loadCard, { Thickness = 1.5, Transparency = 0.42, Color = P.Ice })
-local loadTopStrip = frame(loadCard, "TopStrip", 26, 0, 588, 2, loadAccent, 1)
-addGradient(loadTopStrip, "duo", 0)
-local loadBottomStrip = frame(loadCard, "BottomStrip", 190, 378, 260, 2, loadAccent, 1)
-addGradient(loadBottomStrip, "duo", 180)
-
--- Frosted corner flakes inside the card.
-local loadDecoFlakes = {}
-for index, spec in ipairs({
-	{ cx = 48, cy = 46, size = 22, phase = 0.0 },
-	{ cx = 592, cy = 46, size = 16, phase = 1.4 },
-	{ cx = 590, cy = 310, size = 20, phase = 2.6 },
-	{ cx = 48, cy = 318, size = 14, phase = 3.8 },
-}) do
-	local flake = makeIcon(loadCard, "snowflake", 0, 0, spec.size, Color3.fromRGB(96, 126, 160), "CardFlake" .. index)
-	flake.AnchorPoint = Vector2.new(0.5, 0.5)
-	flake.Position = UDim2.fromOffset(spec.cx, spec.cy)
-	table.insert(loadDecoFlakes, { frame = flake, phase = spec.phase })
-end
-
-local loadLogoGlow = frame(loadCard, "LogoGlow", 250, 0, 140, 140, loadAccent, 70, 0.84)
-bindAccent(loadLogoGlow, "BackgroundColor3")
-local loadLogoGlowIce = frame(loadCard, "LogoGlowIce", 300, 14, 120, 120, loadAccent2, 60, 0.88)
-bindAccent2(loadLogoGlowIce, "BackgroundColor3")
-local loadLogoHolder = new("Frame", loadCard, {
-	Name = "Logo",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(264, 14),
-	Size = UDim2.fromOffset(112, 112),
-	Active = false,
-})
-local loadLogoScale = new("UIScale", loadLogoHolder, { Scale = 1 })
-makeLogoX(loadLogoHolder, 112, 0, 0, "LoadLogoMark")
-
-local loadWord = makeWordmark(loadCard, 201, 120, 1.92, "LoadWordmark")
-label(loadCard, "Edition", CONFIG.Edition, 0, 200, 640, 16, 10, P.Gold, true, CENTER)
-label(loadCard, "Tagline", CONFIG.Subtitle, 0, 216, 640, 18, 12, P.Subtext, false, CENTER)
-
-label(loadCard, "Status", "Loading XTRAA...", 0, 242, 640, 22, 14, P.Text, true, CENTER)
-
-local loadBar = frame(loadCard, "ProgressBar", 74, 276, 444, 12, Color3.fromRGB(28, 34, 48), 6)
-addStroke(loadBar, P.Ice, 0.72)
-local loadFill = frame(loadBar, "ProgressFill", 0, 0, 0, 12, P.White, 6, 0, 0)
-addGradient(loadFill, "duo", 0)
-
-local loadPercentLabel = label(loadCard, "Percent", "0%", 530, 270, 60, 24, 13, P.Text, true, LEFT)
-local loadMessageLabel = label(loadCard, "Message", 0, 302, 640, 18, 11, P.Subtext, false, CENTER)
-label(loadCard, "FinePrint", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2022}  " .. CONFIG.Edition .. "  \u{2022}  Built for Xeno", 0, 348, 640, 16, 10, P.Faint, false, CENTER)
-
-local LOAD_THRESHOLDS = { 0.0, 0.14, 0.28, 0.42, 0.56, 0.70, 0.84 }
-local LOAD_MESSAGES = {
-	"Warming up the " .. CONFIG.Name .. " " .. CONFIG.Tag .. " engine...",
-	"Gathering snow and starlight...",
-	"Preparing ESP overlay...",
-	"Linking tracer engine...",
-	"Wrapping highlight and label tools...",
-	"Applying the Christmas theme...",
-	"Finalizing interface...",
-}
-local loadingElapsed = 0
-local loadingPercentShown = -1
-local loadingMessageIndex = -1
-local function updateLoading(dt)
-	loadingElapsed = loadingElapsed + dt
-	local progress = math.clamp(loadingElapsed / loadingDuration, 0, 1)
-	local eased = progress * progress * (3 - 2 * progress)
-	loadFill.Size = UDim2.new(eased, 0, 1, 0)
-
-	local percent = math.floor(eased * 100 + 0.0001)
-	if percent ~= loadingPercentShown then
-		loadingPercentShown = percent
-		loadPercentLabel.Text = tostring(percent) .. "%"
-	end
-
-	local messageIndex = 1
-	for index = 1, #LOAD_THRESHOLDS do
-		if progress >= LOAD_THRESHOLDS[index] then
-			messageIndex = index
+	local build = {}
+	build.stage = 0
+	build.total = #order
+	build.milestones = milestones
+	build.messages = messages
+	function build.advance(key)
+		local index = indexByKey[key]
+		if index and index > build.stage then
+			build.stage = index
 		end
 	end
-	if messageIndex ~= loadingMessageIndex then
-		loadingMessageIndex = messageIndex
-		loadMessageLabel.Text = LOAD_MESSAGES[messageIndex]
-		if state.animations then
-			loadMessageLabel.TextTransparency = 0.25
-			animate(loadMessageLabel, 0.28, { TextTransparency = 0 })
-		else
-			loadMessageLabel.TextTransparency = 0
-		end
+	function build.isReady()
+		return build.stage >= #order
 	end
-
-	-- With animations off the loading screen stays still: only the progress bar moves.
-	if state.animations then
-		local t = loadingElapsed
-		loadLogoHolder.Rotation = math.sin(t * 1.7) * 3
-		loadLogoScale.Scale = 1 + math.sin(t * 3.4) * 0.045
-		loadLogoGlow.BackgroundTransparency = 0.82 + math.sin(t * 2.6) * 0.06
-		loadLogoGlowIce.BackgroundTransparency = 0.86 + math.cos(t * 2.2) * 0.06
-		loadWord.wordGradient.Offset = Vector2.new(0.1 * math.sin(t * 1.4), 0)
-
-		for _, entry in ipairs(loadingGlows) do
-			entry.frame.BackgroundTransparency = 0.86 + math.sin(t * 1.2 + entry.phase) * 0.05
-		end
-		for _, entry in ipairs(loadDecoFlakes) do
-			entry.frame.Rotation = math.sin(t * 0.7 + entry.phase) * 22
-		end
-
-		local viewport = screenGui.AbsoluteSize
-		local vx = viewport.X > 0 and viewport.X or 1280
-		local vy = viewport.Y > 0 and viewport.Y or 720
-		for _, particle in ipairs(loadingParticles) do
-			particle.x = (particle.x + (particle.vx + math.sin(t * particle.sway + particle.phase) * 0.012) * dt) % 1
-			if particle.x < 0 then
-				particle.x = particle.x + 1
-			end
-			particle.y = (particle.y + particle.vy * dt) % 1
-			if particle.y < 0 then
-				particle.y = particle.y + 1
-			end
-			local particleFrame = particle.frame
-			particleFrame.Position = UDim2.fromOffset(particle.x * vx, particle.y * vy)
-			particleFrame.BackgroundTransparency = math.clamp(
-				particle.baseTransparency + 0.16 * math.sin(t * 2 + particle.phase), 0, 0.95
-			)
-		end
-		for _, flake in ipairs(loadingSnowIcons) do
-			flake.x = (flake.x + (flake.vx + math.sin(t * flake.sway + flake.phase) * 0.012) * dt) % 1
-			if flake.x < 0 then
-				flake.x = flake.x + 1
-			end
-			flake.y = (flake.y + flake.vy * dt) % 1
-			if flake.y < 0 then
-				flake.y = flake.y + 1
-			end
-			local flakeFrame = flake.frame
-			flakeFrame.Position = UDim2.fromOffset(flake.x * vx, flake.y * vy)
-			flakeFrame.Rotation = (flakeFrame.Rotation + flake.spin * dt) % 360
-		end
+	function build.stageMessage()
+		return messages[math.min(build.stage + 1, #messages)]
 	end
-
-	if progress >= 1 then
-		finishLoading()
+	function build.stageNumber()
+		return math.min(build.stage + 1, #order)
 	end
-end
-return {
-	screen = loadingScreen,
-	scale = loadScale,
-	duration = loadingDuration,
-	update = updateLoading,
-	fadeOut = fadeOutLoading,
-}
+	return build
 end)()
+
+local LOADING = (function()
+	local DW, DH = 1280, 720
+	local currentDefinition = THEMES[state.theme] or THEMES.Christmas
+	local loadAccent = hexColor(currentDefinition.Accent)
+	local loadAccent2 = hexColor(currentDefinition.Accent2)
+	local loadingDuration = CONFIG.LoadingSeconds
+	if not state.animations then
+		loadingDuration = math.max(5, CONFIG.LoadingSeconds - 2)
+	end
+	local FINISH_TIME = 0.95
+	local REVEAL_DONE = 2.05
+
+	local function softGlow(parent, name, cx, cy, diameter, color, alpha, zindex)
+		local outerSize = math.floor(diameter + 0.5)
+		local outer = frame(parent, name .. "_Outer", math.floor(cx - outerSize / 2), math.floor(cy - outerSize / 2), outerSize, outerSize, color, math.floor(outerSize / 2), math.clamp(alpha + 0.05, 0, 0.98), zindex)
+		local midSize = math.floor(diameter * 0.7 + 0.5)
+		local mid = frame(parent, name .. "_Mid", math.floor(cx - midSize / 2), math.floor(cy - midSize / 2), midSize, midSize, color, math.floor(midSize / 2), math.clamp(alpha, 0, 0.97), zindex)
+		local innerSize = math.floor(diameter * 0.44 + 0.5)
+		frame(parent, name .. "_Core", math.floor(cx - innerSize / 2), math.floor(cy - innerSize / 2), innerSize, innerSize, color, math.floor(innerSize / 2), math.clamp(alpha - 0.07, 0, 0.95), zindex)
+		return outer, mid
+	end
+
+	local loadingScreen = new("Frame", screenGui, {
+		Name = "LoadingScreen",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		Active = true,
+		ZIndex = 100,
+	})
+	new("Frame", loadingScreen, {
+		Name = "Backdrop",
+		BackgroundColor3 = Color3.fromRGB(4, 5, 9),
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		Active = false,
+	})
+	local scene = new("Frame", loadingScreen, {
+		Name = "Scene",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(DW, DH),
+		Active = false,
+	})
+	local sceneScale = new("UIScale", scene, { Scale = 1 })
+
+	local sky = frame(scene, "Sky", 0, 0, DW, DH, Color3.fromRGB(7, 9, 17), 0, 0, 1)
+	new("UIGradient", sky, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(6, 9, 18)),
+			ColorSequenceKeypoint.new(0.42, Color3.fromRGB(15, 11, 21)),
+			ColorSequenceKeypoint.new(0.72, Color3.fromRGB(30, 12, 20)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(5, 7, 12)),
+		}),
+		Rotation = 90,
+	})
+
+	local ambientGlows = {}
+	local function ambient(name, cx, cy, diameter, color, alpha, phase)
+		local outer = softGlow(scene, name, cx, cy, diameter, color, alpha, 2)
+		table.insert(ambientGlows, { frame = outer, base = outer.BackgroundTransparency, phase = phase })
+		return outer
+	end
+	ambient("GlowCrimsonLeft", 170, 560, 760, loadAccent, 0.9, 0.0)
+	ambient("GlowIceRight", 1100, 320, 780, loadAccent2, 0.9, 1.4)
+	ambient("GlowCrimsonTop", 640, 40, 660, Color3.fromRGB(150, 24, 42), 0.93, 2.6)
+	ambient("GlowIceLeft", 220, 80, 500, loadAccent2, 0.94, 3.5)
+
+	local auroras = {}
+	local function addAurora(name, x, y, width, height, rotation, color, peakAlpha)
+		local ribbon = frame(scene, name, x, y, width, height, color, math.floor(height / 2), 0, 2)
+		new("UIGradient", ribbon, {
+			Color = ColorSequence.new(color, color),
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.45, peakAlpha),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Rotation = 90,
+		})
+		ribbon.Rotation = rotation
+		table.insert(auroras, { frame = ribbon, baseX = x, baseY = y, phase = (#auroras) * 1.6 })
+	end
+	addAurora("AuroraIceA", -150, 70, 840, 120, -10, Color3.fromRGB(56, 189, 248), 0.84)
+	addAurora("AuroraIceB", 770, 128, 640, 96, 14, Color3.fromRGB(125, 211, 252), 0.88)
+	addAurora("AuroraCrimson", 190, 306, 760, 90, -7, loadAccent, 0.9)
+
+	local stars = {}
+	for index = 1, 44 do
+		local sx = math.random(26, DW - 26)
+		local sy = math.random(14, 438)
+		local size = (index % 5 == 0) and 2 or 1
+		local tint = (index % 3 == 0) and Color3.fromRGB(156, 199, 238) or Color3.fromRGB(228, 242, 255)
+		local star = frame(scene, "Star" .. index, sx, sy, size, size, tint, 0, 0.35 + math.random() * 0.45, 1)
+		table.insert(stars, { frame = star, base = star.BackgroundTransparency, phase = math.random() * 6.283, twinkle = (index % 4 == 0) })
+	end
+
+	local moonHalo = softGlow(scene, "MoonHalo", 1054, 118, 250, loadAccent2, 0.9, 2)
+	local moonHaloBase = tonumber(moonHalo.BackgroundTransparency) or 0.95
+	local moonBody = frame(scene, "Moon", 1010, 74, 88, 88, Color3.fromRGB(232, 242, 252), 44, 0.04, 3)
+	new("UIGradient", moonBody, {
+		Color = ColorSequence.new(Color3.fromRGB(248, 252, 255), Color3.fromRGB(158, 196, 232)),
+		Rotation = 55,
+	})
+	frame(moonBody, "CraterA", 18, 22, 18, 18, Color3.fromRGB(176, 205, 232), 9, 0.35, 4)
+	frame(moonBody, "CraterB", 46, 44, 13, 13, Color3.fromRGB(170, 200, 228), 6, 0.4, 4)
+	frame(moonBody, "CraterC", 26, 56, 10, 10, Color3.fromRGB(182, 210, 236), 5, 0.45, 4)
+	frame(moonBody, "CraterD", 52, 18, 8, 8, Color3.fromRGB(190, 216, 240), 4, 0.5, 4)
+	local cloudA = frame(scene, "CloudA", 880, 142, 300, 26, Color3.fromRGB(12, 16, 28), 13, 0.42, 4)
+	cloudA.Rotation = -3
+	local cloudB = frame(scene, "CloudB", 990, 96, 220, 20, Color3.fromRGB(13, 17, 30), 10, 0.5, 4)
+	cloudB.Rotation = 4
+
+	local ridgeA = frame(scene, "RidgeFar", -160, 556, 860, 320, Color3.fromRGB(11, 18, 32), 160, 0.04, 2)
+	ridgeA.Rotation = 9
+	local ridgeB = frame(scene, "RidgeFar2", 560, 568, 980, 340, Color3.fromRGB(12, 20, 35), 170, 0.04, 2)
+	ridgeB.Rotation = -8
+	frame(scene, "RidgeSnowA", 30, 578, 420, 9, Color3.fromRGB(150, 190, 226), 5, 0.76, 3).Rotation = 9
+	frame(scene, "RidgeSnowB", 826, 598, 430, 9, Color3.fromRGB(150, 190, 226), 5, 0.78, 3).Rotation = -8
+
+	local function addPine(cx, baseY, height, width, tint, snowTint)
+		local tree = new("Frame", scene, {
+			Name = "Pine",
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(cx, baseY),
+			Size = UDim2.fromOffset(0, 0),
+			Active = false,
+			ZIndex = 4,
+		})
+		frame(tree, "Trunk", -5, -46, 10, 54, Color3.fromRGB(9, 12, 19), 3, 0.05, 4)
+		for layer = 1, 4 do
+			local step = (layer - 1) / 3
+			local visualWidth = width * (1 - step * 0.56)
+			local side = math.max(12, math.floor(visualWidth * 0.72))
+			local centerY = -26 - (layer - 1) * (height * 0.24) - side * 0.5
+			local tier = frame(tree, "Tier" .. layer, -side / 2, math.floor(centerY - side / 2), side, side, tint, math.floor(side * 0.12), 0.02, 5)
+			tier.Rotation = 45
+			local snowSide = math.floor(side * 0.56)
+			local snow = frame(tree, "Snow" .. layer, -snowSide / 2 - side * 0.16, math.floor(centerY - snowSide / 2 - side * 0.16), snowSide, snowSide, snowTint, math.floor(snowSide * 0.12), 0.74, 6)
+			snow.Rotation = 45
+		end
+		return tree
+	end
+	local pineDeepA = Color3.fromRGB(9, 24, 34)
+	local pineDeepB = Color3.fromRGB(11, 28, 40)
+	local pineSnow = Color3.fromRGB(125, 165, 204)
+	addPine(66, 650, 440, 200, pineDeepA, pineSnow)
+	addPine(186, 640, 330, 150, pineDeepB, pineSnow)
+	addPine(10, 612, 290, 130, pineDeepA, pineSnow)
+	addPine(1216, 650, 430, 195, pineDeepB, pineSnow)
+	addPine(1112, 636, 310, 140, pineDeepA, pineSnow)
+	addPine(1272, 610, 280, 120, pineDeepB, pineSnow)
+
+	local cabin = new("Frame", scene, {
+		Name = "Cabin",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(0, 0),
+		Active = false,
+		ZIndex = 7,
+	})
+	frame(scene, "CabinMound", 148, 536, 330, 150, Color3.fromRGB(28, 46, 68), 75, 0.12, 6)
+	softGlow(cabin, "CabinGlow", 296, 500, 240, loadAccent, 0.9, 6)
+	local cabinWall = frame(cabin, "Wall", 212, 470, 168, 92, Color3.fromRGB(42, 23, 27), 5, 0.02, 7)
+	new("UIGradient", cabinWall, { Color = ColorSequence.new(Color3.fromRGB(46, 24, 28), Color3.fromRGB(18, 11, 15)), Rotation = 90 })
+	frame(cabin, "LogLineA", 212, 490, 168, 2, Color3.fromRGB(15, 9, 12), 0, 0.55, 8)
+	frame(cabin, "LogLineB", 212, 514, 168, 2, Color3.fromRGB(15, 9, 12), 0, 0.55, 8)
+	frame(cabin, "LogLineC", 212, 538, 168, 2, Color3.fromRGB(15, 9, 12), 0, 0.55, 8)
+	local roofLeft = frame(cabin, "RoofLeft", 190, 440, 122, 22, Color3.fromRGB(217, 232, 247), 11, 0.08, 8)
+	roofLeft.Rotation = -24
+	local roofRight = frame(cabin, "RoofRight", 280, 440, 122, 22, Color3.fromRGB(207, 224, 242), 11, 0.08, 8)
+	roofRight.Rotation = 24
+	frame(cabin, "RoofPeak", 288, 424, 16, 16, Color3.fromRGB(228, 240, 251), 8, 0.08, 9)
+	frame(cabin, "Chimney", 338, 402, 18, 52, Color3.fromRGB(27, 16, 20), 3, 0.03, 6)
+	frame(cabin, "ChimneySnow", 334, 396, 26, 9, Color3.fromRGB(220, 235, 250), 4, 0.1, 9)
+	softGlow(cabin, "WindowGlowL", 250, 512, 92, loadAccent, 0.88, 8)
+	softGlow(cabin, "WindowGlowR", 344, 512, 92, loadAccent, 0.88, 8)
+	local winL = frame(cabin, "WindowL", 236, 498, 28, 28, Color3.fromRGB(255, 190, 120), 3, 0.03, 9)
+	new("UIGradient", winL, { Color = ColorSequence.new(Color3.fromRGB(255, 226, 166), Color3.fromRGB(226, 72, 62)), Rotation = 90 })
+	frame(winL, "BarH", 0, 13, 28, 2, Color3.fromRGB(36, 18, 20), 0, 0.15, 10)
+	frame(winL, "BarV", 13, 0, 2, 28, Color3.fromRGB(36, 18, 20), 0, 0.15, 10)
+	local winR = frame(cabin, "WindowR", 330, 498, 28, 28, Color3.fromRGB(255, 190, 120), 3, 0.03, 9)
+	new("UIGradient", winR, { Color = ColorSequence.new(Color3.fromRGB(255, 226, 166), Color3.fromRGB(226, 72, 62)), Rotation = 90 })
+	frame(winR, "BarH", 0, 13, 28, 2, Color3.fromRGB(36, 18, 20), 0, 0.15, 10)
+	frame(winR, "BarV", 13, 0, 2, 28, Color3.fromRGB(36, 18, 20), 0, 0.15, 10)
+	frame(cabin, "Door", 292, 514, 22, 48, Color3.fromRGB(21, 12, 14), 3, 0.04, 9)
+	local lightTints = { loadAccent, Color3.fromRGB(242, 196, 100), loadAccent2 }
+	for index = 1, 12 do
+		frame(cabin, "Bulb" .. index, 210 + (index - 1) * 14, 467 + ((index % 2 == 0) and 2 or 0), 5, 5, lightTints[(index % 3) + 1], 2, 0.18, 10)
+	end
+
+	local snowman = new("Frame", scene, {
+		Name = "Snowman",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(0, 0),
+		Active = false,
+		ZIndex = 9,
+	})
+	frame(snowman, "Shadow", 1088, 578, 92, 15, Color3.fromRGB(5, 9, 16), 7, 0.5, 8)
+	local body = frame(snowman, "Body", 1089, 507, 86, 86, Color3.fromRGB(207, 224, 240), 43, 0.05, 9)
+	new("UIGradient", body, { Color = ColorSequence.new(Color3.fromRGB(230, 240, 250), Color3.fromRGB(127, 155, 187)), Rotation = 90 })
+	local middle = frame(snowman, "Middle", 1101, 461, 62, 62, Color3.fromRGB(214, 229, 243), 31, 0.04, 9)
+	new("UIGradient", middle, { Color = ColorSequence.new(Color3.fromRGB(234, 243, 252), Color3.fromRGB(136, 163, 194)), Rotation = 90 })
+	local head = frame(snowman, "Head", 1109, 421, 46, 46, Color3.fromRGB(222, 235, 247), 23, 0.03, 9)
+	new("UIGradient", head, { Color = ColorSequence.new(Color3.fromRGB(240, 247, 255), Color3.fromRGB(146, 172, 202)), Rotation = 90 })
+	local armL = frame(snowman, "ArmL", 1074, 460, 42, 3, Color3.fromRGB(42, 31, 26), 1, 0.05, 8)
+	armL.Rotation = 22
+	local armR = frame(snowman, "ArmR", 1150, 454, 42, 3, Color3.fromRGB(42, 31, 26), 1, 0.05, 8)
+	armR.Rotation = -26
+	local scarf = frame(snowman, "Scarf", 1104, 456, 56, 12, Color3.fromRGB(210, 43, 65), 5, 0.02, 11)
+	scarf.Rotation = -4
+	local scarfTail = frame(snowman, "ScarfTail", 1150, 462, 12, 36, Color3.fromRGB(176, 30, 52), 5, 0.02, 11)
+	scarfTail.Rotation = -7
+	frame(snowman, "HatBrim", 1104, 413, 56, 8, Color3.fromRGB(13, 16, 24), 4, 0, 12)
+	frame(snowman, "HatTop", 1114, 381, 36, 34, Color3.fromRGB(18, 21, 31), 5, 0, 12)
+	frame(snowman, "HatBand", 1114, 406, 36, 7, Color3.fromRGB(210, 43, 65), 2, 0, 13)
+	frame(snowman, "EyeL", 1121, 436, 4, 4, Color3.fromRGB(13, 16, 24), 2, 0, 13)
+	frame(snowman, "EyeR", 1138, 436, 4, 4, Color3.fromRGB(13, 16, 24), 2, 0, 13)
+	local nose = frame(snowman, "Nose", 1142, 442, 18, 5, Color3.fromRGB(240, 138, 75), 2, 0.04, 13)
+	nose.Rotation = 10
+	frame(snowman, "ButtonA", 1129, 478, 5, 5, Color3.fromRGB(22, 27, 38), 2, 0, 13)
+	frame(snowman, "ButtonB", 1129, 494, 5, 5, Color3.fromRGB(22, 27, 38), 2, 0, 13)
+	frame(snowman, "ButtonC", 1129, 511, 5, 5, Color3.fromRGB(22, 27, 38), 2, 0, 13)
+
+	local driftBack = frame(scene, "DriftBack", -140, 598, 1560, 280, Color3.fromRGB(20, 34, 54), 140, 0, 7)
+	new("UIGradient", driftBack, { Color = ColorSequence.new(Color3.fromRGB(28, 47, 72), Color3.fromRGB(9, 15, 26)), Rotation = 90 })
+	frame(scene, "DriftRimA", 80, 600, 380, 8, Color3.fromRGB(186, 216, 242), 4, 0.7, 8).Rotation = -1.5
+	frame(scene, "DriftRimB", 760, 603, 420, 8, Color3.fromRGB(176, 208, 236), 4, 0.74, 8).Rotation = 1.2
+	local driftFront = frame(scene, "DriftFront", -180, 656, 1640, 230, Color3.fromRGB(12, 22, 38), 115, 0, 12)
+	new("UIGradient", driftFront, { Color = ColorSequence.new(Color3.fromRGB(20, 35, 56), Color3.fromRGB(6, 10, 18)), Rotation = 90 })
+	frame(scene, "DriftRimC", 200, 658, 460, 7, Color3.fromRGB(142, 176, 210), 3, 0.8, 13).Rotation = -1.2
+	frame(scene, "DriftRimD", 960, 662, 320, 7, Color3.fromRGB(142, 176, 210), 3, 0.82, 13).Rotation = 1.4
+
+	local vigTop = frame(scene, "VignetteTop", 0, 0, DW, 170, Color3.fromRGB(4, 5, 10), 0, 0, 16)
+	new("UIGradient", vigTop, {
+		Color = ColorSequence.new(Color3.fromRGB(4, 5, 10), Color3.fromRGB(4, 5, 10)),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) }),
+		Rotation = 90,
+	})
+	local vigBottom = frame(scene, "VignetteBottom", 0, 430, DW, 290, Color3.fromRGB(3, 4, 8), 0, 0, 17)
+	new("UIGradient", vigBottom, {
+		Color = ColorSequence.new(Color3.fromRGB(3, 4, 8), Color3.fromRGB(3, 4, 8)),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.55, 0.6), NumberSequenceKeypoint.new(1, 0.16) }),
+		Rotation = 90,
+	})
+	local vigLeft = frame(scene, "VignetteLeft", 0, 0, 220, DH, Color3.fromRGB(3, 5, 10), 0, 0, 16)
+	new("UIGradient", vigLeft, {
+		Color = ColorSequence.new(Color3.fromRGB(3, 5, 10), Color3.fromRGB(3, 5, 10)),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.4), NumberSequenceKeypoint.new(1, 1) }),
+		Rotation = 0,
+	})
+	local vigRight = frame(scene, "VignetteRight", DW - 220, 0, 220, DH, Color3.fromRGB(3, 5, 10), 0, 0, 16)
+	new("UIGradient", vigRight, {
+		Color = ColorSequence.new(Color3.fromRGB(3, 5, 10), Color3.fromRGB(3, 5, 10)),
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.4) }),
+		Rotation = 0,
+	})
+
+	local snowLayer = new("Frame", scene, {
+		Name = "SnowFall",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(DW, DH),
+		Active = false,
+		ZIndex = 15,
+	})
+	local snow = {}
+	local function addSnowDots(count, sizeMin, sizeMax, speedMin, speedMax, alphaMin, alphaMax, palette, swayAmount)
+		for index = 1, count do
+			local px = math.random(0, DW)
+			local py = math.random(0, DH)
+			local size = math.max(1, math.floor(sizeMin + math.random() * (sizeMax - sizeMin) + 0.5))
+			local color = palette[(index % #palette) + 1]
+			local dot = frame(snowLayer, "SnowDot", px, py, size, size, color, math.floor(size / 2), 0.5, 16)
+			table.insert(snow, {
+				frame = dot, icon = false, x = px, y = py,
+				vx = (math.random() - 0.5) * swayAmount,
+				vy = speedMin + math.random() * (speedMax - speedMin),
+				sway = 0.6 + math.random() * 1.1,
+				phase = math.random() * 6.283,
+				base = alphaMin + math.random() * (alphaMax - alphaMin),
+			})
+			dot.BackgroundTransparency = snow[#snow].base
+		end
+	end
+	addSnowDots(34, 1, 2, 16, 30, 0.4, 0.72, { P.Snow, Color3.fromRGB(156, 199, 238) }, 10)
+	addSnowDots(28, 2, 3, 38, 62, 0.28, 0.5, { P.Snow, P.Ice }, 18)
+	for index = 1, 12 do
+		local flakeSize = 10 + (index % 4) * 3
+		local px = math.random(0, DW)
+		local py = math.random(0, DH)
+		local flake = makeIcon(snowLayer, "snowflake", px, py, flakeSize, (index % 2 == 0) and Color3.fromRGB(160, 200, 234) or Color3.fromRGB(116, 152, 190), "SnowFlake" .. index)
+		flake.AnchorPoint = Vector2.new(0.5, 0.5)
+		flake.ZIndex = 16
+		table.insert(snow, {
+			frame = flake, icon = true, x = px, y = py,
+			vx = (math.random() - 0.5) * 24,
+			vy = 66 + math.random() * 44,
+			spin = ((index % 2 == 0) and -1 or 1) * (14 + math.random() * 16),
+			sway = 0.6 + math.random() * 0.9,
+			phase = math.random() * 6.283,
+			base = 0.5,
+		})
+	end
+
+	local hudLayer = new("Frame", loadingScreen, {
+		Name = "HudOverlay",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		Active = false,
+		ZIndex = 3,
+	})
+	local hudBars = {}
+	local function hudPiece(name, anchorX, anchorY, offsetX, offsetY, width, height)
+		local piece = new("Frame", hudLayer, {
+			Name = name,
+			BackgroundColor3 = (anchorX == anchorY) and loadAccent or loadAccent2,
+			BackgroundTransparency = 0.22,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(anchorX, anchorY),
+			Position = UDim2.new(anchorX, offsetX, anchorY, offsetY),
+			Size = UDim2.fromOffset(width, height),
+			Active = false,
+			ZIndex = 4,
+		})
+		addCorner(piece, math.min(2, math.floor(math.min(width, height) / 2)))
+		table.insert(hudBars, { frame = piece, base = 0.22, phase = (#hudBars) * 0.8 })
+	end
+	hudPiece("HudTL_H", 0, 0, 24, 24, 176, 3)
+	hudPiece("HudTL_V", 0, 0, 24, 24, 3, 112)
+	hudPiece("HudTR_H", 1, 0, -24, 24, 176, 3)
+	hudPiece("HudTR_V", 1, 0, -24, 24, 3, 112)
+	hudPiece("HudBL_H", 0, 1, 24, -24, 176, 3)
+	hudPiece("HudBL_V", 0, 1, 24, -24, 3, 112)
+	hudPiece("HudBR_H", 1, 1, -24, -24, 176, 3)
+	hudPiece("HudBR_V", 1, 1, -24, -24, 3, 112)
+	local function hudDot(name, anchorX, anchorY, offsetX, offsetY, color)
+		local dot = new("Frame", hudLayer, {
+			Name = name,
+			BackgroundColor3 = color,
+			BackgroundTransparency = 0.15,
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(anchorX, anchorY),
+			Position = UDim2.new(anchorX, offsetX, anchorY, offsetY),
+			Size = UDim2.fromOffset(8, 8),
+			Active = false,
+			ZIndex = 5,
+		})
+		addCorner(dot, 2)
+	end
+	hudDot("HudTL_Dot", 0, 0, 20, 20, loadAccent)
+	hudDot("HudTR_Dot", 1, 0, -20, 20, loadAccent2)
+	hudDot("HudBL_Dot", 0, 1, 20, -20, loadAccent2)
+	hudDot("HudBR_Dot", 1, 1, -20, -20, loadAccent)
+	local hudFlakes = {}
+	local hudFlakeSpecs = {
+		{ ax = 0, ay = 0, ox = 70, oy = 48, size = 20, phase = 0.0 },
+		{ ax = 1, ay = 0, ox = -70, oy = 48, size = 16, phase = 1.3 },
+		{ ax = 0, ay = 1, ox = 70, oy = -48, size = 16, phase = 2.5 },
+		{ ax = 1, ay = 1, ox = -70, oy = -48, size = 20, phase = 3.6 },
+	}
+	for index, spec in ipairs(hudFlakeSpecs) do
+		local flake = makeIcon(hudLayer, "snowflake", 0, 0, spec.size, Color3.fromRGB(74, 98, 128), "HudFlake" .. index)
+		flake.AnchorPoint = Vector2.new(spec.ax, spec.ay)
+		flake.Position = UDim2.new(spec.ax, spec.ox, spec.ay, spec.oy)
+		flake.ZIndex = 5
+		table.insert(hudFlakes, { frame = flake, phase = spec.phase, baseRot = (index % 2 == 0) and 12 or -8 })
+	end
+
+	local content = new("Frame", loadingScreen, {
+		Name = "LoadingContent",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(DW, DH),
+		Active = false,
+		ZIndex = 5,
+	})
+	local contentScale = new("UIScale", content, { Scale = 1 })
+
+	local logoHolder = new("Frame", content, {
+		Name = "Logo",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(508, 66),
+		Size = UDim2.fromOffset(264, 264),
+		Active = false,
+	})
+	local logoScale = new("UIScale", logoHolder, { Scale = 1 })
+	local bloomRoot = new("Frame", logoHolder, {
+		Name = "LogoBloom",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(0, 0),
+		Active = false,
+	})
+	softGlow(bloomRoot, "BloomRed", 118, 146, 320, loadAccent, 0.84)
+	softGlow(bloomRoot, "BloomIce", 152, 118, 300, loadAccent2, 0.86)
+	local bloomLevels = {}
+	for _, child in ipairs(bloomRoot:GetChildren()) do
+		if child.ClassName == "Frame" then
+			table.insert(bloomLevels, { frame = child, base = tonumber(child.BackgroundTransparency) or 0, phase = (#bloomLevels) * 1.1 })
+		end
+	end
+	local logoMark = makeLogoX(logoHolder, 264, 0, 0, "LoadLogoMark")
+	local hatRoot = new("Frame", logoHolder, {
+		Name = "SantaHat",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(0, 0),
+		Active = false,
+		ZIndex = 4,
+	})
+	local hatCone = frame(hatRoot, "HatCone", 138, -34, 80, 88, Color3.fromRGB(214, 48, 70), 30, 0.02, 4)
+	hatCone.Rotation = 16
+	new("UIGradient", hatCone, { Color = ColorSequence.new(Color3.fromRGB(242, 86, 108), Color3.fromRGB(152, 20, 42)), Rotation = 90 })
+	local hatFold = frame(hatRoot, "HatFold", 196, -24, 38, 42, Color3.fromRGB(198, 38, 60), 18, 0.02, 4)
+	hatFold.Rotation = 42
+	local hatBrim = frame(hatRoot, "HatBrim", 146, 20, 112, 22, Color3.fromRGB(240, 247, 255), 11, 0.02, 5)
+	hatBrim.Rotation = -20
+	addStroke(hatBrim, Color3.fromRGB(150, 180, 210), 0.55, 1)
+	local hatPom = frame(hatRoot, "HatPom", 222, 22, 32, 32, Color3.fromRGB(242, 248, 255), 16, 0.02, 6)
+	new("UIGradient", hatPom, { Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(190, 212, 234)), Rotation = 90 })
+	addStroke(hatPom, Color3.fromRGB(150, 180, 210), 0.6, 1)
+
+	local sweepClip = new("Frame", logoHolder, {
+		Name = "SweepClip",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(-10, -10),
+		Size = UDim2.fromOffset(284, 284),
+		Active = false,
+		ClipsDescendants = true,
+		ZIndex = 8,
+	})
+	local sweepBar = frame(sweepClip, "SweepBar", -420, -70, 64, 420, P.White, 30, 1, 9)
+	sweepBar.Rotation = 24
+	new("UIGradient", sweepBar, {
+		Color = ColorSequence.new(P.White, P.White),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0.1),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		Rotation = 0,
+	})
+	local function placeSweep(progress)
+		if progress == nil then
+			sweepBar.Position = UDim2.fromOffset(-420, -70)
+			sweepBar.BackgroundTransparency = 1
+			return
+		end
+		sweepBar.BackgroundTransparency = 0
+		sweepBar.Position = UDim2.fromOffset(math.floor(-470 + progress * 850), -70)
+	end
+	placeSweep(nil)
+
+	local wordmark = makeWordmark(content, 456, 348, 2.45, "LoadWordmark")
+	local editionLabel = label(content, "Edition", CONFIG.Edition, 460, 462, 360, 26, 21, P.White, true, CENTER)
+	editionLabel.Font = FONT_BLACK
+	new("UIGradient", editionLabel, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 122, 136)),
+			ColorSequenceKeypoint.new(0.35, Color3.fromRGB(226, 58, 78)),
+			ColorSequenceKeypoint.new(0.55, Color3.fromRGB(234, 243, 252)),
+			ColorSequenceKeypoint.new(0.78, Color3.fromRGB(168, 218, 250)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(125, 211, 252)),
+		}),
+		Rotation = 0,
+	})
+	new("UIStroke", editionLabel, { Color = Color3.fromRGB(6, 8, 14), Thickness = 2, Transparency = 0.25 })
+
+	local plate = frame(content, "ProgressPlate", 238, 496, 804, 100, Color3.fromRGB(10, 14, 22), 20, 0.34, 3)
+	new("UIGradient", plate, { Color = ColorSequence.new(Color3.fromRGB(23, 34, 50), Color3.fromRGB(7, 10, 17)), Rotation = 90 })
+	addStroke(plate, loadAccent2, 0.82, 1.2)
+	local plateLine = frame(plate, "Hairline", 26, 0, 752, 2, P.White, 1, 0.7, 4)
+	new("UIGradient", plateLine, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, loadAccent),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(1, loadAccent2),
+		}),
+		Rotation = 0,
+	})
+	local fillGlow = frame(plate, "FillGlow", 30, 13, 0, 36, loadAccent, 18, 0.86, 2)
+	local barTrack = frame(plate, "ProgressBar", 30, 22, 650, 18, Color3.fromRGB(8, 11, 18), 9, 0.12, 3)
+	addStroke(barTrack, loadAccent2, 0.55, 1.1)
+	frame(barTrack, "TrackShine", 4, 1, 642, 1, P.White, 0, 0.86, 4)
+	local fill = frame(barTrack, "ProgressFill", 0, 0, 0, 18, Color3.fromRGB(226, 58, 78), 9, 0, 5)
+	fill.ClipsDescendants = true
+	new("UIGradient", fill, {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 116, 134)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(226, 58, 78)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 158, 170)),
+		}),
+		Rotation = 0,
+	})
+	local fillShine = frame(fill, "FillShine", -140, 0, 96, 18, P.White, 0, 0, 6)
+	fillShine.Rotation = 20
+	new("UIGradient", fillShine, {
+		Color = ColorSequence.new(P.White, P.White),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0.5),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		Rotation = 0,
+	})
+	local fillTip = frame(barTrack, "ProgressTip", -40, -3, 24, 24, P.White, 12, 0.28, 7)
+	addStroke(fillTip, loadAccent2, 0.35, 1.2)
+	local percentLabel = label(plate, "Percent", "0%", 692, 12, 84, 36, 22, P.White, true, RIGHT)
+	percentLabel.Font = FONT_BLACK
+	new("UIStroke", percentLabel, { Color = Color3.fromRGB(5, 7, 12), Thickness = 2, Transparency = 0.3 })
+
+	local spinner = new("Frame", plate, {
+		Name = "Spinner",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(30, 55),
+		Size = UDim2.fromOffset(18, 18),
+		Active = false,
+		ZIndex = 4,
+	})
+	local spinnerDots = {}
+	for index = 1, 8 do
+		local angle = (index - 1) / 8 * 6.2831853
+		local dot = frame(spinner, "Dot" .. index, math.floor(9 + math.cos(angle) * 6 - 2 + 0.5), math.floor(9 + math.sin(angle) * 6 - 2 + 0.5), 4, 4, ((index % 2) == 0) and P.Ice or P.White, 2, 0.35 + 0.06 * (index - 1), 5)
+		table.insert(spinnerDots, dot)
+	end
+	local statusLabel = label(plate, "Status", "Initializing Client...", 56, 54, 380, 20, 13, Color3.fromRGB(204, 218, 236), true, LEFT)
+	local stageLabel = label(plate, "Stage", "STAGE 1 / " .. tostring(V2.build.total), 600, 56, 172, 18, 10, Color3.fromRGB(108, 126, 152), true, RIGHT)
+	local messageLabel = label(content, "Message", V2.build.stageMessage(), 290, 606, 700, 20, 12, Color3.fromRGB(176, 196, 220), false, CENTER)
+
+	local footerRoot = new("Frame", content, {
+		Name = "LoadingFooter",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(DW, DH),
+		Active = false,
+	})
+	label(footerRoot, "Version", "Version " .. CONFIG.Version, 403, 676, 130, 18, 12, Color3.fromRGB(190, 204, 224), true, RIGHT)
+	frame(footerRoot, "SepA", 546, 680, 1, 12, P.Border, 0, 0.8)
+	label(footerRoot, "Product", CONFIG.Name .. " " .. CONFIG.Tag, 560, 676, 112, 18, 12, Color3.fromRGB(190, 204, 224), true, CENTER)
+	frame(footerRoot, "SepB", 682, 680, 1, 12, P.Border, 0, 0.8)
+	label(footerRoot, "EditionFoot", CONFIG.Edition, 696, 676, 180, 18, 12, Color3.fromRGB(255, 132, 146), true, LEFT)
+
+	local revealEntries = {}
+	local function addRevealTree(root, startAt, duration)
+		local nodes = { root }
+		for _, node in ipairs(root:GetDescendants()) do
+			table.insert(nodes, node)
+		end
+		for _, node in ipairs(nodes) do
+			local className = node.ClassName
+			if className == "TextLabel" then
+				table.insert(revealEntries, { obj = node, prop = "TextTransparency", base = tonumber(node.TextTransparency) or 0, startAt = startAt, duration = duration })
+			elseif className == "UIStroke" then
+				table.insert(revealEntries, { obj = node, prop = "Transparency", base = tonumber(node.Transparency) or 0, startAt = startAt, duration = duration })
+			elseif className == "Frame" or className == "TextButton" then
+				table.insert(revealEntries, { obj = node, prop = "BackgroundTransparency", base = tonumber(node.BackgroundTransparency) or 0, startAt = startAt, duration = duration })
+			end
+		end
+	end
+	addRevealTree(scene, 0.0, 1.05)
+	addRevealTree(hudLayer, 0.10, 0.95)
+	addRevealTree(bloomRoot, 0.0, 1.2)
+	addRevealTree(logoMark, 0.12, 0.95)
+	addRevealTree(hatRoot, 0.62, 0.7)
+	addRevealTree(wordmark.root, 0.60, 0.72)
+	addRevealTree(editionLabel, 0.82, 0.62)
+	addRevealTree(plate, 0.92, 0.62)
+	addRevealTree(footerRoot, 1.12, 0.52)
+
+	local bloomFrameSet = {}
+	if state.animations then
+		for _, entry in ipairs(bloomLevels) do
+			bloomFrameSet[entry.frame] = true
+		end
+	end
+	local fadeEntries = {}
+	for _, node in ipairs(loadingScreen:GetDescendants()) do
+		if node ~= sweepClip and node ~= sweepBar and not bloomFrameSet[node] then
+			local className = node.ClassName
+			if className == "TextLabel" then
+				table.insert(fadeEntries, { obj = node, prop = "TextTransparency", base = tonumber(node.TextTransparency) or 0 })
+			elseif className == "UIStroke" then
+				table.insert(fadeEntries, { obj = node, prop = "Transparency", base = tonumber(node.Transparency) or 0 })
+			elseif className == "Frame" or className == "TextButton" then
+				table.insert(fadeEntries, { obj = node, prop = "BackgroundTransparency", base = tonumber(node.BackgroundTransparency) or 0 })
+			end
+		end
+	end
+
+	local loadingElapsed = 0
+	local progressShown = 0
+	local lastStage = -1
+	local stageElapsed = 0
+	local lastMessage = V2.build.stageMessage()
+	local messageFade = 0
+	local lastPercentShown = -1
+	local lastStageShown = -1
+	local readyAt = nil
+	local readyBase = 0
+	local finishingActive = false
+	local transitionElapsed = 0
+	local viewportX, viewportY = -1, -1
+	local loadingConn = nil
+	local revealDone = false
+	local revealPlayed = false
+	local shownStage = 1
+	local released = false
+	local STAGE_CUTS = { 0.09, 0.20, 0.36, 0.58, 0.84 }
+
+	local function resize(vx, vy)
+		if released then
+			return
+		end
+		vx = tonumber(vx) or 0
+		vy = tonumber(vy) or 0
+		if vx <= 0 or vy <= 0 then
+			return
+		end
+		if vx == viewportX and vy == viewportY then
+			return
+		end
+		viewportX, viewportY = vx, vy
+		sceneScale.Scale = math.clamp(math.max(vx / DW, vy / DH), 0.25, 4)
+		contentScale.Scale = math.clamp(math.min(vx / DW, vy / DH), 0.2, 2.6)
+	end
+	resize(screenGui.AbsoluteSize.X, screenGui.AbsoluteSize.Y)
+
+	local function applyReveal(time)
+		for _, entry in ipairs(revealEntries) do
+			local p = math.clamp((time - entry.startAt) / entry.duration, 0, 1)
+			local eased = p * p * (3 - 2 * p)
+			entry.obj[entry.prop] = math.clamp(entry.base + (1 - entry.base) * (1 - eased), 0, 1)
+		end
+	end
+
+	local function stopLoading()
+		finishingActive = false
+		loadingActive = false
+		if loadingConn then
+			loadingConn:Disconnect()
+			loadingConn = nil
+		end
+		if released then
+			return
+		end
+		released = true
+		loadingScreen.Visible = false
+		loadingScreen:Destroy()
+		revealEntries = {}
+		fadeEntries = {}
+		for index = #bloomLevels, 1, -1 do
+			bloomLevels[index] = nil
+		end
+		for index = #snow, 1, -1 do
+			snow[index] = nil
+		end
+	end
+
+	local function beginFinish()
+		finishingActive = true
+		transitionElapsed = 0
+		progressShown = 100
+		lastPercentShown = 100
+		percentLabel.Text = "100%"
+		fill.Size = UDim2.fromOffset(650, 18)
+		fillGlow.Size = UDim2.fromOffset(650, 36)
+		fillTip.Position = UDim2.fromOffset(638, -3)
+		fillTip.Visible = true
+		fillShine.Position = UDim2.fromOffset(600, 0)
+		statusLabel.Text = "Initialization complete"
+		stageLabel.Text = "READY"
+		messageLabel.Text = "Launching " .. CONFIG.Name .. " " .. CONFIG.Tag .. "..."
+		messageLabel.TextTransparency = 0
+		messageFade = 0
+		if state.animations then
+			placeSweep(0)
+		else
+			placeSweep(nil)
+		end
+		for _, entry in ipairs(fadeEntries) do
+			entry.base = tonumber(entry.obj[entry.prop]) or 0
+		end
+	end
+
+	local function updateFinish(dt)
+		transitionElapsed = transitionElapsed + dt
+		local t = transitionElapsed
+		local anim = state.animations == true
+		local flare = math.clamp(1 - t / 0.55, 0, 1)
+		local flareEase = flare * flare * (3 - 2 * flare)
+		if anim then
+			logoScale.Scale = 1 + 0.05 * flareEase
+			logoHolder.Position = UDim2.fromOffset(508, math.floor(66 - 4 * flareEase))
+			if t < 0.62 then
+				placeSweep(t / 0.62)
+			else
+				placeSweep(nil)
+			end
+			for index, entry in ipairs(snow) do
+				entry.y = entry.y + entry.vy * dt
+				if entry.y > DH + 20 then
+					entry.y = entry.y - DH - 40
+				end
+				entry.frame.Position = UDim2.fromOffset(math.floor(entry.x), math.floor(entry.y))
+			end
+			for index, dot in ipairs(spinnerDots) do
+				dot.BackgroundTransparency = 0.12
+			end
+		end
+		local fade = math.clamp((t - 0.16) / (FINISH_TIME - 0.16), 0, 1)
+		local eased = fade * fade * (3 - 2 * fade)
+		for _, entry in ipairs(fadeEntries) do
+			entry.obj[entry.prop] = math.clamp(entry.base + (1 - entry.base) * eased, 0, 1)
+		end
+		if anim then
+			-- Logo bloom pulses brighter first, then fades with the rest of the screen.
+			for _, entry in ipairs(bloomLevels) do
+				local glow = math.clamp(entry.base - 0.18 * flareEase + math.sin(t * 3.0 + entry.phase) * 0.03, 0.3, 0.96)
+				entry.frame.BackgroundTransparency = math.clamp(glow + (1 - glow) * eased, 0, 1)
+			end
+		end
+		if t >= FINISH_TIME then
+			stopLoading()
+		end
+	end
+
+	local function updateLoading(dt)
+		if destroyed then
+			return
+		end
+		dt = tonumber(dt) or 0
+		if dt < 0 then
+			dt = 0
+		end
+		if dt > 0.25 then
+			dt = 0.25
+		end
+		local viewport = screenGui.AbsoluteSize
+		resize(viewport.X, viewport.Y)
+		if finishingActive then
+			updateFinish(dt)
+			return
+		end
+		if not loadingActive then
+			return
+		end
+
+		loadingElapsed = loadingElapsed + dt
+		local t = loadingElapsed
+		local anim = state.animations == true
+		if not revealPlayed and t >= 0.45 then
+			revealPlayed = true
+			if V2.sounds then
+				V2.sounds.play("reveal")
+			end
+		end
+		local build = V2.build
+		if build.stage ~= lastStage then
+			lastStage = build.stage
+			stageElapsed = 0
+		else
+			stageElapsed = stageElapsed + dt
+		end
+
+		local milestones = build.milestones
+		local stage = build.stage
+		local readyNow = build.isReady()
+		local rawTarget
+		local wantedMessage
+		if readyNow then
+			if readyAt == nil then
+				readyAt = loadingElapsed
+				readyBase = math.clamp(progressShown, 0, 99)
+			end
+			local ratio = math.clamp(loadingElapsed / loadingDuration, 0, 1)
+			local paced = ratio * ratio * (3 - 2 * ratio)
+			rawTarget = readyBase + (100 - readyBase) * paced
+			-- All build stages are done: replay them in order along the paced bar.
+			local pacedIndex = 0
+			for index = 1, #STAGE_CUTS do
+				if ratio >= STAGE_CUTS[index] then
+					pacedIndex = index
+				end
+			end
+			shownStage = math.max(shownStage, pacedIndex + 1)
+			wantedMessage = build.messages[shownStage] or build.stageMessage()
+		else
+			local fromPct = stage == 0 and 0 or milestones[stage]
+			local toPct = milestones[stage + 1] or 100
+			rawTarget = fromPct + (toPct - fromPct) * 0.93 * (1 - math.exp(-stageElapsed / 1.65))
+			shownStage = math.max(shownStage, build.stageNumber())
+			wantedMessage = build.stageMessage()
+		end
+		if rawTarget < progressShown then
+			rawTarget = progressShown
+		end
+		progressShown = math.clamp(progressShown + (rawTarget - progressShown) * (1 - math.exp(-dt * 5.2)), 0, 100)
+		local barWidth = math.floor(650 * (progressShown / 100) + 0.5)
+		fill.Size = UDim2.fromOffset(barWidth, 18)
+		fillGlow.Size = UDim2.fromOffset(barWidth, 36)
+		fillTip.Position = UDim2.fromOffset(barWidth - 12, -3)
+		fillTip.Visible = barWidth > 8
+		fillGlow.BackgroundTransparency = math.clamp(0.84 + math.sin(t * 3.2) * 0.05, 0.7, 0.95)
+		if anim then
+			fillShine.Position = UDim2.fromOffset(math.floor(-130 + ((t * 0.45) % 1) * (barWidth + 180)), 0)
+		end
+
+		local percent = math.min(99, math.floor(progressShown + 0.0001))
+		if percent ~= lastPercentShown then
+			lastPercentShown = percent
+			percentLabel.Text = tostring(percent) .. "%"
+		end
+		if shownStage ~= lastStageShown then
+			lastStageShown = shownStage
+			stageLabel.Text = "STAGE " .. tostring(shownStage) .. " / " .. tostring(build.total)
+		end
+		if wantedMessage ~= lastMessage then
+			lastMessage = wantedMessage
+			messageLabel.Text = wantedMessage
+			messageFade = anim and 1 or 0
+		end
+
+		if anim then
+			if not revealDone then
+				if t >= REVEAL_DONE then
+					applyReveal(REVEAL_DONE)
+					revealDone = true
+				else
+					applyReveal(t)
+				end
+			end
+			local mr = math.clamp((t - 1.05) / 0.5, 0, 1)
+			local msgAlpha = 1 - (mr * mr * (3 - 2 * mr))
+			if messageFade > 0 then
+				messageFade = math.max(0, messageFade - dt / 0.28)
+				msgAlpha = math.max(msgAlpha, 0.32 * messageFade * messageFade)
+			end
+			messageLabel.TextTransparency = msgAlpha
+
+			local lr = math.clamp((t - 0.06) / 1.0, 0, 1)
+			local le = lr * lr * (3 - 2 * lr)
+			local floatY = 0
+			local tilt = -5 * (1 - le)
+			local bob = 0.84 + 0.16 * le
+			if t > REVEAL_DONE then
+				floatY = math.sin(t * 1.5) * 4
+				bob = 1 + math.sin(t * 1.5 + 1.0) * 0.012
+				tilt = 0
+			end
+			logoHolder.Rotation = tilt
+			logoHolder.Position = UDim2.fromOffset(508, math.floor(66 + (1 - le) * 14 + floatY))
+			logoScale.Scale = bob
+			local wr = math.clamp((t - 0.60) / 0.72, 0, 1)
+			local we = wr * wr * (3 - 2 * wr)
+			wordmark.root.Position = UDim2.fromOffset(456, 348 + math.floor((1 - we) * 14))
+			local sweepP = (t - 0.95) / 0.85
+			if sweepP > 0 and sweepP < 1 then
+				placeSweep(sweepP)
+			else
+				placeSweep(nil)
+			end
+
+			if t >= REVEAL_DONE then
+				wordmark.wordGradient.Offset = Vector2.new(0.12 * math.sin(t * 0.9), 0)
+				for _, entry in ipairs(bloomLevels) do
+					entry.frame.BackgroundTransparency = math.clamp(entry.base + math.sin(t * 2.2 + entry.phase) * 0.05, 0.4, 0.965)
+				end
+				for _, entry in ipairs(hudBars) do
+					entry.frame.BackgroundTransparency = math.clamp(entry.base + math.sin(t * 1.8 + entry.phase) * 0.08, 0.08, 0.5)
+				end
+				for _, entry in ipairs(hudFlakes) do
+					entry.frame.Rotation = entry.baseRot + math.sin(t * 0.6 + entry.phase) * 24
+				end
+				for _, entry in ipairs(auroras) do
+					entry.frame.Position = UDim2.fromOffset(entry.baseX + math.floor(math.sin(t * 0.22 + entry.phase) * 22), entry.baseY)
+				end
+				moonHalo.BackgroundTransparency = math.clamp(moonHaloBase + math.sin(t * 1.3) * 0.03, 0.86, 0.97)
+				for _, entry in ipairs(ambientGlows) do
+					entry.frame.BackgroundTransparency = math.clamp(entry.base + math.sin(t * 1.1 + entry.phase) * 0.03, 0.78, 0.97)
+				end
+				for _, star in ipairs(stars) do
+					if star.twinkle then
+						star.frame.BackgroundTransparency = math.clamp(star.base + math.sin(t * 2.4 + star.phase) * 0.25, 0.1, 0.9)
+					end
+				end
+			end
+
+			for _, entry in ipairs(snow) do
+				entry.x = entry.x + (entry.vx + math.sin(t * entry.sway + entry.phase) * 12) * dt
+				if entry.x < -20 then
+					entry.x = entry.x + DW + 40
+				elseif entry.x > DW + 20 then
+					entry.x = entry.x - DW - 40
+				end
+				entry.y = entry.y + entry.vy * dt
+				if entry.y > DH + 20 then
+					entry.y = entry.y - DH - 40
+				end
+				entry.frame.Position = UDim2.fromOffset(math.floor(entry.x), math.floor(entry.y))
+				if entry.icon then
+					entry.frame.Rotation = (entry.frame.Rotation + entry.spin * dt) % 360
+				else
+					entry.frame.BackgroundTransparency = math.clamp(entry.base + 0.12 * math.sin(t * 1.7 + entry.phase), 0.08, 0.9)
+				end
+			end
+
+			local lead = ((t * 1.4) % 1) * 8
+			for index, dot in ipairs(spinnerDots) do
+				local distance = (lead - index) % 8
+				local bright = 1 - math.min(1, distance / 4.5)
+				dot.BackgroundTransparency = math.clamp(1 - (0.22 + 0.78 * bright), 0, 1)
+			end
+		end
+
+		if readyNow and loadingElapsed >= loadingDuration then
+			local pacedStart = math.max(loadingDuration, readyAt or loadingDuration)
+			if progressShown >= 99.2 or loadingElapsed - pacedStart >= 1.4 then
+				finishLoading()
+			end
+		end
+	end
+
+	if state.animations then
+		applyReveal(0)
+		logoScale.Scale = 0.84
+		logoHolder.Rotation = -5
+		logoHolder.Position = UDim2.fromOffset(508, 80)
+		wordmark.root.Position = UDim2.fromOffset(456, 362)
+		messageLabel.TextTransparency = 1
+	else
+		revealDone = true
+		for index, dot in ipairs(spinnerDots) do
+			dot.BackgroundTransparency = math.clamp(0.28 + 0.07 * (index - 1), 0, 0.9)
+		end
+	end
+
+	loadingConn = RunService.RenderStepped:Connect(function(dt)
+		if destroyed then
+			return
+		end
+		if loadingActive or finishingActive then
+			updateLoading(dt)
+		end
+	end)
+	track(loadingConn)
+
+	return {
+		duration = loadingDuration,
+		resize = resize,
+		beginFinish = beginFinish,
+		stop = stopLoading,
+	}
+end)()
+
+V2.build.advance("boot")
+if V2.sounds then
+	V2.sounds.play("startup")
+end
 
 print("[XTRAA] Loading screen is up. Building the window...")
 
@@ -2677,10 +3736,10 @@ local statusPill = frame(header, "StatusPill", 0, 18, 248, 42, P.Tile, 12, 0.25)
 statusPill.AnchorPoint = Vector2.new(1, 0)
 statusPill.Position = UDim2.new(1, -140, 0, 18)
 addStroke(statusPill, P.Border, 0.84)
-frame(statusPill, "DotHalo", 12, 14, 14, 14, P.Green, 7, 0.84)
-frame(statusPill, "Dot", 15, 17, 8, 8, P.Green, 4)
+	local headerDotHalo = frame(statusPill, "DotHalo", 12, 14, 14, 14, P.Green, 7, 0.84)
+	local headerDot = frame(statusPill, "Dot", 15, 17, 8, 8, P.Green, 4)
 label(statusPill, "StatusLabel", "Client Status", 35, 5, 100, 14, 10, P.Muted, false)
-label(statusPill, "StatusValue", "Ready", 35, 19, 100, 18, 12, P.Green, true)
+	local headerStatusValue = label(statusPill, "StatusValue", "Ready", 35, 19, 100, 18, 12, P.Green, true)
 frame(statusPill, "VDiv", 138, 9, 1, 24, P.Border, 0, 0.9)
 label(statusPill, "VersionLabel", "Version", 152, 5, 84, 14, 10, P.Muted, false)
 label(statusPill, "VersionValue", "v" .. CONFIG.Version, 152, 19, 84, 18, 12, P.Text, true)
@@ -3186,8 +4245,8 @@ label(brandCard, "Name", CONFIG.Name .. " " .. CONFIG.Tag, 45, 8, 102, 20, 12, P
 label(brandCard, "Tagline", CONFIG.Edition, 45, 24, 106, 14, 9, P.Gold, true)
 makeIcon(brandCard, "snowflake", 162, 12, 13, Color3.fromRGB(116, 152, 190), "BrandFlake")
 frame(brandCard, "Div", 13, 50, 160, 1, P.Border, 0, 0.88)
-frame(brandCard, "StatusHalo", 12, 62, 14, 14, P.Green, 7, 0.84)
-frame(brandCard, "StatusDot", 15, 65, 8, 8, P.Green, 4)
+	local sideStatusHalo = frame(brandCard, "StatusHalo", 12, 62, 14, 14, P.Green, 7, 0.84)
+	local sideStatusDot = frame(brandCard, "StatusDot", 15, 65, 8, 8, P.Green, 4)
 local sideStatusLabel = label(brandCard, "Status", "Status: Ready", 32, 60, 140, 18, 10, P.Subtext, true)
 
 -- Content container -----------------------------------------------------------
@@ -3278,9 +4337,14 @@ return {
 		end)
 		return button
 	end)(),
-	body = bodyArea,
-	status = sideStatusLabel,
-	content = content,
+			body = bodyArea,
+		status = sideStatusLabel,
+		statusDot = sideStatusDot,
+		statusHalo = sideStatusHalo,
+		headerStatus = headerStatusValue,
+		headerDot = headerDot,
+		headerHalo = headerDotHalo,
+		content = content,
 	mini = miniBar,
 	miniScale = miniUIScale,
 	miniStatus = miniStatus,
@@ -3289,6 +4353,8 @@ return {
 	navMarker = navMarker,
 }
 end)()
+
+V2.build.advance("shell")
 
 -- ============================================================================
 -- UI registries filled by the page builders (kept on V2 to stay under the local limit)
@@ -3510,7 +4576,7 @@ do
 	label(hero, "WelcomeSub", "Enjoy your time with XTRAA V2", 31, 44, 300, 16, 11, P.Subtext, false)
 	local editionPill = frame(hero, "HeroEdition", 31, 65, 124, 17, P.Tile, 8, 0.3)
 	addStroke(editionPill, P.Gold, 0.6, 1)
-	label(editionPill, "Text", CONFIG.Edition, 0, 0, 124, 17, 8, P.Gold, true, CENTER)
+	label(editionPill, "Text", CONFIG.Edition, 0, 0, 124, 17, 9, P.Gold, true, CENTER)
 
 	-- Version badge and What's New? button on the right.
 	local whatsNewBtn = new("TextButton", hero, {
@@ -3713,7 +4779,7 @@ do
 			toneMark(label(latestPanel, "Section_" .. spec.key, spec.title, 26, sy, 200, 13, 9, P.White, true), "TextColor3", spec.tone)
 			local extra = #items - maxBullets
 			if extra > 0 then
-				label(latestPanel, "Section_" .. spec.key .. "More", "+" .. tostring(extra) .. " more", 236, sy, 116, 13, 8, P.Faint, false, RIGHT)
+				label(latestPanel, "Section_" .. spec.key .. "More", "+" .. tostring(extra) .. " more", 236, sy, 116, 13, 9, P.Faint, false, RIGHT)
 			end
 			sy = sy + 14
 			for itemIndex = 1, math.min(#items, maxBullets) do
@@ -3921,13 +4987,13 @@ do
 	local aboutCool = frame(about, "GlowCool", 690, -120, 300, 300, P.White, 150, 0.92)
 	bindAccent2(aboutCool, "BackgroundColor3")
 	makeLogoX(about, 42, 16, 15, "AboutLogo")
-	label(about, "AboutTag", "ABOUT XTRAA", 68, 8, 200, 12, 8, P.Muted, true)
+	label(about, "AboutTag", "ABOUT XTRAA", 68, 8, 200, 13, 9, P.Muted, true)
 	label(about, "AboutBrand", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2013}", 68, 21, 100, 22, 15, P.White, true)
 	local aboutEdition = label(about, "AboutEdition", CONFIG.Edition, 170, 21, 180, 22, 15, P.White, true)
 	bindAccent(aboutEdition, "TextColor3")
 	label(about, "AboutDesc", "A powerful and clean Roblox client.", 68, 44, 260, 14, 10, P.Muted, false)
 
-	label(about, "AboutStatusTag", "CLIENT STATUS", 350, 10, 140, 12, 8, P.Faint, true)
+	label(about, "AboutStatusTag", "CLIENT STATUS", 350, 10, 140, 13, 9, P.Muted, true)
 	local aboutStatusDot = frame(about, "AboutStatusDot", 350, 35, 7, 7, P.Green, 3.5)
 	local aboutStatusValue = label(about, "AboutStatusValue", "Ready", 361, 26, 120, 18, 12, P.Green, true)
 	local aboutStatusSub = label(about, "AboutStatusSub", "All systems online", 361, 44, 140, 12, 9, P.Muted, false)
@@ -4113,6 +5179,9 @@ do
 		if destroyed then
 			return
 		end
+		if V2.sounds then
+			V2.sounds.play("click")
+		end
 		V2.activity.entries = {}
 		renderActivity()
 	end)
@@ -4120,6 +5189,8 @@ do
 	refreshClientStatus()
 	refreshPing()
 end
+
+V2.build.advance("dashboard")
 
 -- ============================================================================
 -- Games page (current game info and saved games)
@@ -4358,17 +5429,19 @@ do
 			Stroke = stroke,
 			Dot = dot,
 			Text = text,
+			Hovered = false,
 		}
 
 		function pill:Refresh()
 			local on = self.Value
+			local hovered = self.Hovered
 			self.Button.BackgroundColor3 = on and P.Green or P.Tile
-			self.Button.BackgroundTransparency = on and 0.8 or 0.15
+			self.Button.BackgroundTransparency = on and (hovered and 0.68 or 0.8) or (hovered and 0.02 or 0.15)
 			self.Stroke.Color = on and P.Green or P.Border
-			self.Stroke.Transparency = on and 0.4 or 0.9
+			self.Stroke.Transparency = on and (hovered and 0.15 or 0.4) or (hovered and 0.5 or 0.9)
 			self.Dot.BackgroundColor3 = on and P.Green or P.Muted
 			self.Text.Text = on and "Enabled" or "Disabled"
-			self.Text.TextColor3 = on and P.Green or P.Subtext
+			self.Text.TextColor3 = on and P.Green or (hovered and P.Text or P.Subtext)
 		end
 
 		function pill:Set(newValue, silent)
@@ -4381,6 +5454,9 @@ do
 			if not silent and self.OnChanged then
 				self.OnChanged(newValue)
 			end
+			if not silent and V2.sounds then
+				V2.sounds.play(newValue and "toggleOn" or "toggleOff")
+			end
 		end
 
 		button.Activated:Connect(function()
@@ -4388,6 +5464,20 @@ do
 				return
 			end
 			pill:Set(not pill.Value)
+		end)
+		button.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			pill.Hovered = true
+			pill:Refresh()
+		end)
+		button.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			pill.Hovered = false
+			pill:Refresh()
 		end)
 		pill:Refresh()
 		return pill
@@ -4446,8 +5536,12 @@ do
 				if destroyed then
 					return
 				end
-				dropdown:CloseMenu()
+				local changed = dropdown.Value ~= option.value
+				dropdown:CloseMenu(true)
 				dropdown:Set(option.value)
+				if V2.sounds then
+					V2.sounds.play(changed and "dropdown" or "menuClose")
+				end
 			end)
 			optionButton.MouseEnter:Connect(function()
 				if destroyed or dropdown.Value == option.value then
@@ -4477,11 +5571,14 @@ do
 			self.Label.Text = currentText
 		end
 
-		function dropdown:CloseMenu()
+		function dropdown:CloseMenu(silent)
 			if self.IsOpen then
 				self.IsOpen = false
 				self.Menu.Visible = false
 				self.Stroke.Transparency = 0.86
+				if not silent and V2.sounds then
+					V2.sounds.play("menuClose")
+				end
 			end
 			refreshBackdrop()
 		end
@@ -4492,6 +5589,9 @@ do
 			self.Menu.Visible = true
 			self.Stroke.Transparency = 0.25
 			refreshBackdrop()
+			if V2.sounds then
+				V2.sounds.play("menuOpen")
+			end
 		end
 
 		function dropdown:Set(newValue, silent)
@@ -4585,8 +5685,12 @@ do
 				if destroyed then
 					return
 				end
-				picker:CloseMenu()
+				local changed = picker.Value ~= swatch.Hex
+				picker:CloseMenu(true)
 				picker:Set(swatch.Hex)
+				if V2.sounds then
+					V2.sounds.play(changed and "dropdown" or "menuClose")
+				end
 			end)
 			swatchButton.MouseEnter:Connect(function()
 				if destroyed or picker.Value == swatch.Hex then
@@ -4601,6 +5705,7 @@ do
 				end
 				picker:Refresh()
 			end)
+			V2.attachTooltip(swatchButton, swatch.Name, true)
 		end
 
 		function picker:Refresh()
@@ -4613,11 +5718,14 @@ do
 			end
 		end
 
-		function picker:CloseMenu()
+		function picker:CloseMenu(silent)
 			if self.IsOpen then
 				self.IsOpen = false
 				self.Menu.Visible = false
 				self.Stroke.Transparency = 0.86
+				if not silent and V2.sounds then
+					V2.sounds.play("menuClose")
+				end
 			end
 			refreshBackdrop()
 		end
@@ -4628,6 +5736,9 @@ do
 			self.Menu.Visible = true
 			self.Stroke.Transparency = 0.25
 			refreshBackdrop()
+			if V2.sounds then
+				V2.sounds.play("menuOpen")
+			end
 		end
 
 		function picker:Set(newValue, silent)
@@ -4664,6 +5775,7 @@ do
 			stroke.Transparency = 0.86
 		end)
 
+		V2.attachTooltip(button, "Pick a color", false)
 		picker:Refresh()
 		table.insert(menuOwners, picker)
 		return picker
@@ -4673,11 +5785,11 @@ do
 		local holder = frame(parent, name, x, y, SLIDER_W, 30, P.Field, 0, 1)
 		holder.Active = true
 		local track = frame(holder, "Track", SLIDER_PAD, 13, SLIDER_TRAVEL, 4, P.TrackOff, 2)
-		addStroke(track, P.Border, 0.94)
+		local trackStroke = addStroke(track, P.Border, 0.94)
 		local fill = frame(holder, "Fill", SLIDER_PAD, 13, 0, 4, P.White, 2)
 		bindAccent(fill, "BackgroundColor3")
 		local knob = frame(holder, "Knob", SLIDER_PAD, 8, 14, 14, P.Knob, 7)
-		addStroke(knob, P.Silver, 0.3, 1)
+		local knobStroke = addStroke(knob, P.Silver, 0.3, 1)
 
 		local slider = {
 			Value = value,
@@ -4715,6 +5827,22 @@ do
 			end
 		end
 
+		holder.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			trackStroke.Transparency = 0.7
+			knobStroke.Color = P.White
+			knobStroke.Transparency = 0.15
+		end)
+		holder.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			trackStroke.Transparency = 0.94
+			knobStroke.Color = P.Silver
+			knobStroke.Transparency = 0.3
+		end)
 		holder.InputBegan:Connect(function(input)
 			if destroyed then
 				return
@@ -5169,11 +6297,11 @@ do
 	V2.reg.togglesByKey.tracerMaxRangeOnly = makeToggle(controls, 172, 174, state.tracerMaxRangeOnly, function(value)
 		setState("tracerMaxRangeOnly", value)
 	end, "Toggle_tracerMaxRangeOnly")
-	label(controls, "Label_tracerMaxRangeOnly", "Max Range Only", 16, 180, 148, 16, 11, P.Text, true)
+	label(controls, "Label_tracerMaxRangeOnly", "Max Range Only", 16, 180, 148, 17, 12, P.Text, true)
 	V2.reg.togglesByKey.tracerFade = makeToggle(controls, 388, 174, state.tracerFade, function(value)
 		setState("tracerFade", value)
 	end, "Toggle_tracerFade")
-	label(controls, "Label_tracerFade", "Fade With Distance", 232, 180, 148, 16, 11, P.Text, true)
+	label(controls, "Label_tracerFade", "Fade With Distance", 232, 180, 148, 17, 12, P.Text, true)
 
 	local colorCard = makeCard(body, "Card_TracerColor", 460, 272, 448, 214, "Tracer Color", "palette")
 	label(colorCard, "ColorLabel", "Line Color", 16, 42, 180, 17, 12, P.Text, true)
@@ -5437,8 +6565,8 @@ do
 	for index, def in ipairs(rowDefs) do
 		local tile = frame(statusCard, "WorldRow_" .. def.key, 16 + (index - 1) * 222, 40, 210, 46, P.Row, 10)
 		addStroke(tile, P.Border, 0.94)
-		label(tile, "Title", def.titleText, 12, 7, 100, 15, 10, P.Muted, false)
-		local value = label(tile, "Value", "Off", 102, 5, 96, 20, 12, P.Text, true, RIGHT)
+		label(tile, "Title", def.titleText, 12, 14, 88, 18, 11, P.Subtext, false)
+		local value = label(tile, "Value", "Off", 100, 14, 98, 18, 11, P.Text, true, RIGHT)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		V2.worldUi[def.key] = { value = value }
 	end
@@ -5784,6 +6912,9 @@ do
 		button.Activated:Connect(function()
 			if not destroyed then
 				setState("theme", themeKey)
+				if V2.sounds then
+					V2.sounds.play("click")
+				end
 			end
 		end)
 		button.MouseEnter:Connect(function()
@@ -5802,7 +6933,7 @@ do
 	addToggleRow(windowCard, "startMinimized", 40, "Start Minimized", "Open in the compact title bar after loading", 516)
 	addToggleRow(windowCard, "welcomeToast", 74, "Welcome Message", "Show a toast when loading finishes", 516)
 	divider(windowCard, "Div1", 16, 112, 484, 0.93)
-	label(windowCard, "PositionLabel", "Window Position", 16, 126, 200, 18, 11, P.Subtext, true)
+	label(windowCard, "PositionLabel", "Window Position", 16, 125, 200, 17, 12, P.Text, true)
 	makeButton(windowCard, 300, 118, 200, 32, "Reset Position", "secondary", function()
 		if V2.maximized then
 			V2.setMaximized(false, true)
@@ -5847,12 +6978,30 @@ end
 -- ============================================================================
 do
 	local _, body = createStandardPage("settings", "Settings", "Save or reset preferences and check the executor environment.", "sliders", "OTHER")
+	-- Settings scrolls vertically so the Sound Effects section has its own space below the existing cards.
+	local scroll = new("ScrollingFrame", body, {
+		Name = "SettingsScroll",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(PAGE_W, BODY_H),
+		CanvasSize = UDim2.fromOffset(0, 860),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = theme.AccentSoft,
+		ScrollBarImageTransparency = 0.35,
+		Active = true,
+		ScrollingEnabled = true,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+	})
+	body = scroll
 
 	local configCard = makeCard(body, "Card_Configuration", 0, 0, 516, 214, "Configuration", "save")
 	V2.reg.saveStatusLabel = label(configCard, "SaveStatus", "All changes saved.", 16, 42, 484, 16, 10, P.Green, false)
 	makeButton(configCard, 16, 68, 236, 40, "Save Settings", "primary", function()
 		saveSettings(false)
-	end, "Button_save")
+	end, "Button_save", "save")
 	makeButton(configCard, 264, 68, 236, 40, "Reset Settings", "danger", function()
 		resetSettings()
 	end, "Button_reset")
@@ -5896,14 +7045,163 @@ do
 		local ry = 46 + (index - 1) * 44
 		local tile = frame(sessionCard, "SessionRow_" .. def.key, 14, ry, 352, 40, P.Row, 9)
 		addStroke(tile, P.Border, 0.94)
-		label(tile, "Title", def.titleText, 12, 11, 120, 18, 10, P.Muted, false)
-		V2.sessionValues[def.key] = label(tile, "Value", "--", 128, 11, 212, 18, 11, P.Text, true, RIGHT)
+		label(tile, "Title", def.titleText, 12, 11, 110, 18, 11, P.Subtext, false)
+		local sessionValue = label(tile, "Value", "--", 126, 11, 214, 18, 11, P.Text, true, RIGHT)
+		sessionValue.TextTruncate = Enum.TextTruncate.AtEnd
+		V2.sessionValues[def.key] = sessionValue
 	end
 	divider(sessionCard, "Div1", 16, 322, 348, 0.93)
 	local sessionText = label(sessionCard, "SessionText", "This list shows what the executor exposes right now. Re-run the script after switching executors to refresh it.", 16, 336, 348, 70, 10, P.Muted, false)
 	sessionText.TextWrapped = true
 	label(sessionCard, "Build", CONFIG.Name .. " " .. CONFIG.Tag .. "  \u{2022}  " .. CONFIG.Edition .. "  \u{2022}  v" .. CONFIG.Version, 16, 442, 348, 16, 10, P.Faint, false, CENTER)
+
+	-- Sound Effects: master switch, volume, per-sound toggles with preview buttons.
+	local soundCard = makeCard(body, "Card_SoundEffects", 0, 496, 908, 352, "Sound Effects", "speaker")
+	addToggleRow(soundCard, "soundEnabled", 44, "Master Sound", "Play interface sounds", 448)
+	frame(soundCard, "DividerV", 460, 42, 1, 40, P.Border, 0, 0.9)
+	label(soundCard, "VolumeLabel", "Volume", 476, 44, 140, 15, 12, P.Text, true)
+	label(soundCard, "VolumeDesc", "Sound level for every effect", 476, 59, 156, 14, 10, P.Muted, false)
+
+	local volumeControl = { Value = state.soundVolume, Min = 0, Max = 100, Step = 5 }
+	local volHolder = frame(soundCard, "SoundVolume", 640, 46, 184, 30, P.Field, 9)
+	addStroke(volHolder, P.Border, 0.9)
+	volHolder.Active = true
+	local volTrack = frame(volHolder, "Track", 16, 13, 152, 4, P.TrackOff, 2)
+	addStroke(volTrack, P.Border, 0.94)
+	local volFill = frame(volHolder, "Fill", 16, 13, 0, 4, P.White, 2)
+	bindAccent(volFill, "BackgroundColor3")
+	local volKnob = frame(volHolder, "Knob", 16, 8, 14, 14, P.Knob, 7)
+	addStroke(volKnob, P.Silver, 0.3, 1)
+	local volValueBox = frame(soundCard, "SoundVolumeValue", 836, 46, 56, 30, P.Field, 9)
+	addStroke(volValueBox, P.Border, 0.88)
+	local volValueLabel = label(volValueBox, "Value", tostring(state.soundVolume) .. "%", 0, 0, 56, 30, 11, P.Text, true, CENTER)
+	volumeControl.Fill = volFill
+	volumeControl.Knob = volKnob
+	volumeControl.Label = volValueLabel
+
+	function volumeControl:Refresh()
+		local fraction = math.clamp((self.Value - self.Min) / (self.Max - self.Min), 0, 1)
+		self.Fill.Size = UDim2.fromOffset(fraction * 152, 4)
+		self.Knob.Position = UDim2.fromOffset(16 + fraction * 152 - 7, 8)
+		self.Label.Text = tostring(self.Value) .. "%"
+	end
+
+	function volumeControl:Set(newValue, silent)
+		local steps = math.floor((newValue - self.Min) / self.Step + 0.5)
+		local snapped = math.clamp(self.Min + steps * self.Step, self.Min, self.Max)
+		if self.Value == snapped then
+			return
+		end
+		self.Value = snapped
+		self:Refresh()
+		if not silent and self.OnChanged then
+			self.OnChanged(snapped)
+		end
+	end
+
+	volumeControl.OnChanged = function(value)
+		setState("soundVolume", value)
+	end
+	volumeControl:Refresh()
+	V2.reg.steppersByKey.soundVolume = volumeControl
+
+	local volumeDragging = false
+	local volumeInput = nil
+	local function volumeFromPointer(pointerX)
+		local absX = volHolder.AbsolutePosition.X
+		local sizeX = volHolder.AbsoluteSize.X
+		if sizeX <= 0 then
+			return
+		end
+		local designX = ((pointerX - absX) / sizeX) * 184
+		local fraction = math.clamp((designX - 16) / 152, 0, 1)
+		volumeControl:Set(fraction * 100)
+	end
+	volHolder.InputBegan:Connect(function(input)
+		if destroyed then
+			return
+		end
+		local inputType = input.UserInputType
+		if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		volumeDragging = true
+		volumeInput = input
+		volumeFromPointer(input.Position.X)
+	end)
+	track(UserInputService.InputChanged:Connect(function(input)
+		if destroyed or not volumeDragging or not volumeInput then
+			return
+		end
+		local sameInput = input == volumeInput
+		local mouseDrag = volumeInput.UserInputType == Enum.UserInputType.MouseButton1
+			and input.UserInputType == Enum.UserInputType.MouseMovement
+		if sameInput or mouseDrag then
+			volumeFromPointer(input.Position.X)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if not volumeDragging or not volumeInput then
+			return
+		end
+		local endsDrag = input == volumeInput
+		if not endsDrag and volumeInput.UserInputType == Enum.UserInputType.MouseButton1 then
+			endsDrag = input.UserInputType == Enum.UserInputType.MouseButton1
+		end
+		if endsDrag then
+			volumeDragging = false
+			volumeInput = nil
+			if V2.sounds then
+				V2.sounds.play("click", { preview = true })
+			end
+		end
+	end))
+
+	divider(soundCard, "Div1", 16, 86, 876, 0.93)
+
+	for index, def in ipairs(V2.sounds.defs) do
+		local col = (index - 1) % 3
+		local row = math.floor((index - 1) / 3)
+		local rowFrame = frame(soundCard, "SoundRow_" .. def.key, 16 + col * 296, 96 + row * 38, 284, 32, P.Row, 9)
+		addStroke(rowFrame, P.Border, 0.94)
+		local nameLabel = label(rowFrame, "Name", def.title, 10, 0, 146, 32, 11, P.Text, true)
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		makeButton(rowFrame, 162, 4, 54, 24, "Play", "secondary", function()
+			if V2.sounds then
+				V2.sounds.play(def.key, { preview = true })
+			end
+		end, "Button_preview_" .. def.key, false)
+		V2.reg.togglesByKey[def.stateKey] = makeToggle(rowFrame, 230, 4, state[def.stateKey] == true, function(value)
+			setState(def.stateKey, value)
+		end, "Toggle_" .. def.stateKey)
+	end
+
+	divider(soundCard, "Div2", 16, 292, 876, 0.93)
+	makeButton(soundCard, 16, 302, 200, 34, "Restore Default Sounds", "secondary", function()
+		state.soundEnabled = true
+		local masterToggle = V2.reg.togglesByKey.soundEnabled
+		if masterToggle then
+			masterToggle:Set(true, true)
+		end
+		for _, def in ipairs(V2.sounds.defs) do
+			state[def.stateKey] = true
+			local toggle = V2.reg.togglesByKey[def.stateKey]
+			if toggle then
+				toggle:Set(true, true)
+			end
+		end
+		state.soundVolume = 60
+		volumeControl:Set(60, true)
+		markDirty()
+		refreshSaveStatus()
+		if loaded then
+			notify("Sounds restored to defaults.", theme.Accent2, "save")
+		end
+	end, "Button_resetSounds", "save")
+	label(soundCard, "SoundHint", "Built-in Roblox sounds. Play previews any sound; sound settings save with your configuration.", 232, 311, 660, 16, 10, P.Muted, false)
 end
+
+V2.build.advance("pages")
 
 -- ============================================================================
 -- Update History window ("What's New")
@@ -6233,6 +7531,9 @@ do
 		openToken = openToken + 1
 		overlay.Visible = true
 		list.CanvasPosition = Vector2.new(0, 0)
+		if V2.sounds then
+			V2.sounds.play("menuOpen")
+		end
 		if V2.closeMenus then
 			V2.closeMenus()
 		end
@@ -6252,6 +7553,9 @@ do
 		end
 		isOpen = false
 		openToken = openToken + 1
+		if not instant and V2.sounds then
+			V2.sounds.play("menuClose")
+		end
 		local token = openToken
 		local duration = (state.animations and not instant) and 0.16 or 0
 		animate(dim, duration, { BackgroundTransparency = 1 })
@@ -6302,9 +7606,10 @@ do
 			animate(closeX, 0.12, { BackgroundTransparency = 1, TextColor3 = P.Subtext })
 		end
 	end)
+	V2.attachTooltip(closeX, "Close update history", true)
 	makeButton(panel, PANEL_W - 140, 570, 118, 34, "Close", "secondary", function()
 		closeChangelog()
-	end, "Button_changelogDone")
+	end, "Button_changelogDone", false)
 
 	refreshChangelog()
 end
@@ -6337,21 +7642,16 @@ finishLoading = function()
 	loaded = true
 	loadedSeconds = 0
 	V2.clockSeconds = 0
-
+	if V2.sounds then
+		V2.sounds.play("complete")
+	end
 	revealApp()
-	if state.animations and LOADING.fadeOut then
-		-- Quick fade to dark, then show the window with a soft pop-in.
-		LOADING.fadeOut()
-		SHELL.scale.Scale = effectiveScale * 0.94
-		task.delay(0.26, function()
-			if destroyed then
-				return
-			end
-			LOADING.screen.Visible = false
-			animate(SHELL.scale, 0.24, { Scale = effectiveScale })
-		end)
+	if state.animations and LOADING.beginFinish then
+		LOADING.beginFinish()
+		SHELL.scale.Scale = effectiveScale * 0.972
+		animate(SHELL.scale, 0.6, { Scale = effectiveScale }, Enum.Quint, Enum.Out)
 	else
-		LOADING.screen.Visible = false
+		LOADING.stop()
 	end
 	pcall(print, "[XTRAA] Loaded. Press " .. keyLabel(CONFIG.ToggleKey) .. " to show or hide the window.")
 
@@ -6369,7 +7669,7 @@ finishLoading = function()
 	if state.welcomeToast then
 		task.delay(state.animations and 0.6 or 0.05, function()
 			if not destroyed then
-				notify(CONFIG.Name .. " " .. CONFIG.Tag .. " loaded.", theme.Accent2)
+				notify(CONFIG.Name .. " " .. CONFIG.Tag .. " loaded.", theme.Accent2, false)
 			end
 		end)
 	end
@@ -6394,12 +7694,15 @@ local function clampOffset(offset)
 	return Vector2.new(math.clamp(offset.X, -maxX, maxX), math.clamp(offset.Y, -maxY, maxY))
 end
 
-local function setMinimized(value, silent)
-	if destroyed then
-		return
-	end
-	value = value == true
-	if value and V2.changelog then
+	local function setMinimized(value, silent)
+		if destroyed then
+			return
+		end
+		if V2.hideTooltip then
+			V2.hideTooltip()
+		end
+		value = value == true
+		if value and V2.changelog then
 		-- The What's New window belongs to the full window: close it when minimizing.
 		V2.changelog.close(true)
 	end
@@ -6416,6 +7719,9 @@ local function setMinimized(value, silent)
 	currentHeight = minimized and MINI_H or H
 	SHELL.body.Visible = not minimized
 	SHELL.minimize.Text = minimized and "+" or "-"
+	if not silent and V2.sounds then
+		V2.sounds.play("window", { speed = minimized and 0.88 or 1.12 })
+	end
 	updateLayout()
 	if minimized then
 		-- Pop the small floating bar in.
@@ -6434,7 +7740,7 @@ local function setMinimized(value, silent)
 		animate(SHELL.scale, 0.2, { Scale = effectiveScale })
 	end
 	if not silent and not minimized then
-		notify("Window restored.", theme.Accent2)
+		notify("Window restored.", theme.Accent2, false)
 	end
 end
 
@@ -6444,8 +7750,7 @@ updateLayout = function()
 		return
 	end
 
-	local loadFit = math.min((viewport.X - 28) / 640, (viewport.Y - 28) / 380)
-	LOADING.scale.Scale = math.clamp(loadFit, 0.3, 1.12)
+	LOADING.resize(viewport.X, viewport.Y)
 
 	if minimized and not V2.maximized then
 		-- The window is collapsed into the small floating bar.
@@ -6515,12 +7820,15 @@ V2.setMaximized = function(value, silent)
 	end
 	V2.maximized = value
 	SHELL.maximize.Text = V2.maximized and "\u{25A3}" or "\u{25A1}"
+	if not silent and V2.sounds then
+		V2.sounds.play("window", { speed = V2.maximized and 0.85 or 1.15 })
+	end
 	if V2.maximized and not minimized then
 		V2.finishDrag()
 	end
 	updateLayout()
 	if not silent then
-		notify(V2.maximized and "Window maximized." or "Window restored.", theme.Accent2)
+		notify(V2.maximized and "Window maximized." or "Window restored.", theme.Accent2, false)
 	end
 end
 
@@ -6536,12 +7844,15 @@ track(SHELL.minimize.Activated:Connect(function()
 	end
 end))
 
-local function setGuiVisible(value)
-	guiVisible = value == true
-	if loaded then
-		SHELL.holder.Visible = guiVisible
+	local function setGuiVisible(value)
+		guiVisible = value == true
+		if V2.hideTooltip then
+			V2.hideTooltip()
+		end
+		if loaded then
+			SHELL.holder.Visible = guiVisible
+		end
 	end
-end
 
 local function toggleGuiVisibility()
 	if destroyed or not loaded then
@@ -6577,6 +7888,11 @@ end
 bindHeaderButton(SHELL.maximize, P.TileHover, P.Text)
 bindHeaderButton(SHELL.minimize, P.TileHover, P.Text)
 bindHeaderButton(SHELL.close, Color3.fromRGB(126, 26, 44), P.RoseText)
+V2.attachTooltip(SHELL.maximize, function()
+	return V2.maximized and "Restore window" or "Maximize window"
+end, true)
+V2.attachTooltip(SHELL.minimize, "Minimize to floating bar", true)
+V2.attachTooltip(SHELL.close, "Close XTRAA", true)
 
 track(SHELL.close.Activated:Connect(function()
 	if not destroyed then
@@ -7929,6 +9245,18 @@ refreshStatusUi = function()
 	if SHELL.status then
 		SHELL.status.Text = anyOn and "Status: Active" or "Status: Ready"
 		SHELL.status.TextColor3 = anyOn and theme.AccentSoft or P.Subtext
+	end
+	if SHELL.statusDot then
+		local sideDotColor = anyOn and theme.Accent2 or P.Green
+		SHELL.statusDot.BackgroundColor3 = sideDotColor
+		SHELL.statusHalo.BackgroundColor3 = sideDotColor
+	end
+	if SHELL.headerStatus then
+		local headerDotColor = anyOn and theme.Accent2 or P.Green
+		SHELL.headerStatus.Text = anyOn and "Active" or "Ready"
+		SHELL.headerStatus.TextColor3 = anyOn and theme.AccentSoft or P.Green
+		SHELL.headerDot.BackgroundColor3 = headerDotColor
+		SHELL.headerHalo.BackgroundColor3 = headerDotColor
 	end
 	if SHELL.miniStatus then
 		SHELL.miniStatus.Text = anyOn and "Active" or "Ready"
@@ -12677,6 +14005,9 @@ selectTab = function(tabId)
 		end
 	end
 	target.Visible = true
+	if V2.sounds then
+		V2.sounds.play("tab")
+	end
 	if state.animations then
 		target.Position = UDim2.fromOffset(0, 10)
 		animate(target, 0.24, { Position = UDim2.fromOffset(0, 0) })
@@ -12712,7 +14043,7 @@ saveSettings = function(silent)
 		end
 	end
 	if not silent then
-		notify("Settings saved.", theme.Accent)
+		notify("Settings saved.", theme.Accent2, "save")
 	end
 end
 
@@ -12757,6 +14088,7 @@ destroy = function()
 	end
 	pcall(V2.finishDrag)
 	pcall(V2.finishMiniDrag)
+	pcall(V2.sounds.destroy)
 	pcall(V2.clearAimHighlight)
 	pcall(V2.stopAimCamera)
 	pcall(V2.stopTrigger)
@@ -13002,7 +14334,6 @@ local function onRender(dt)
 	end
 
 	if loadingActive then
-		LOADING.update(dt)
 		return
 	end
 	if not loaded then
@@ -13164,6 +14495,8 @@ track(RunService.RenderStepped:Connect(function(dt)
 	end
 end))
 
+V2.build.advance("hooks")
+
 -- ============================================================================
 -- Startup
 -- ============================================================================
@@ -13183,6 +14516,7 @@ print(string.format(
 	"[%s] %s v%s interface is ready. Loading screen running.",
 	CONFIG.Name, CONFIG.Tag, CONFIG.Version
 ))
+V2.build.advance("ready")
 end
 runRuntime()
 
