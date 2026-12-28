@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1293 lines)
+-- MODULE: 00_core.luau (1320 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.3.0",
+		Version = "3.4.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -840,6 +840,12 @@ V3.Core = (function()
 		ufHitboxOutlineWidth = 2,
 		ufHitboxFillColor = "8B3DFF",
 		ufHitboxOutlineColor = "C9A7FF",
+		-- Universe Football: Hitbox expansion (client-side part sizes)
+		ufExpandEnabled = false,
+		ufExpandBall = true,
+		ufExpandBallScale = 160,
+		ufExpandPlayers = true,
+		ufExpandPlayerScale = 140,
 		-- Universe Football: Football
 		ufBallTracking = false,
 		ufBallInfo = true,
@@ -940,6 +946,8 @@ V3.Core = (function()
 		ufSpeedValue = { 16, 120, 1 },
 		ufJumpValue = { 50, 250, 5 },
 		ufDivePower = { 10, 120, 2 },
+		ufExpandBallScale = { 100, 300, 10 },
+		ufExpandPlayerScale = { 100, 250, 5 },
 		ufHitboxScale = { 50, 200, 5 },
 		ufHitboxFillTransparency = { 20, 90, 1 },
 		ufHitboxOutlineWidth = { 1, 4, 1 },
@@ -1086,7 +1094,7 @@ V3.Core = (function()
 			return tostring(value) .. " st"
 		elseif key == "ufMagPull" or key == "ufCarryBurstSpeed" or key == "ufTackleSpeed" or key == "ufSpeedValue" or key == "ufDivePower" then
 			return tostring(value) .. " st/s"
-		elseif key == "ufHitboxScale" or key == "ufHitboxFillTransparency" or key == "ufQbTimingSpeed" or key == "ufBallScale" or key == "ufAimPower" then
+		elseif key == "ufHitboxScale" or key == "ufHitboxFillTransparency" or key == "ufQbTimingSpeed" or key == "ufBallScale" or key == "ufAimPower" or key == "ufExpandBallScale" or key == "ufExpandPlayerScale" then
 			return tostring(value) .. "%"
 		end
 		return tostring(value)
@@ -1094,6 +1102,25 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.4.0",
+			date = "2026-12-28",
+			name = "Hitbox Expansion Update",
+			summary = "Universe Football hitboxes can now grow: expand the football and other players on your client, with a cleaner hitbox dashboard.",
+			features = {
+				"Hitbox Expansion: a new master switch with separate Football and Player hitboxes, size sliders from 100% to 300% for the ball and 100% to 250% for players.",
+				"Football hitbox: the tracked ball part gets bigger while it is loose or in flight, and goes back to normal size while it is held or the switch is off.",
+				"Player hitboxes: collision parts of other players get bigger on your client, so catches, dives and tackles can make contact more often.",
+				"Safe restore: expanded parts go back to their exact original sizes when you turn the switch off, when a player leaves, when you respawn or when XTRAA closes.",
+				"New Hitboxes tab layout: three columns for Expansion, Visual Boxes & Colours, and Live Preview with a readout of expanded players and parts.",
+				"The live HUD and the Main tab show hitbox expansion next to the visual box state.",
+				"Presets: Legit adds a light football hitbox. Blatant expands the football and player hitboxes.",
+			},
+			fixes = {
+				"Dashboard text that said hitboxes are never changed now describes the real behaviour.",
+				"Hitbox tab controls are grouped and spaced so every setting fits its column.",
+			},
+		},
 		{
 			version = "3.3.0",
 			date = "2026-12-28",
@@ -10931,7 +10958,7 @@ V3.GameArt = (function()
 		["Adopt Me!"] = { palette = 3, motif = 3, glyph = "A", icon = "star", tagline = "PET WORLD" },
 		["Murder Mystery 2"] = { palette = 4, motif = 4, glyph = "M", icon = "combat", tagline = "MYSTERY" },
 		["DOORS"] = { palette = 5, motif = 1, glyph = "D", icon = "lock", tagline = "HOTEL" },
-		["Universe Football"] = { palette = 7, motif = 2, glyph = "U", icon = "football", tagline = "PRACTICE HUB" },
+		["Universe Football"] = { palette = 7, motif = 2, glyph = "U", icon = "football", tagline = "LIVE GAME HUB" },
 		["Roblox"] = { palette = 5, motif = 2, glyph = "R", icon = "gamepad", tagline = "PLATFORM" },
 	}
 
@@ -11076,17 +11103,19 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 14_football.luau (2777 lines)
+-- MODULE: 14_football.luau (3052 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Universe Football Runtime
 -- Client-side live cheats and helpers for NFL Universe Football: QB aimbot
 -- with auto throw, magnet catch, auto catch and jump, auto tackle, ball
 -- carrier burst, speed and jump cheats, dive boost, stamina lock, ball
--- trajectory, receiver targets, throw timing trainer, ball tracking,
--- read-only hitbox visualisation, ESP overlays and a live HUD.
--- Cheats act on your own character and your own inputs only. The ball, other
--- players and game data are never changed. Every tool is gated by V3.Auth.
+-- trajectory, receiver targets, throw timing trainer, client-side hitbox
+-- expansion for the football and other players, ball tracking, hitbox
+-- visualisation, ESP overlays and a live HUD.
+-- Cheats act on your own character, your own inputs and local copies of the
+-- ball and player parts only. Nothing is sent to the server. Every tool is
+-- gated by V3.Auth.
 V3.Football = (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -11213,6 +11242,7 @@ V3.Football = (function()
 			ufSpeedEnabled = true, ufSpeedValue = 22,
 			ufJumpEnabled = false, ufJumpValue = 60,
 			ufAutoSprint = false, ufDiveBoost = false, ufDivePower = 36, ufStaminaLock = false,
+			ufExpandEnabled = true, ufExpandBall = true, ufExpandBallScale = 130, ufExpandPlayers = false, ufExpandPlayerScale = 110,
 		},
 		Blatant = {
 			ufEnabled = true, ufHudEnabled = true, ufTrainingFeedback = true,
@@ -11225,6 +11255,7 @@ V3.Football = (function()
 			ufSpeedEnabled = true, ufSpeedValue = 60,
 			ufJumpEnabled = true, ufJumpValue = 140,
 			ufAutoSprint = true, ufDiveBoost = true, ufDivePower = 86, ufStaminaLock = true,
+			ufExpandEnabled = true, ufExpandBall = true, ufExpandBallScale = 200, ufExpandPlayers = true, ufExpandPlayerScale = 160,
 		},
 	}
 
@@ -12051,7 +12082,7 @@ V3.Football = (function()
 		catch = { "ufMagEnabled", "ufMagRange", "ufMagPull", "ufCatchEnabled", "ufCatchJump", "ufCatchRadius", "ufCarryBurst", "ufCarryBurstSpeed", "ufTrajectoryEnabled" },
 		defense = { "ufTackleEnabled", "ufTackleSpeed", "ufTackleRange" },
 		move = { "ufSpeedEnabled", "ufSpeedValue", "ufJumpEnabled", "ufJumpValue", "ufAutoSprint", "ufDiveBoost", "ufDivePower", "ufStaminaLock" },
-		hitbox = { "ufHitboxShow", "ufHitboxFootball", "ufHitboxPlayers", "ufHitboxOutline", "ufHitboxScale", "ufHitboxFillTransparency", "ufHitboxOutlineWidth", "ufHitboxFillColor", "ufHitboxOutlineColor" },
+		hitbox = { "ufExpandEnabled", "ufExpandBall", "ufExpandBallScale", "ufExpandPlayers", "ufExpandPlayerScale", "ufHitboxShow", "ufHitboxFootball", "ufHitboxPlayers", "ufHitboxOutline", "ufHitboxScale", "ufHitboxFillTransparency", "ufHitboxOutlineWidth", "ufHitboxFillColor", "ufHitboxOutlineColor" },
 		ball = { "ufBallTracking", "ufBallInfo", "ufBallDistance", "ufBallIndicators", "ufBallMaxDistance", "ufBallScale", "ufBallColor", "ufBallOutlineColor" },
 		player = { "ufPlayerInfo", "ufPlayerTrack", "ufPlayerIndicators", "ufPlayerNames", "ufPlayerDistance", "ufPlayerOutlines", "ufPlayerMaxDistance", "ufPlayerColor", "ufPlayerOutlineWidth" },
 		visuals = { "ufEspVisible", "ufEspEnabled", "ufEspPlayers", "ufEspFootball", "ufEspTeam", "ufEspNames", "ufEspDistance", "ufEspBoxes", "ufEspTracers", "ufEspBoxStyle", "ufEspColor", "ufEspFootballColor", "ufEspOutlineColor", "ufEspThickness", "ufEspMaxDistance" },
@@ -12537,9 +12568,257 @@ V3.Football = (function()
 		Runtime.footballMoveHold = false
 	end
 
+	-- Cheat engine: hitbox expansion --------------------------------------------------
+	-- Local client copies only. The tracked football part and the colliding body
+	-- parts of other players are scaled up, then put back to their exact original
+	-- Size when the switch is off, the ball is held, a player leaves or XTRAA closes.
+	local expand = {
+		ballPart = nil,
+		ballOriginal = nil,
+		ballChanged = false,
+		ballPercent = 100,
+		parts = {},
+		byPart = {},
+		playerCount = 0,
+		modelCount = 0,
+		partCount = 0,
+		lastScan = -10,
+	}
+	-- Other players farther away than this keep their normal part sizes.
+	local EXPAND_MAX_DISTANCE = 250
+
+	local function scaledSize(original, scale)
+		return Vector3.new(original.X * scale, original.Y * scale, original.Z * scale)
+	end
+
+	local function sizeDiffers(a, b)
+		return math.abs(a.X - b.X) > 0.02 or math.abs(a.Y - b.Y) > 0.02 or math.abs(a.Z - b.Z) > 0.02
+	end
+
+	local function restorePartSize(part, original)
+		local ok, current = pcall(function()
+			return part.Size
+		end)
+		if ok and typeof(current) == "Vector3" and sizeDiffers(current, original) then
+			pcall(function()
+				part.Size = original
+			end)
+		end
+	end
+
+	local function restoreExpandBall()
+		if expand.ballPart ~= nil and expand.ballOriginal ~= nil then
+			restorePartSize(expand.ballPart, expand.ballOriginal)
+		end
+		expand.ballPart = nil
+		expand.ballOriginal = nil
+		expand.ballChanged = false
+		expand.ballPercent = 100
+	end
+
+	-- Gives a part tracked by the player scan back its original size and drops it.
+	local function releaseExpandPart(part)
+		local entry = expand.byPart[part]
+		if entry == nil then
+			return
+		end
+		restorePartSize(part, entry.original)
+		expand.byPart[part] = nil
+		for index = #expand.parts, 1, -1 do
+			if expand.parts[index] == entry then
+				table.remove(expand.parts, index)
+				break
+			end
+		end
+		expand.partCount = #expand.parts
+	end
+
+	local function restoreExpandParts()
+		for index = #expand.parts, 1, -1 do
+			local entry = expand.parts[index]
+			restorePartSize(entry.part, entry.original)
+			expand.byPart[entry.part] = nil
+			expand.parts[index] = nil
+		end
+		expand.playerCount = 0
+		expand.modelCount = 0
+		expand.partCount = 0
+	end
+
+	local function restoreExpand()
+		restoreExpandParts()
+		restoreExpandBall()
+		expand.lastScan = -10
+	end
+
+	local function updateExpandBall(want, scale)
+		if not want or ballPart == nil or ballPart.Parent == nil then
+			if expand.ballPart ~= nil then
+				restoreExpandBall()
+			end
+			return
+		end
+		if expand.ballPart ~= ballPart then
+			restoreExpandBall()
+			-- If the player scan tracked this part first, restore it and hand it over.
+			releaseExpandPart(ballPart)
+			local ok, original = pcall(function()
+				return ballPart.Size
+			end)
+			if ok and typeof(original) == "Vector3" then
+				expand.ballPart = ballPart
+				expand.ballOriginal = original
+			end
+		end
+		if expand.ballPart ~= ballPart or expand.ballOriginal == nil then
+			restoreExpandBall()
+			return
+		end
+		if scale <= 1.001 then
+			restoreExpandBall()
+			return
+		end
+		local okSize, current = pcall(function()
+			return ballPart.Size
+		end)
+		if okSize and typeof(current) == "Vector3" then
+			local wantSize = scaledSize(expand.ballOriginal, scale)
+			if sizeDiffers(current, wantSize) then
+				pcall(function()
+					ballPart.Size = wantSize
+				end)
+			end
+			expand.ballChanged = true
+			expand.ballPercent = math.floor(scale * 100 + 0.5)
+		end
+	end
+
+	-- Body parts to enlarge for one player: colliding non-root parts first, then
+	-- any colliding part, then direct non-root parts (rigs with mesh bodies).
+	local function collectPlayerParts(model)
+		local ok, result = pcall(function()
+			local body, colliding, direct = {}, {}, {}
+			for _, inst in ipairs(model:GetDescendants()) do
+				if inst:IsA("BasePart") then
+					local collide = inst.CanCollide ~= false
+					if inst.Name == "HumanoidRootPart" then
+						if collide then
+							table.insert(colliding, inst)
+						end
+					elseif collide then
+						table.insert(body, inst)
+					elseif inst.Parent == model then
+						table.insert(direct, inst)
+					end
+				end
+			end
+			if #body > 0 then
+				return body
+			end
+			if #colliding > 0 then
+				return colliding
+			end
+			return direct
+		end)
+		if ok and type(result) == "table" then
+			return result
+		end
+		return {}
+	end
+
+	local function updateExpandPlayers(scale)
+		-- Frame clock, so the scan throttle never depends on CPU time.
+		if cheat.time - expand.lastScan < 0.12 then
+			return
+		end
+		expand.lastScan = cheat.time
+		local seen = {}
+		local players, models = 0, 0
+		local refPos = localRootPosition()
+		for _, entity in ipairs(Runtime.playerEntities) do
+			local model = entity.model
+			if model ~= nil and entity.player ~= localPlayer then
+				local pos = entity.position or partPosition(entity.root)
+				local inRange = refPos == nil or pos == nil or distanceBetween(refPos, pos) <= EXPAND_MAX_DISTANCE
+				local okParent, parent = pcall(function()
+					return model.Parent
+				end)
+				if inRange and okParent and parent ~= nil then
+					models += 1
+					local count = 0
+					for _, inst in ipairs(collectPlayerParts(model)) do
+						-- The ball never belongs to the player scan, even when carried.
+						if inst ~= ballPart and inst ~= expand.ballPart then
+							local entry = expand.byPart[inst]
+							if entry == nil then
+								local okSize, original = pcall(function()
+									return inst.Size
+								end)
+								if okSize and typeof(original) == "Vector3" then
+									entry = { part = inst, original = original }
+									expand.byPart[inst] = entry
+									table.insert(expand.parts, entry)
+								end
+							end
+							if entry ~= nil then
+								seen[inst] = true
+								local wantSize = scaledSize(entry.original, scale)
+								local okCur, current = pcall(function()
+									return inst.Size
+								end)
+								if okCur and typeof(current) == "Vector3" and sizeDiffers(current, wantSize) then
+									pcall(function()
+										inst.Size = wantSize
+									end)
+								end
+								count += 1
+							end
+						end
+					end
+					if count > 0 then
+						players += 1
+					end
+				end
+			end
+		end
+		for index = #expand.parts, 1, -1 do
+			local entry = expand.parts[index]
+			if not seen[entry.part] then
+				restorePartSize(entry.part, entry.original)
+				expand.byPart[entry.part] = nil
+				table.remove(expand.parts, index)
+			end
+		end
+		expand.playerCount = players
+		expand.modelCount = models
+		expand.partCount = #expand.parts
+	end
+
+	local function updateHitExpand(s)
+		if s.ufExpandEnabled ~= true then
+			if expand.ballPart ~= nil or #expand.parts > 0 then
+				restoreExpand()
+			end
+			return
+		end
+		local held = cheat.ballHeldByLocal == true or cheat.ballHeldBy ~= nil
+		local ballScale = clamp((tonumber(s.ufExpandBallScale) or 160) / 100, 1, 5)
+		updateExpandBall(s.ufExpandBall == true and not held, ballScale)
+		local playerScale = clamp((tonumber(s.ufExpandPlayerScale) or 140) / 100, 1, 4)
+		if s.ufExpandPlayers ~= true or playerScale <= 1.001 then
+			if #expand.parts > 0 then
+				restoreExpandParts()
+			end
+			expand.lastScan = -10
+		else
+			updateExpandPlayers(playerScale)
+		end
+	end
+
 	local function shutdownCheats()
 		releaseInputs()
 		restoreMovement()
+		restoreExpand()
 		resetCheatRuntime()
 		cheat.character = nil
 	end
@@ -13379,8 +13658,18 @@ V3.Football = (function()
 		local fillTransparency = clamp((tonumber(s.ufHitboxFillTransparency) or 60) / 100, 0, 1)
 		local outlineWidth = tonumber(s.ufHitboxOutlineWidth) or 2
 		local showOutline = s.ufHitboxOutline ~= false
+		-- With Hitbox Expansion on, the live boxes follow the enlarged part sizes.
+		local expandOn = s.ufExpandEnabled == true
+		local ballExpandFactor = 1
+		if expandOn and s.ufExpandBall == true and expand.ballChanged == true then
+			ballExpandFactor = clamp((tonumber(s.ufExpandBallScale) or 160) / 100, 1, 5)
+		end
+		local playerExpandFactor = 1
+		if expandOn and s.ufExpandPlayers == true then
+			playerExpandFactor = clamp((tonumber(s.ufExpandPlayerScale) or 140) / 100, 1, 4)
+		end
 		if s.ufHitboxShow == true and s.ufHitboxFootball == true and ballPos ~= nil then
-			local rect = ballRect(ballPos, scale, 950)
+			local rect = ballRect(ballPos, scale * ballExpandFactor, 950)
 			if rect then
 				count += 1
 				local entry = hitboxPool[count]
@@ -13408,7 +13697,7 @@ V3.Football = (function()
 					break
 				end
 				local pos = entity.position or partPosition(entity.root)
-				local rect = pos and boxRect(pos, 3.0, 0.56, scale) or nil
+				local rect = pos and boxRect(pos, 3.0, 0.56, scale * playerExpandFactor) or nil
 				if rect then
 					count += 1
 					local entry = hitboxPool[count]
@@ -13584,7 +13873,11 @@ V3.Football = (function()
 		if s.ufPlayerInfo ~= false then
 			hudState.Visible = true
 			local speedText = s.ufSpeedEnabled == true and ("Speed: " .. string.format("%d", math.floor((tonumber(s.ufSpeedValue) or 32) + 0.5))) or (s.ufJumpEnabled == true and "Jump: ON" or "Move: off")
-			setText(hudState, string.format("Players: %d  \u{2022}  ESP: %s  \u{2022}  Hitboxes: %s  \u{2022}  %s", #Runtime.playerEntities, (s.ufEspVisible ~= false and s.ufEspEnabled) and "ON" or "OFF", s.ufHitboxShow and "ON" or "OFF", speedText))
+			local hitText = s.ufHitboxShow and "ON" or "OFF"
+			if s.ufExpandEnabled == true then
+				hitText ..= " + EXP"
+			end
+			setText(hudState, string.format("Players: %d  \u{2022}  ESP: %s  \u{2022}  Hitboxes: %s  \u{2022}  %s", #Runtime.playerEntities, (s.ufEspVisible ~= false and s.ufEspEnabled) and "ON" or "OFF", hitText, speedText))
 		else
 			hudState.Visible = false
 		end
@@ -13647,6 +13940,14 @@ V3.Football = (function()
 				staminaLocked = cheat.staminaLocked,
 				staminaTargets = cheat.staminaCount,
 			},
+			expand = {
+				active = expand.ballChanged == true or expand.partCount > 0,
+				ball = expand.ballChanged == true,
+				ballPercent = expand.ballPercent or 100,
+				players = expand.playerCount or 0,
+				models = expand.modelCount or 0,
+				parts = expand.partCount or 0,
+			},
 		}
 	end
 
@@ -13681,7 +13982,7 @@ V3.Football = (function()
 	local function updateLive(now, dt)
 		local s = Settings.state
 		if not Auth.allowed() or s.ufEnabled ~= true then
-			if cheat.character ~= nil or cheat.appliedWalk or cheat.appliedJump or inputState.mouseDown or inputState.sprintHeld or #inputState.pendingKeys > 0 or Runtime.footballMoveHold then
+			if cheat.character ~= nil or cheat.appliedWalk or cheat.appliedJump or inputState.mouseDown or inputState.sprintHeld or #inputState.pendingKeys > 0 or Runtime.footballMoveHold or #expand.parts > 0 or expand.ballPart ~= nil then
 				shutdownCheats()
 			end
 			clearVisuals()
@@ -13690,6 +13991,7 @@ V3.Football = (function()
 		local vp = viewportSize()
 		local ballPos = readBall()
 		updateCheats(now, dt)
+		updateHitExpand(s)
 		updateTrajectory(s)
 		updateHud(now, s)
 		updatePlayers(s, vp)
@@ -14509,7 +14811,7 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.3, 1.2)
 		Theme.icon(badge, "football", 9, 9, 22, P.CobaltSoft, "Icon_football")
 		Theme.label(entry, "Title", "Universe Football", 62, 11, 300, 20, 13, P.SoftWhite, true, Theme.LEFT, 4)
-		local sub = Theme.label(entry, "Sub", "Live game dashboard  \u{2022}  6 tabs  \u{2022}  Purple edition", 62, 32, 360, 16, 8, P.Subtext, false, Theme.LEFT, 4)
+		local sub = Theme.label(entry, "Sub", "Live game dashboard  \u{2022}  9 tabs  \u{2022}  Purple edition", 62, 32, 360, 16, 8, P.Subtext, false, Theme.LEFT, 4)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		local pill, pillText = Theme.pill(entry, "OpenPill", 452, 22, 100, 28, "OPEN  \u{2192}", P.SoftWhite, {
 			background = P.Cobalt, backgroundTransparency = 0, strokeColor = P.CobaltSoft, strokeTransparency = 0.2, textSize = 8,
@@ -19737,8 +20039,8 @@ do
 						local lineText = tostring(text or "")
 						local lines = math.max(1, math.ceil(#lineText / 82))
 						local itemH = lines * 15 + 4
-						local bullet = Theme.frame(scroll, "Bullet", 4, 7, 5, 5, color, 2.5, 0, 3)
-						Theme.wrapLabel(scroll, "Item", lineText, 20, 0, 592, itemH, 9, P.Subtext, false, Theme.LEFT)
+						local bullet = Theme.frame(scroll, "Bullet", 4, y + 7, 5, 5, color, 2.5, 0, 3)
+						Theme.wrapLabel(scroll, "Item", lineText, 20, y, 592, itemH, 9, P.Subtext, false, Theme.LEFT)
 						y += itemH + 6
 					end
 					y += 8
@@ -20645,7 +20947,7 @@ do
 			local rules = {
 				"Universe Football helpers work in live NFL Universe Football matches and change only your client view.",
 				"NPC training tools work in Studio play tests, your own places, or private servers where you are the owner or a listed tester.",
-				"NPC models are the only training targets. Players are never edited by aim, trigger or hitbox tools.",
+				"NPC models are the only training targets. In Universe Football, Hitbox Expansion changes local copies of the ball and other players only.",
 				"The V3 server script checks access and rate limits every request before anything changes.",
 				"Stop using any feature in a place where the owner does not allow it.",
 			}
@@ -20726,14 +21028,15 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 34_page_football.luau (1340 lines)
+-- MODULE: 34_page_football.luau (1452 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Universe Football
 -- Purple dashboard under Games with nine tabs: Main, QB Aim, Catch, Defense,
--- Move, Hitboxes, Football, Player and Visuals. Controls save to the current
--- game profile. Live cheats and helpers work in live NFL Universe Football
--- matches and in authorized training places.
+-- Move, Hitboxes, Football, Player and Visuals. The Hitboxes tab has three
+-- columns: Hitbox Expansion, Hitbox Visuals and the Hitbox Preview. Controls
+-- save to the current game profile. Live cheats and helpers work in live NFL
+-- Universe Football matches and in authorized training places.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -20913,7 +21216,7 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "football", 8, 8, 22, P.CobaltSoft, "Icon_football")
 		Theme.label(control, "Title", "Universe Football Control Center", 62, 10, 450, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Live match cheats: aimbot, magnet catch, auto tackle, speed, jump and read-only visuals", 62, 31, 620, 16, 9, P.Muted, false)
+		local sub = Theme.label(control, "Sub", "Live match cheats: aimbot, magnet catch, auto tackle, movement, hitbox expansion and ESP", 62, 31, 620, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		Theme.label(control, "EnableLabel", "ENABLE CHEATS", 770, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
 		Ui.bindToggle(control, "ufEnabled", W - 12 - 52, 22, nil, {})
@@ -20948,10 +21251,10 @@ do
 		presetStatus.TextTruncate = Enum.TextTruncate.AtEnd
 		refsMain.presetStatus = presetStatus
 
-		local practiceCard = card(frame, "MainCheatsCard", 0, 128, 494, 180, "Live Match Cheats", nil, "target")
+		local practiceCard = card(frame, "MainCheatsCard", 0, 128, 494, 180, "HUD & Live Status", nil, "target")
 		Ui.toggleRow(practiceCard, "ufHudEnabled", 12, 44, 470, "On-screen live HUD", "Compact summary while the dashboard is closed", { height = 40 })
 		Ui.toggleRow(practiceCard, "ufTrainingFeedback", 12, 86, 470, "Throw grading feedback", "Show graded throw results in the throw trainer", { height = 40 })
-		Theme.wrapLabel(practiceCard, "LiveHelperHint", "Cheats act on your own character and inputs. Game data, hitboxes and other players are never changed.", 14, 130, 466, 26, 8, P.Faint, false)
+		Theme.wrapLabel(practiceCard, "LiveHelperHint", "Cheats act on your own character and inputs. Hitbox Expansion resizes local copies of the ball and other players only.", 14, 130, 466, 26, 8, P.Faint, false)
 		local practiceStatus = Theme.label(practiceCard, "PracticeStatus", "", 14, 156, 466, 16, 8, P.CobaltSoft, true)
 		practiceStatus.TextTruncate = Enum.TextTruncate.AtEnd
 		refsMain.practiceStatus = practiceStatus
@@ -20969,7 +21272,7 @@ do
 
 		local actions = {
 			{ id = "aim", title = "QB Aim", icon = "target", x = 0, lines = { "Camera lock and throw lead for your QB", "Auto throw: holds and releases left click", "Catch, Defense and Move cheats in new tabs" }, button = "Open QB Aim" },
-			{ id = "hitbox", title = "Hitboxes", icon = "cube", x = 339, lines = { "Read-only football and player boxes", "Adjustable size and outline colours", "Never changes collision or hitboxes" }, button = "Open Hitboxes" },
+			{ id = "hitbox", title = "Hitboxes", icon = "cube", x = 339, lines = { "Expand ball and player hitboxes", "Read-only visual boxes and colours", "Live readout for parts changed" }, button = "Open Hitboxes" },
 			{ id = "visuals", title = "Visuals", icon = "eye", x = 678, lines = { "Player ESP, team tags and distance", "Tracers, outlines and colour sets", "Football indicators and ESP controls" }, button = "Open Visuals" },
 		}
 		refsMain.actionStatus = {}
@@ -21255,48 +21558,75 @@ do
 	local function buildHitboxTab(frame, refs)
 		local refsHit = {}
 		refs.hit = refsHit
-		local options = card(frame, "HitboxOptions", 0, 0, 494, 374, "Hitbox Visualization", nil, "cube")
-		Ui.toggleRow(options, "ufHitboxShow", 12, 44, 470, "Show hitbox visualisation", nil, { height = 40 })
-		Ui.toggleRow(options, "ufHitboxFootball", 12, 88, 470, "Football hitbox visualisation", nil, { height = 40 })
-		Ui.toggleRow(options, "ufHitboxPlayers", 12, 132, 470, "Player hitbox visualisation", nil, { height = 40 })
-		Ui.toggleRow(options, "ufHitboxOutline", 12, 176, 470, "Outline boxes", nil, { height = 36 })
-		Ui.sliderRow(options, "ufHitboxScale", 12, 218, 470, "Visual sizing", "Scales preview and live boxes only", nil, { height = 46, controlWidth = 160 })
-		Ui.sliderRow(options, "ufHitboxFillTransparency", 12, 266, 470, "Fill transparency", "Higher values show more of the scene", nil, { height = 46, controlWidth = 160 })
-		Ui.sliderRow(options, "ufHitboxOutlineWidth", 12, 314, 470, "Outline width", "Edge thickness of each visual box", nil, { height = 46, controlWidth = 160 })
 
-		local colors = card(frame, "HitboxColors", 0, 384, 494, 114, "Outline Colours & Reset", nil, "visuals")
-		Theme.label(colors, "FillLabel", "FILL", 14, 43, 110, 12, 7, P.Muted, true)
-		Ui.bindSwatches(colors, "ufHitboxFillColor", 14, 58, { size = 17, gap = 4, maxCols = 6 })
-		Theme.label(colors, "OutlineLabel", "OUTLINE", 144, 43, 110, 12, 7, P.Muted, true)
-		Ui.bindSwatches(colors, "ufHitboxOutlineColor", 144, 58, { size = 17, gap = 4, maxCols = 6 })
-		Theme.button(colors, "Button_resetHitbox", 284, 48, 196, 30, "Reset Hitbox Settings", "secondary", function()
+		-- Column 1: hitbox expansion (local client part sizes) -----------------------
+		local expandCard = card(frame, "HitboxExpandCard", 0, 0, 330, 498, "Hitbox Expansion", nil, "cube")
+		Ui.toggleRow(expandCard, "ufExpandEnabled", 10, 44, 310, "Expand hitboxes", "Bigger ball and player hitboxes", { height = 40 })
+		Ui.toggleRow(expandCard, "ufExpandBall", 10, 88, 310, "Football hitbox", "Scales the ball part", { height = 38 })
+		Ui.sliderRow(expandCard, "ufExpandBallScale", 10, 128, 310, "Ball hitbox size", "Percent of normal size", nil, { height = 46, controlWidth = 112 })
+		Ui.toggleRow(expandCard, "ufExpandPlayers", 10, 176, 310, "Player hitboxes", "Scales other players", { height = 38 })
+		Ui.sliderRow(expandCard, "ufExpandPlayerScale", 10, 216, 310, "Player hitbox size", "Percent of normal size", nil, { height = 46, controlWidth = 112 })
+		Theme.label(expandCard, "HitExpandSection", "EXPANSION READOUT", 14, 270, 200, 14, 7, P.Muted, true)
+		local _, expandBallValue = infoRow(expandCard, "HitExpandBallRow", 10, 288, 310, "Ball", "Off")
+		local _, expandPlayerValue = infoRow(expandCard, "HitExpandPlayerRow", 10, 317, 310, "Players", "Off")
+		local _, expandPartsValue = infoRow(expandCard, "HitExpandPartsRow", 10, 346, 310, "Parts", "Off")
+		local expandStatus = Theme.label(expandCard, "HitExpandStatus", "Expansion: off", 14, 380, 302, 16, 8, P.CobaltSoft, true)
+		expandStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		Theme.wrapLabel(expandCard, "HitExpandNoteA", "Only your client copies change. Sizes go back when expansion is off, the ball is held, a player leaves or XTRAA closes.", 14, 402, 302, 44, 8, P.Faint, false)
+		Theme.wrapLabel(expandCard, "HitExpandNoteB", "Use it with Catch and Defense. Bigger parts can add contact for catches, dives and tackles, but server checks can still decide the result.", 14, 450, 302, 38, 8, P.Faint, false)
+		refsHit.expandBall = expandBallValue
+		refsHit.expandPlayers = expandPlayerValue
+		refsHit.expandParts = expandPartsValue
+		refsHit.expandStatus = expandStatus
+
+		-- Column 2: visual hitbox boxes, colours and sizing --------------------------
+		local visualCard = card(frame, "HitboxVisualCard", 337, 0, 330, 498, "Hitbox Visuals", nil, "eye")
+		Ui.toggleRow(visualCard, "ufHitboxShow", 10, 44, 310, "Show hitbox boxes", "Draw the visual hitbox overlay", { height = 40 })
+		Ui.toggleRow(visualCard, "ufHitboxFootball", 10, 88, 310, "Football box", "Draw a box on the football", { height = 36 })
+		Ui.toggleRow(visualCard, "ufHitboxPlayers", 10, 126, 310, "Player boxes", "Draw boxes on other players", { height = 36 })
+		Ui.toggleRow(visualCard, "ufHitboxOutline", 10, 164, 310, "Outline boxes", "Full edge around each box", { height = 36 })
+		Ui.sliderRow(visualCard, "ufHitboxScale", 10, 204, 310, "Box size", "Scales the visual boxes only", nil, { height = 46, controlWidth = 112 })
+		Ui.sliderRow(visualCard, "ufHitboxFillTransparency", 10, 252, 310, "Fill transparency", "Higher values show more scene", nil, { height = 46, controlWidth = 112 })
+		Ui.sliderRow(visualCard, "ufHitboxOutlineWidth", 10, 300, 310, "Outline width", "Edge thickness in pixels", nil, { height = 46, controlWidth = 112 })
+		Theme.label(visualCard, "HitVisualFillLabel", "FILL COLOUR", 14, 356, 130, 12, 7, P.Muted, true)
+		Ui.bindSwatches(visualCard, "ufHitboxFillColor", 14, 372, { size = 16, gap = 4, maxCols = 6 })
+		Theme.label(visualCard, "HitVisualOutlineLabel", "OUTLINE COLOUR", 14, 414, 130, 12, 7, P.Muted, true)
+		Ui.bindSwatches(visualCard, "ufHitboxOutlineColor", 14, 430, { size = 16, gap = 4, maxCols = 6 })
+		Theme.wrapLabel(visualCard, "HitVisualNote", "Visual boxes are overlays only. Turn on Hitbox Expansion on the left for real part sizes.", 146, 372, 172, 80, 8, P.Faint, false)
+
+		-- Column 3: live preview and reset -------------------------------------------
+		local previewCard = card(frame, "HitboxPreviewCard", 674, 0, 330, 498, "Hitbox Preview", nil, "sliders")
+		Theme.button(previewCard, "Button_resetHitbox", 216, 8, 102, 26, "Reset Hitbox", "secondary", function()
 			if not Core.destroyed and Football then
 				Football.resetSection("hitbox")
 			end
-		end, { textSize = 8, radius = 8 })
-		local note = Theme.wrapLabel(colors, "HitboxResetNote", "Visual only. Collision, server hitboxes and other players are never modified.", 284, 82, 196, 28, 7, P.Faint, false)
-
-		local previewCard = card(frame, "HitboxPreviewCard", 510, 0, 494, 498, "Live Hitbox Preview", nil, "eye")
-		local stage, content = Ui.previewStage(previewCard, "HitboxPreview", 12, 46, 470, 372, {
-			title = "READ-ONLY VISUALISATION",
-			hint = "Preview reacts to every hitbox setting",
-			gridStep = 36,
+		end, { textSize = 8, radius = 7 })
+		local stage, content = Ui.previewStage(previewCard, "HitboxPreview", 10, 44, 310, 344, {
+			title = "COLLISION & BOX PREVIEW",
+			hint = "Gold boxes show Hitbox Expansion",
+			gridStep = 30,
 		})
-		Theme.frame(content, "FieldLineA", 235, 36, 2, 292, P.Line, 0, 0.65, 8)
-		Theme.frame(content, "FieldLineB", 58, 176, 356, 2, P.Line, 0, 0.7, 8)
-		Theme.frame(content, "FieldCircle", 176, 116, 120, 120, P.Black, 60, 1, 8)
+		Theme.frame(content, "FieldLineA", 154, 44, 2, 240, P.Line, 0, 0.65, 8)
+		Theme.frame(content, "FieldLineB", 40, 173, 230, 2, P.Line, 0, 0.7, 8)
+		Theme.frame(content, "FieldCircle", 107, 126, 96, 96, P.Black, 96, 1, 8)
 		Theme.stroke(content:FindFirstChild("FieldCircle"), P.Line, 0.65, 2)
-		makeFootball(content, "PreviewBall", 82, 80, 58, P.CobaltBright, -14)
-		Ui.figure(content, 266, 104, 176, { transparency = 0.08, color = Color3.fromRGB(224, 216, 240), accent = P.CobaltBright, zindex = 9, name = "PreviewPlayer" })
-		local ballBox = makePreviewBox(content, "PreviewBallHitbox", 78, 78, 66, 50)
-		local playerBox = makePreviewBox(content, "PreviewPlayerHitbox", 250, 94, 100, 194)
-		local ballTag = Theme.label(content, "PreviewBallTag", "FOOTBALL", 60, 56, 120, 14, 7, P.CobaltSoft, true, Theme.CENTER, 16)
-		local playerTag = Theme.label(content, "PreviewPlayerTag", "PLAYER", 210, 72, 180, 14, 7, P.CobaltSoft, true, Theme.CENTER, 16)
+		makeFootball(content, "PreviewBall", 58, 84, 46, P.CobaltBright, -14)
+		Ui.figure(content, 186, 90, 150, { transparency = 0.08, color = Color3.fromRGB(224, 216, 240), accent = P.CobaltBright, zindex = 9, name = "PreviewPlayer" })
+		local ballBox = makePreviewBox(content, "PreviewBallHitbox", 56, 79, 50, 38)
+		local playerBox = makePreviewBox(content, "PreviewPlayerHitbox", 184, 99, 72, 132)
+		local expandBallBox = makePreviewBox(content, "PreviewBallExpand", 56, 79, 50, 38)
+		local expandPlayerBox = makePreviewBox(content, "PreviewPlayerExpand", 184, 99, 72, 132)
+		local ballTag = Theme.label(content, "PreviewBallTag", "FOOTBALL", 21, 56, 120, 14, 7, P.CobaltSoft, true, Theme.CENTER, 16)
+		local playerTag = Theme.label(content, "PreviewPlayerTag", "PLAYER", 130, 76, 180, 14, 7, P.CobaltSoft, true, Theme.CENTER, 16)
 		refsHit.previewBall = ballBox
 		refsHit.previewPlayer = playerBox
-		refsHit.previewMode = Theme.label(previewCard, "HitboxPreviewMode", "", 14, 422, 466, 16, 8, P.CobaltSoft, true)
+		refsHit.previewExpandBall = expandBallBox
+		refsHit.previewExpandPlayer = expandPlayerBox
+		refsHit.previewMode = Theme.label(previewCard, "HitboxPreviewMode", "", 12, 396, 306, 16, 8, P.CobaltSoft, true)
 		refsHit.previewMode.TextTruncate = Enum.TextTruncate.AtEnd
-		refsHit.note = Theme.wrapLabel(previewCard, "HitboxLiveNote", "Live boxes appear while Show hitbox visualisation is on, in live matches and authorized sessions. Other players' hitboxes and collision systems are never changed.", 14, 440, 466, 30, 8, P.Faint, false)
+		refsHit.expandMode = Theme.label(previewCard, "HitboxExpandMode", "", 12, 418, 306, 16, 8, P.CobaltSoft, true)
+		refsHit.expandMode.TextTruncate = Enum.TextTruncate.AtEnd
+		refsHit.note = Theme.wrapLabel(previewCard, "HitboxLiveNote", "Visual boxes are overlays only. Hitbox Expansion changes local part sizes for the football and other players; nothing is sent to the server.", 12, 442, 306, 46, 8, P.Faint, false)
 		refsHit.previewTags = { ball = ballTag, player = playerTag }
 	end
 
@@ -21401,7 +21731,7 @@ do
 		refsPlayer.previewBox = previewBox
 		refsPlayer.previewName = previewName
 		refsPlayer.previewDist = previewDist
-		Theme.wrapLabel(info, "PlayerInfoNote", "Team labels use Roblox teams and game team attributes when available. No player properties, hitboxes or collision settings are changed.", 14, 442, 466, 34, 8, P.Faint, false)
+		Theme.wrapLabel(info, "PlayerInfoNote", "Team labels use Roblox teams and game team attributes when available. Tracking stays visual; use the Hitboxes tab to expand player hitboxes.", 14, 442, 466, 34, 8, P.Faint, false)
 	end
 
 	local function buildVisualsTab(frame, refs)
@@ -21528,7 +21858,29 @@ do
 				end
 			end
 			if st.hitbox then
-				st.hitbox.Text = not allowed and "Locked  |  training server needed" or (s.ufHitboxShow and ("Visualisation on  |  Football " .. (s.ufHitboxFootball and "on" or "off") .. "  |  Player " .. (s.ufHitboxPlayers and "on" or "off")) or "Hidden  |  Visual-only preview ready")
+				if not allowed then
+					st.hitbox.Text = "Locked  |  training server needed"
+				else
+					local bits = {}
+					if s.ufExpandEnabled == true then
+						local sizes = {}
+						if s.ufExpandBall == true then
+							table.insert(sizes, "Ball " .. tostring(math.floor((tonumber(s.ufExpandBallScale) or 160) + 0.5)) .. "%")
+						end
+						if s.ufExpandPlayers == true then
+							table.insert(sizes, "Players " .. tostring(math.floor((tonumber(s.ufExpandPlayerScale) or 140) + 0.5)) .. "%")
+						end
+						table.insert(bits, "Expansion on" .. (#sizes > 0 and ("  |  " .. table.concat(sizes, ", ")) or ""))
+					end
+					if s.ufHitboxShow == true then
+						table.insert(bits, "Visual boxes on")
+					end
+					if #bits == 0 then
+						st.hitbox.Text = "Off  |  Expansion and visual boxes ready"
+					else
+						st.hitbox.Text = table.concat(bits, "  |  ")
+					end
+				end
 			end
 			if st.visuals then
 				st.visuals.Text = not allowed and "Locked  |  training server needed" or ((s.ufEspVisible ~= false and s.ufEspEnabled) and string.format("ESP on  |  %d player targets in range", #Runtime.playerEntities) or "ESP off  |  Purple overlay profile ready")
@@ -21822,6 +22174,68 @@ do
 			h.previewTags.ball.Visible = ballVisible
 			h.previewTags.player.Visible = playerVisible
 			h.previewMode.Text = string.format("Preview  |  Football: %s  |  Player: %s  |  Size: %d%%  |  Outline: %d px", ballVisible and "on" or "off", playerVisible and "on" or "off", math.floor(scale * 100 + 0.5), tonumber(s.ufHitboxOutlineWidth) or 2)
+			-- Gold expansion preview boxes and the live expansion readout.
+			local expandOn = s.ufExpandEnabled == true
+			local ballPop = expandOn and s.ufExpandBall == true
+			local playerPop = expandOn and s.ufExpandPlayers == true
+			local ballPercent = math.floor((tonumber(s.ufExpandBallScale) or 160) + 0.5)
+			local playerPercent = math.floor((tonumber(s.ufExpandPlayerScale) or 140) + 0.5)
+			local ebx, eby, ebw, ebh = scaledRect(h.previewExpandBall, ballPercent / 100)
+			stylePreviewBox(h.previewExpandBall, ballPop, ebx, eby, ebw, ebh, P.Amber, 0.9, P.Amber, true, 2)
+			local epx, epy, epw, eph = scaledRect(h.previewExpandPlayer, playerPercent / 100)
+			stylePreviewBox(h.previewExpandPlayer, playerPop, epx, epy, epw, eph, P.Amber, 0.9, P.Amber, true, 2)
+			h.expandMode.Text = string.format("Expand  |  Ball: %s  |  Players: %s  |  %s", ballPop and (ballPercent .. "%") or "off", playerPop and (playerPercent .. "%") or "off", expandOn and "ON" or "off")
+			local cs = Football.getCheatState ~= nil and Football.getCheatState() or nil
+			local ex = cs ~= nil and cs.expand or nil
+			if not allowed then
+				h.expandBall.Text = "--"
+				h.expandPlayers.Text = "--"
+				h.expandParts.Text = "--"
+				h.expandStatus.Text = "Locked  |  start a live match or authorized session"
+				h.expandStatus.TextColor3 = P.Amber
+			elseif not expandOn then
+				h.expandBall.Text = "Off"
+				h.expandPlayers.Text = "Off"
+				h.expandParts.Text = "Off"
+				h.expandStatus.Text = "Expansion: off"
+				h.expandStatus.TextColor3 = P.Muted
+			else
+				local ballHeld = cs ~= nil and cs.ball ~= nil and (cs.ball.heldByLocal == true or cs.ball.heldBy ~= nil)
+				if not ballPop then
+					h.expandBall.Text = "Off"
+				elseif ex ~= nil and ex.ball == true then
+					h.expandBall.Text = string.format("Expanded  |  %d%%", ex.ballPercent or ballPercent)
+				elseif ballHeld then
+					h.expandBall.Text = "Held  |  normal size"
+				else
+					h.expandBall.Text = "Waiting for ball"
+				end
+				if not playerPop then
+					h.expandPlayers.Text = "Off"
+					h.expandParts.Text = "Off"
+				elseif ex ~= nil and (ex.players or 0) > 0 then
+					h.expandPlayers.Text = string.format("%d expanded  |  %d%%", ex.players, playerPercent)
+					h.expandParts.Text = string.format("%d parts", ex.parts or 0)
+				elseif ex ~= nil and (ex.models or 0) > 0 then
+					h.expandPlayers.Text = "No hitbox parts found"
+					h.expandParts.Text = "0 parts"
+				else
+					h.expandPlayers.Text = "No players in range"
+					h.expandParts.Text = "0 parts"
+				end
+				local pieces = {}
+				if ballPop then
+					table.insert(pieces, (ex ~= nil and ex.ball == true) and ("Ball " .. tostring(ex.ballPercent or ballPercent) .. "%") or "Ball waiting")
+				end
+				if playerPop then
+					table.insert(pieces, "Players " .. tostring(playerPercent) .. "%")
+				end
+				if #pieces == 0 then
+					table.insert(pieces, "No hitbox type selected")
+				end
+				h.expandStatus.Text = "Expansion: ON  |  " .. table.concat(pieces, "  |  ")
+				h.expandStatus.TextColor3 = P.CobaltSoft
+			end
 		elseif tab == "ball" and refs.ball ~= nil then
 			local b = refs.ball
 			local ball = Football.getBall()
