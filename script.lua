@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1200 lines)
+-- MODULE: 00_core.luau (1211 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.1.1",
+		Version = "3.1.2",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -1052,6 +1052,17 @@ V3.Core = (function()
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
 		{
+			version = "3.1.2",
+			date = "2026-12-28",
+			name = "Window Startup Fix",
+			summary = "Fixes the window build error and input event calls on real Roblox clients.",
+			fixes = {
+				"Tooltips now use input events that Frames support, so the sidebar and window build on real Roblox.",
+				"The minimised widget now restores on click with input events instead of a button-only event.",
+				"Text boxes now use the real Focused event, and the minimised widget ring animation now targets its stroke.",
+			},
+		},
+		{
 			version = "3.1.1",
 			date = "2026-12-28",
 			name = "Startup Reliability Fix",
@@ -1285,7 +1296,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 01_branding.luau (1617 lines)
+-- MODULE: 01_branding.luau (1621 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Branding and Interface Components
@@ -1887,7 +1898,13 @@ V3.Theme = (function()
 			end
 		end
 		target.MouseLeave:Connect(hide)
-		target.MouseButton1Down:Connect(hide)
+		-- InputBegan works on every GuiObject, including Frames. MouseButton1Down does not.
+		target.InputBegan:Connect(function(input)
+			local inputType = input.UserInputType
+			if inputType == Enum.UserInputType.MouseButton1 or inputType == Enum.UserInputType.Touch then
+				hide()
+			end
+		end)
 	end
 
 	-- Buttons ---------------------------------------------------------------------
@@ -2826,12 +2843,10 @@ V3.Theme = (function()
 			end
 		end
 		if onChanged then
-			pcall(function()
-				box.FocusGained:Connect(function()
-					if not Core.destroyed then
-						styleFocus(true)
-					end
-				end)
+			box.Focused:Connect(function()
+				if not Core.destroyed then
+					styleFocus(true)
+				end
 			end)
 			box.FocusLost:Connect(function(enterPressed)
 				if not Core.destroyed then
@@ -8559,7 +8574,7 @@ V3.Nav = (function()
 			end)
 		end
 		for _, child in ipairs(scrollFrame:GetChildren()) do
-			if not child:IsA("UIGradient") and not child:IsA("UIStroke") and not child:IsA("UIPadding") and not child:IsA("UIScrollBar") then
+			if not child:IsA("UIGradient") and not child:IsA("UIStroke") and not child:IsA("UIPadding") then
 				child:Destroy()
 			end
 		end
@@ -8953,7 +8968,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 11_shell.luau (1085 lines)
+-- MODULE: 11_shell.luau (1077 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Application Shell
@@ -9136,9 +9151,6 @@ V3.Shell = (function()
 
 		local wordmark = Theme.wordmark(center, 140, 184, 1.84, "LoadingWordmark")
 		wordmark.ZIndex = 9
-		if wordmark:IsA("Frame") then
-			wordmark.ZIndex = 9
-		end
 		Theme.label(center, "EditionLabel", "M I D N I G H T   E L I T E", 0, 264, 640, 16, 10, P.CobaltSoft, true, Theme.CENTER, 9)
 		Theme.label(center, "Tagline", "PLAY   \u{2022}   CUSTOMIZE   \u{2022}   DOMINATE", 0, 282, 640, 16, 8, P.Muted, true, Theme.CENTER, 9)
 
@@ -9619,8 +9631,7 @@ V3.Shell = (function()
 
 		-- Soft outer neon ring.
 		local halo = Theme.frame(mini, "MiniHalo", -2, -2, 232, 56, P.Black, 16, 1, 50)
-		Theme.stroke(halo, P.CobaltBright, 0.72, 2)
-		halo.Active = false
+		local haloStroke = Theme.stroke(halo, P.CobaltBright, 0.72, 2)
 		local topLine = Theme.frame(mini, "MiniTopLine", 14, 0, 200, 1, P.CobaltBright, 0, 0.35, 52)
 		Theme.transparencyGradient(topLine, {
 			NumberSequenceKeypoint.new(0, 1),
@@ -9671,34 +9682,30 @@ V3.Shell = (function()
 			if miniDrag.active then
 				local uiType = input.UserInputType
 				if uiType == Enum.UserInputType.MouseButton1 or uiType == Enum.UserInputType.Touch then
+					-- A press without a drag is a click. Frames have no Activated event.
+					local clicked = not miniDrag.moved
 					miniDrag.active = false
+					miniDrag.moved = false
+					if clicked and not Core.destroyed and not Shell.isLoading() then
+						if V3.Sound then
+							V3.Sound.play("window")
+						end
+						Shell.restore()
+					end
 				end
 			end
 		end))
 		mini.MouseEnter:Connect(function()
 			if not Core.destroyed then
-				Theme.animate(halo, 0.12, { Transparency = 0.45 })
+				Theme.animate(haloStroke, 0.12, { Transparency = 0.45 })
 				status.TextColor3 = P.Silver
 			end
 		end)
 		mini.MouseLeave:Connect(function()
 			if not Core.destroyed then
-				Theme.animate(halo, 0.14, { Transparency = 0.72 })
+				Theme.animate(haloStroke, 0.14, { Transparency = 0.72 })
 				status.TextColor3 = P.Subtext
 			end
-		end)
-		mini.Activated:Connect(function()
-			if Core.destroyed or Shell.isLoading() then
-				return
-			end
-			if miniDrag.moved then
-				miniDrag.moved = false
-				return
-			end
-			if V3.Sound then
-				V3.Sound.play("window")
-			end
-			Shell.restore()
 		end)
 		-- Keep the widget above the window if a display resize happens while hidden.
 		Shell.miniStatusDot = dot
