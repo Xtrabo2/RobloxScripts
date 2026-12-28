@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1211 lines)
+-- MODULE: 00_core.luau (1235 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.1.2",
+		Version = "3.2.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -108,6 +108,13 @@ V3.Core = (function()
 		RemoteName = "XTRAA_V3",
 		RemoteEventName = "XTRAA_V3Changed",
 		HitboxPartName = "XTRAA_TrainingHitbox",
+	}
+
+	-- Supported live games. Client-side helpers unlock without a training server
+	-- on these experiences, which cannot run the V3 server script.
+	Core.LiveGames = {
+		places = { ["2338325648"] = "Universe Football" },
+		universes = { ["184199275"] = "Universe Football" },
 	}
 
 	-- Layout of the fixed design canvas. The whole window is scaled with a UIScale
@@ -789,10 +796,8 @@ V3.Core = (function()
 		-- Universe Football: main
 		ufEnabled = false,
 		ufHudEnabled = false,
-		ufPracticeMode = false,
 		ufTrainingFeedback = true,
 		-- Universe Football: QB Tools
-		ufQbPassingPractice = false,
 		ufQbReceiverMode = "Nearest",
 		ufQbReceiverPick = "",
 		ufQbThrowTiming = false,
@@ -919,7 +924,7 @@ V3.Core = (function()
 		ufEspFootballColor = true, ufEspOutlineColor = true,
 	}
 
-	-- Every game key is gated by the authorized server session.
+	-- Every game key is gated by the active session: a live game or the training server.
 	Core.BoolKeys = {}
 	for key, value in pairs(Core.GAME_DEFAULTS) do
 		if type(value) == "boolean" then
@@ -1051,6 +1056,25 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.2.0",
+			date = "2026-12-28",
+			name = "Universe Football Live Game Update",
+			summary = "Universe Football tools now work in live NFL Universe Football matches, with no training server and no practice mode needed.",
+			features = {
+				"Live game mode: NFL Universe Football is detected by place ID or universe ID, and all client-side tools unlock there without the V3 server script.",
+				"QB Tools: target receiver selection now lists real players (teammates first), and target indicators highlight the selected or nearest receiver.",
+				"Throw timing trainer works in live matches without any practice toggle.",
+				"Football tracking, hitbox visualisation, player tracking and ESP work in live matches and still work in training places.",
+				"Team labels read Roblox teams and game team attributes when they exist.",
+				"Universe Football is listed in the Games library, and the game profile is named automatically.",
+			},
+			fixes = {
+				"Removed the Practice session and Passing practice mode switches. Tools follow the master Enable switch only.",
+				"Ball detection also finds ball models and deeper workspace objects, and ignores field and goal parts.",
+				"Crosshair, diagnostics and local movement tools now follow live game access too.",
+			},
+		},
 		{
 			version = "3.1.2",
 			date = "2026-12-28",
@@ -3564,7 +3588,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 05_settings.luau (839 lines)
+-- MODULE: 05_settings.luau (845 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Settings and Game Profiles
@@ -3591,6 +3615,7 @@ V3.Settings = (function()
 	local initialized = false
 
 	local SEED = {
+		{ id = "2338325648", name = "Universe Football", favorite = true },
 		{ id = "16732694052", name = "Fisch", favorite = true },
 		{ id = "2753915549", name = "Blox Fruits", favorite = false },
 		{ id = "920587237", name = "Adopt Me!", favorite = false },
@@ -4048,7 +4073,7 @@ V3.Settings = (function()
 		if coerced == nil then
 			return false
 		end
-		-- Turning on a protected tool needs an authorized server session.
+		-- Turning on a protected tool needs an allowed session (live game or training server).
 		if coerced == true and Core.BoolKeys[key] and V3.Auth and not V3.Auth.allowed() then
 			if V3.Auth.requireNotice then
 				V3.Auth.requireNotice()
@@ -4375,15 +4400,20 @@ V3.Settings = (function()
 	end
 
 	-- Current game profile: create it when missing and move it to the front of recents.
+	local liveGames = Core.LiveGames or {}
+	local liveName = liveGames.places and liveGames.places[Settings.currentGameId] or nil
 	local current = findProfile(Settings.currentGameId)
 	if not current then
-		local name = "Place " .. Settings.currentGameId
+		local name = liveName or ("Place " .. Settings.currentGameId)
 		if Settings.currentGameId == "local" then
 			name = "Local Test Place"
 		end
 		current = newProfile(Settings.currentGameId, name, { auto = Settings.currentGameId ~= "local" })
 		table.insert(Settings.library, 1, current)
 	else
+		if liveName ~= nil and current.auto == true and current.name ~= liveName then
+			current.name = liveName
+		end
 		for _, key in ipairs(Core.GAME_KEYS) do
 			if current.settings[key] == nil then
 				current.settings[key] = Core.GAME_DEFAULTS[key]
@@ -5425,13 +5455,15 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 08_training.luau (541 lines)
+-- MODULE: 08_training.luau (597 lines)
 -- ============================================================================
 do
--- XTRAA V3 / Authorized Training Bridge
--- The client only draws previews and asks the server. XTRAA_V3.server.luau in
--- ServerScriptService is the only code that changes hitboxes, and only for NPC
--- models in your own experience, private server or Studio play test.
+-- XTRAA V3 / Session Access and Authorized Training Bridge
+-- Client-side tools unlock in supported live games (NFL Universe Football)
+-- without a server. In other places the client only draws previews and asks
+-- XTRAA_V3.server.luau in ServerScriptService; that script is the only code
+-- that changes hitboxes, and only for NPC models in your own experience,
+-- private server or Studio play test.
 V3.Auth = (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -5439,6 +5471,8 @@ V3.Auth = (function()
 	local Auth = {
 		connected = false,
 		authorized = false,
+		live = false,
+		liveGame = nil,
 		checked = false,
 		reason = "Checking the authorized training server...",
 		note = "",
@@ -5466,6 +5500,23 @@ V3.Auth = (function()
 	local lastNoticeAt = -10
 	local lockedLoggedReason = nil
 
+	-- Live game detection: these experiences cannot run the V3 server script.
+	local function detectLiveGame()
+		local liveGames = Core.LiveGames or {}
+		local places = liveGames.places or {}
+		local universes = liveGames.universes or {}
+		local name = nil
+		pcall(function()
+			local placeId = game.PlaceId ~= nil and tostring(game.PlaceId) or ""
+			local gameId = game.GameId ~= nil and tostring(game.GameId) or ""
+			name = places[placeId] or universes[gameId]
+		end)
+		Auth.live = name ~= nil
+		Auth.liveGame = name
+		return Auth.live
+	end
+	detectLiveGame()
+
 	local function changed()
 		for _, fn in ipairs(listeners) do
 			pcall(fn)
@@ -5479,7 +5530,12 @@ V3.Auth = (function()
 	end
 
 	function Auth.allowed()
-		return not Core.destroyed and Auth.authorized == true
+		return not Core.destroyed and (Auth.authorized == true or Auth.live == true)
+	end
+
+	-- True when tools work through live game mode only (no training server).
+	function Auth.liveOnly()
+		return Auth.allowed() and Auth.authorized ~= true
 	end
 
 	local function storage()
@@ -5554,10 +5610,17 @@ V3.Auth = (function()
 		Auth.connected = connected == true
 		Auth.authorized = false
 		Auth.checked = true
-		Auth.reason = tostring(reason or "The authorized training server is not available.")
-		Auth.note = ""
 		Auth.npcs = {}
 		Auth.state.enabled = false
+		if Auth.live then
+			-- Live game mode stays usable without the training server.
+			Auth.reason = ""
+			Auth.note = tostring(Auth.liveGame or "Live game")
+			changed()
+			return was
+		end
+		Auth.reason = tostring(reason or "The authorized training server is not available.")
+		Auth.note = ""
 		noteLockedOnce()
 		changed()
 		return was
@@ -5652,11 +5715,16 @@ V3.Auth = (function()
 		if Core.destroyed then
 			return false
 		end
+		detectLiveGame()
 		wire()
 		if remote == nil then
 			resetLocked("The V3 server script is not running. Add XTRAA_V3.server.luau (Script) to ServerScriptService of your own experience.", false)
 			if manual and V3.Notifications then
-				V3.Notifications.push("warning", "Server not found", Auth.reason)
+				if Auth.live then
+					V3.Notifications.push("success", "Live game mode", "Client-side tools are ready in " .. tostring(Auth.liveGame or "this game") .. ". No training server is needed here.")
+				else
+					V3.Notifications.push("warning", "Server not found", Auth.reason)
+				end
 			end
 			return false
 		end
@@ -5757,6 +5825,13 @@ V3.Auth = (function()
 			return false
 		end
 		lastNoticeAt = now
+		if Auth.live and not Auth.authorized then
+			local liveReason = tostring(text or ("This action needs the training server in your own place. " .. tostring(Auth.liveGame or "Live games") .. " use client-side tools only."))
+			if V3.Notifications then
+				V3.Notifications.push("warning", "Training server action", liveReason, { sound = "error" })
+			end
+			return false
+		end
 		local reason = Auth.reason ~= "" and Auth.reason or "Add the V3 server script to ServerScriptService of your own experience, then press Check Server."
 		if V3.Notifications then
 			V3.Notifications.push("warning", "Training tools locked", tostring(text or reason), { sound = "error" })
@@ -5851,9 +5926,12 @@ V3.Auth = (function()
 	function Auth.applyLabel()
 		if Auth.authorized then
 			return Auth.note ~= "" and Auth.note or "Authorized"
+		elseif Auth.live then
+			return tostring(Auth.liveGame or "Live game")
 		end
 		return "Locked"
 	end
+
 
 	function Auth.start()
 		if started or Core.destroyed then
@@ -5932,7 +6010,8 @@ V3.Auth = (function()
 		local handle = { Root = card, Title = title, Detail = detail, Button = button, Badge = badge }
 
 		local function refresh()
-			local allowed = Auth.authorized
+			local allowed = Auth.allowed()
+			local liveOnly = allowed and not Auth.authorized
 			local color = allowed and P.Green or (Auth.checked and P.Amber or P.CobaltSoft)
 			bar.BackgroundColor3 = color
 			badge.BackgroundColor3 = Core.mix(color, P.Midnight, 0.78)
@@ -5940,7 +6019,14 @@ V3.Auth = (function()
 				badgeIcon:Destroy()
 			end
 			badgeIcon = Theme.icon(badge, allowed and "shield" or "lock", 5, 5, 14, color, "Icon_" .. (allowed and "shield" or "lock"))
-			if allowed then
+			if liveOnly then
+				title.Text = "Live game mode  \u{2022}  " .. tostring(Auth.liveGame or "Universe Football") .. "  \u{2022}  client tools active"
+				title.TextColor3 = P.Text
+				if detail then
+					detail.Text = "Client-side tools work without a training server here. Server NPC hitbox editing needs your own place."
+				end
+				handle.Button.Visible = false
+			elseif allowed then
 				local text = "Authorized training session  \u{2022}  " .. Auth.applyLabel() .. "  \u{2022}  v" .. tostring(Auth.serverVersion or Core.Info.Version)
 				if Auth.placeId and tonumber(Auth.placeId) then
 					text ..= "  \u{2022}  Place " .. tostring(Auth.placeId)
@@ -5972,15 +6058,15 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 09_runtime.luau (2356 lines)
+-- MODULE: 09_runtime.luau (2444 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Runtime
 -- Live metrics, player and NPC collection, visual overlays, NPC-only aim assist
 -- and training trigger, hit diagnostics, world overrides, local movement tools,
 -- camera watch, hitbox overlay and the performance overlay.
--- Every gameplay or visual feature is gated by V3.Auth (authorized own place,
--- private server or Studio play test).
+-- Every gameplay or visual feature is gated by V3.Auth (live game,
+-- authorized own place, private server or Studio play test).
 V3.Runtime = (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -6465,6 +6551,12 @@ V3.Runtime = (function()
 				end)
 			end
 			local pos = partPosition(root)
+			local teamName, teamColor = nil, nil
+			if other ~= nil and Runtime.teamInfo then
+				pcall(function()
+					teamName, teamColor = Runtime.teamInfo(other)
+				end)
+			end
 			table.insert(result, {
 				player = other,
 				name = other.Name,
@@ -6472,6 +6564,8 @@ V3.Runtime = (function()
 				userId = other.UserId,
 				isLocal = other == localPlayer,
 				team = other.Team,
+				teamName = teamName,
+				teamColor = teamColor,
 				character = okChar and character or nil,
 				humanoid = humanoid,
 				root = root,
@@ -6490,6 +6584,86 @@ V3.Runtime = (function()
 			return string.lower(a.displayName) < string.lower(b.displayName)
 		end)
 		return result
+	end
+
+	-- Team resolution: Roblox Team objects first, then common game team attributes.
+	-- Used for teammate-first receiver picks and team labels in live games.
+	local TEAM_ATTRIBUTES = { "Team", "TeamName", "TeamId", "NFLTeam", "TeamColor" }
+
+	local function readTeamAttributes(inst)
+		if inst == nil then
+			return nil, nil
+		end
+		local name, color = nil, nil
+		for _, key in ipairs(TEAM_ATTRIBUTES) do
+			local ok, value = pcall(function()
+				return inst:GetAttribute(key)
+			end)
+			if ok and value ~= nil then
+				if typeof(value) == "Color3" then
+					if color == nil then
+						color = value
+					end
+				else
+					local text = tostring(value)
+					if text ~= "" and text ~= "nil" and name == nil then
+						name = text
+					end
+				end
+			end
+		end
+		return name, color
+	end
+
+	function Runtime.teamInfo(player)
+		if player == nil then
+			return nil, nil
+		end
+		local okTeam, team = pcall(function()
+			return player.Team
+		end)
+		if okTeam and team ~= nil then
+			local name = nil
+			local color = nil
+			pcall(function()
+				name = team.Name
+			end)
+			if name ~= nil and tostring(name) ~= "" then
+				pcall(function()
+					local teamColor = team.TeamColor
+					color = teamColor and teamColor.Color or nil
+				end)
+				return tostring(name), typeof(color) == "Color3" and color or nil
+			end
+		end
+		local name, color = readTeamAttributes(player)
+		if name == nil then
+			local okChar, character = pcall(function()
+				return player.Character
+			end)
+			if okChar and character ~= nil then
+				local charName, charColor = readTeamAttributes(character)
+				name = charName
+				color = color or charColor
+			end
+		end
+		return name, color
+	end
+
+	-- Returns true, false, or nil when team data is not available.
+	function Runtime.sameTeam(a, b)
+		if a == nil or b == nil then
+			return nil
+		end
+		local nameA = Runtime.teamInfo(a)
+		if nameA == nil then
+			return nil
+		end
+		local nameB = Runtime.teamInfo(b)
+		if nameB == nil then
+			return nil
+		end
+		return string.lower(tostring(nameA)) == string.lower(tostring(nameB))
 	end
 
 	-- Pooled line drawing -----------------------------------------------------------
@@ -6868,7 +7042,7 @@ V3.Runtime = (function()
 
 	local function updateCrosshair(now)
 		local state = Settings.state
-		if not (Auth.authorized and state.crosshairEnabled) then
+		if not (Auth.allowed() and state.crosshairEnabled) then
 			for _, bar in ipairs(crosshair.bars) do
 				bar.Visible = false
 			end
@@ -7584,7 +7758,7 @@ V3.Runtime = (function()
 		local markerIndex = 0
 		local vp = viewportSize()
 		local cam = cameraObject()
-		if not (Auth.authorized and (state.diagShowRays or state.diagShowMarkers)) or not cam then
+		if not (Auth.allowed() and (state.diagShowRays or state.diagShowMarkers)) or not cam then
 			for _, item in ipairs(diagRayPool) do
 				item.line.Visible = false
 			end
@@ -7789,7 +7963,7 @@ V3.Runtime = (function()
 	local function updateMovement()
 		local state = Settings.state
 		local character = localPlayer.Character
-		if not Auth.authorized then
+		if not Auth.allowed() then
 			if movementCharacter or appliedWalk or appliedJump or next(noclipParts) ~= nil then
 				restoreMovement()
 			end
@@ -9052,7 +9226,7 @@ V3.Shell = (function()
 		{ at = 0.0, text = "Initializing secure session" },
 		{ at = 0.2, text = "Loading interface modules" },
 		{ at = 0.4, text = "Preparing game profiles" },
-		{ at = 0.62, text = "Linking authorized training tools" },
+		{ at = 0.62, text = "Linking live game tools" },
 		{ at = 0.84, text = "Finalizing dashboard" },
 	}
 	local LOADING_BAR_WIDTH = 480
@@ -9446,7 +9620,7 @@ V3.Shell = (function()
 			return
 		end
 		if Auth.allowed() then
-			headerOnlineLabel.Text = "Online \u{2022} Training"
+			headerOnlineLabel.Text = Auth.authorized and "Online \u{2022} Training" or "Online \u{2022} Live"
 			headerOnlineLabel.TextColor3 = P.Green
 		else
 			headerOnlineLabel.Text = "Online \u{2022} Locked"
@@ -9548,7 +9722,7 @@ V3.Shell = (function()
 			Shell.restore()
 			Nav.select("settings")
 		end)
-		Theme.attachTooltip(onlineButton, "Connection and training server status. Open Settings.", true)
+		Theme.attachTooltip(onlineButton, "Connection and session status. Open Settings.", true)
 
 		local minimizeButton = makeWindowButton(header, "Button_minimize", 1162, "minimize", "Minimize to the floating widget", function()
 			Shell.minimize()
@@ -9739,7 +9913,7 @@ V3.Shell = (function()
 			return
 		end
 		if Auth.allowed() then
-			footerLabel.Text = "Ready  \u{2022}  Version " .. Core.Info.Version .. "  \u{2022}  " .. Settings.currentGameLabel() .. "  \u{2022}  Training server authorized"
+			footerLabel.Text = "Ready  \u{2022}  Version " .. Core.Info.Version .. "  \u{2022}  " .. Settings.currentGameLabel() .. "  \u{2022}  " .. (Auth.authorized and "Training server authorized" or "Live game mode")
 		else
 			footerLabel.Text = "Ready  \u{2022}  Version " .. Core.Info.Version .. "  \u{2022}  " .. Settings.currentGameLabel() .. "  \u{2022}  Training tools locked"
 		end
@@ -10838,14 +11012,16 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 14_football.luau (1219 lines)
+-- MODULE: 14_football.luau (1323 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Universe Football Runtime
--- Client-side practice, ball tracking, read-only hitbox visualisation, player
--- and football ESP overlays, QB timing trainer and on-screen practice HUD.
--- Every live helper is read-only and gated by V3.Auth. No collision, hitbox or
--- character properties are changed, and other players are never modified.
+-- Client-side live helpers: receiver targets, throw timing trainer, ball
+-- tracking, read-only hitbox visualisation, player and football ESP overlays
+-- and an on-screen live HUD. Works in live NFL Universe Football matches and in
+-- authorized training places. Every helper is read-only and gated by V3.Auth.
+-- No collision, hitbox or character properties are changed, and other players
+-- are never modified.
 V3.Football = (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -10869,9 +11045,13 @@ V3.Football = (function()
 	local receiverCounter = 0
 	local selectedReceiverValue = "auto"
 	local receiverByValue = {}
-	local receiverOptions = { { value = "auto", label = "Nearest NPC (auto)" } }
+	local receiverOptions = { { value = "auto", label = "Nearest player (auto)" } }
 	local receiverActive = nil
+	local receiverSource = "players"
+	local receiverCount = 0
+	local receiverTeamKnown = false
 	local ballPart = nil
+	local ballLabel = nil
 	local ballState = { found = false, name = "Football", distance = 0, speed = 0 }
 	local practice = {
 		phase = 0,
@@ -10883,7 +11063,7 @@ V3.Football = (function()
 		bestStreak = 0,
 		lastGrade = "Ready",
 		lastOffsetMs = 0,
-		feedback = "Turn on Passing practice and Throw timing trainer.",
+		feedback = "Turn on Throw timing trainer, then press Space in the green window.",
 	}
 
 	local function clamp(value, lo, hi)
@@ -11070,7 +11250,7 @@ V3.Football = (function()
 	targetLine.AnchorPoint = Vector2.new(0, 0.5)
 	targetLine.Visible = false
 
-	-- Practice HUD (shown while the main window is closed or behind it). ---------------
+	-- Live HUD (shown while the main window is closed or behind it). -------------------
 	local hud = Theme.panel(hudLayer, "UF_HUD", 12, 12, 272, 104, {
 		radius = 12,
 		top = P.PanelTop,
@@ -11081,7 +11261,7 @@ V3.Football = (function()
 	})
 	hud.Visible = false
 	Theme.frame(hud, "HudDot", 12, 12, 7, 7, P.CobaltBright, 3.5, 0, 19)
-	Theme.label(hud, "HudTitle", "UNIVERSE FOOTBALL  \u{2022}  PRACTICE HUD", 25, 7, 236, 16, 8, P.Text, true, Theme.LEFT, 19)
+	Theme.label(hud, "HudTitle", "UNIVERSE FOOTBALL  \u{2022}  LIVE HUD", 25, 7, 236, 16, 8, P.Text, true, Theme.LEFT, 19)
 	local hudPractice = Theme.label(hud, "HudPractice", "", 12, 28, 250, 14, 8, P.CobaltSoft, false, Theme.LEFT, 19)
 	local hudQb = Theme.label(hud, "HudQb", "", 12, 45, 250, 14, 8, P.Subtext, false, Theme.LEFT, 19)
 	local hudBall = Theme.label(hud, "HudBall", "", 12, 62, 250, 14, 8, P.Subtext, false, Theme.LEFT, 19)
@@ -11260,13 +11440,24 @@ V3.Football = (function()
 	end
 
 	-- Football detection (read-only). --------------------------------------------------
+	local BALL_EXCLUDE = {
+		"field", "goal", "stadium", "arena", "turf", "spawn", "indicator", "marker", "button",
+		"gui", "spot", "zone", "text", "sign", "line", "camera", "light", "seat", "bench",
+		"helmet", "pad", "jersey", "owner", "trail",
+	}
+
 	local function isBallName(lower)
-		if lower == "football" or lower == "ball" or lower == "soccerball" or lower == "pigskin" or lower == "rugbyball" then
+		if lower == "ball" or lower == "football" or lower == "soccerball" or lower == "pigskin" or lower == "rugbyball" then
 			return true
 		end
-		if string.find(lower, "football", 1, true) then
-			if string.find(lower, "field", 1, true) or string.find(lower, "goal", 1, true) or string.find(lower, "stadium", 1, true) then
-				return false
+		if #lower > 32 then
+			return false
+		end
+		if string.find(lower, "football", 1, true) or string.find(lower, "ball", 1, true) then
+			for _, word in ipairs(BALL_EXCLUDE) do
+				if string.find(lower, word, 1, true) then
+					return false
+				end
 			end
 			return true
 		end
@@ -11279,17 +11470,18 @@ V3.Football = (function()
 		local queue = { { Workspace, 0 } }
 		local head = 1
 		local visited = 0
-		local best, bestDistance = nil, math.huge
+		local best, bestDistance, bestLabel = nil, math.huge, nil
 		if ballPart ~= nil and (ballPart.Parent == nil or not isDescendantOf(ballPart, Workspace)) then
 			ballPart = nil
+			ballLabel = nil
 		end
 		if ballPart ~= nil then
 			local pos = partPosition(ballPart)
 			if pos then
-				best, bestDistance = ballPart, refPos and distanceBetween(refPos, pos) or 0
+				best, bestDistance, bestLabel = ballPart, refPos and distanceBetween(refPos, pos) or 0, ballLabel
 			end
 		end
-		while head <= #queue and visited < 2000 do
+		while head <= #queue and visited < 3000 do
 			local item = queue[head]
 			head += 1
 			local node, depth = item[1], item[2]
@@ -11305,23 +11497,55 @@ V3.Football = (function()
 					if okName and type(name) == "string" then
 						local lower = string.lower(name)
 						if isBallName(lower) then
+							local candidate = nil
 							local okPart, isPart = pcall(function()
 								return child:IsA("BasePart")
 							end)
-							if okPart and isPart and not insideCharacter(child) then
-								local pos = partPosition(child)
-								if pos then
-									local d = refPos and distanceBetween(refPos, pos) or 0
-									if d < bestDistance then
-										best, bestDistance = child, d
+							if okPart and isPart then
+								-- Parts inside characters count too: the ball is often held or parented to a player.
+								candidate = child
+							else
+								-- Some games wrap the ball in a Model.
+								local okModel, isModel = pcall(function()
+									return child:IsA("Model")
+								end)
+								if okModel and isModel and not insideCharacter(child) then
+									local okGet, primary = pcall(function()
+										return child.PrimaryPart
+									end)
+									if okGet and primary ~= nil then
+										local okPrimary, isPrimary = pcall(function()
+											return primary:IsA("BasePart")
+										end)
+										if okPrimary and isPrimary then
+											candidate = primary
+										end
+									end
+									if candidate == nil then
+										local okFind, inner = pcall(function()
+											return child:FindFirstChildWhichIsA("BasePart", true)
+										end)
+										if okFind and inner ~= nil then
+											candidate = inner
+										end
 									end
 								end
 							end
-						elseif depth < 3 then
+							if candidate ~= nil then
+								local pos = partPosition(candidate)
+								if pos then
+									local d = refPos and distanceBetween(refPos, pos) or 0
+									if d < bestDistance then
+										best, bestDistance, bestLabel = candidate, d, name
+									end
+								end
+							end
+						elseif depth < 4 then
 							local okContainer, isContainer = pcall(function()
 								return child:IsA("Model") or child:IsA("Folder")
 							end)
-							if okContainer and isContainer and not insideCharacter(child) then
+							-- Top-level character models are scanned one level deep so a held ball is found.
+							if okContainer and isContainer and (depth == 0 or not insideCharacter(child)) then
 								table.insert(queue, { child, depth + 1 })
 							end
 						end
@@ -11330,6 +11554,7 @@ V3.Football = (function()
 			end
 		end
 		ballPart = best
+		ballLabel = best ~= nil and bestLabel or nil
 	end
 
 	local function readBall()
@@ -11346,7 +11571,7 @@ V3.Football = (function()
 		end
 		local refPos = localRootPosition()
 		ballState.found = true
-		ballState.name = tostring(ballPart.Name or "Football")
+		ballState.name = tostring(ballLabel or ballPart.Name or "Football")
 		ballState.distance = refPos and distanceBetween(refPos, pos) or 0
 		local okVel, velocity = pcall(function()
 			return ballPart.AssemblyLinearVelocity
@@ -11366,7 +11591,8 @@ V3.Football = (function()
 		return pos
 	end
 
-	-- Receiver selection. --------------------------------------------------------------
+	-- Receiver selection: real players first (teammates when team data exists),
+	-- with an NPC fallback for training places. -----------------------------------------
 	local function refreshReceivers(now)
 		if now - lastReceiverRefresh < 0.25 then
 			return
@@ -11378,26 +11604,86 @@ V3.Football = (function()
 		end
 		local s = Settings.state
 		local maxRange = tonumber(s.ufQbPracticeDistance) or 30
-		local options = { { value = "auto", label = "Nearest NPC (auto)" } }
 		local map = {}
 		local candidates = {}
-		for _, entity in ipairs(Runtime.npcEntities) do
+		local options = {}
+		local function addEntity(entity)
+			if #candidates >= 8 then
+				return
+			end
+			local value = previous[entity.key]
+			if value == nil then
+				receiverCounter += 1
+				value = "recv:" .. tostring(receiverCounter)
+			end
+			map[value] = entity.key
+			table.insert(candidates, entity)
+			table.insert(options, { value = value, label = tostring(entity.displayName or entity.name or "Player") })
+		end
+
+		local myTeam = nil
+		if Runtime.teamInfo then
+			myTeam = Runtime.teamInfo(localPlayer)
+		end
+		receiverTeamKnown = myTeam ~= nil
+		local playerPool = {}
+		if myTeam ~= nil and Runtime.sameTeam then
+			-- Teammates only: a pass target must be on the same team.
+			for _, entity in ipairs(Runtime.playerEntities) do
+				if entity.player ~= nil and Runtime.sameTeam(localPlayer, entity.player) == true then
+					table.insert(playerPool, entity)
+				end
+			end
+		else
+			playerPool = Runtime.playerEntities
+		end
+		local sorted = {}
+		for _, entity in ipairs(playerPool) do
+			table.insert(sorted, entity)
+		end
+		table.sort(sorted, function(a, b)
+			return (a.distance or math.huge) < (b.distance or math.huge)
+		end)
+		for _, entity in ipairs(sorted) do
 			if #candidates >= 8 then
 				break
 			end
 			if (entity.distance or math.huge) <= maxRange then
-				local value = previous[entity.key]
-				if value == nil then
-					receiverCounter += 1
-					value = "recv:" .. tostring(receiverCounter)
-				end
-				map[value] = entity.key
-				table.insert(candidates, entity)
-				table.insert(options, { value = value, label = tostring(entity.displayName or entity.name or "NPC") })
+				addEntity(entity)
 			end
 		end
+		receiverSource = "players"
+		if #candidates == 0 then
+			-- Training places only: fall back to NPC models that are actually in range.
+			local npcs = {}
+			for _, entity in ipairs(Runtime.npcEntities) do
+				if (entity.distance or math.huge) <= maxRange then
+					table.insert(npcs, entity)
+				end
+			end
+			table.sort(npcs, function(a, b)
+				return (a.distance or math.huge) < (b.distance or math.huge)
+			end)
+			for _, entity in ipairs(npcs) do
+				if #candidates >= 8 then
+					break
+				end
+				addEntity(entity)
+			end
+			if #candidates > 0 then
+				receiverSource = "npcs"
+			end
+		end
+		local autoLabel = "Nearest player (auto)"
+		if receiverSource == "npcs" then
+			autoLabel = "Nearest NPC (auto)"
+		elseif myTeam ~= nil then
+			autoLabel = "Nearest teammate (auto)"
+		end
+		table.insert(options, 1, { value = "auto", label = autoLabel })
 		receiverByValue = map
 		receiverOptions = options
+		receiverCount = #candidates
 		local savedPick = tostring(s.ufQbReceiverPick or "")
 		if selectedReceiverValue == "auto" and savedPick ~= "" and map[savedPick] ~= nil then
 			selectedReceiverValue = savedPick
@@ -11429,8 +11715,9 @@ V3.Football = (function()
 		local active = nil
 		if receiverActive then
 			active = {
-				name = tostring(receiverActive.displayName or receiverActive.name or "NPC"),
+				name = tostring(receiverActive.displayName or receiverActive.name or "Player"),
 				distance = tonumber(receiverActive.distance) or 0,
+				isNpc = receiverActive.isNpc == true,
 			}
 		end
 		local options = {}
@@ -11442,6 +11729,9 @@ V3.Football = (function()
 			mode = tostring(Settings.state.ufQbReceiverMode or "Nearest"),
 			active = active,
 			options = options,
+			count = receiverCount,
+			source = receiverSource or "players",
+			teamKnown = receiverTeamKnown == true,
 		}
 	end
 
@@ -11458,12 +11748,12 @@ V3.Football = (function()
 	end
 
 	-- QB timing trainer. ---------------------------------------------------------------
-	local function qbPracticeActive(s)
-		return s.ufEnabled == true and (s.ufPracticeMode == true or s.ufQbPassingPractice == true)
+	local function toolsOn(s)
+		return s.ufEnabled == true
 	end
 
 	local function timingActive(s)
-		return Auth.allowed() and qbPracticeActive(s) and s.ufQbThrowTiming == true
+		return Auth.allowed() and toolsOn(s) and s.ufQbThrowTiming == true
 	end
 
 	local function timingPosition()
@@ -11500,7 +11790,7 @@ V3.Football = (function()
 			lastGrade = practice.lastGrade,
 			lastOffsetMs = practice.lastOffsetMs,
 			feedback = practice.feedback,
-			active = qbPracticeActive(s),
+			active = toolsOn(s),
 			timingActive = timingActive(s),
 		}
 	end
@@ -11533,10 +11823,6 @@ V3.Football = (function()
 		if s.ufQbThrowTiming ~= true then
 			practice.feedback = "Turn on Throw timing trainer first."
 			return false, "timing"
-		end
-		if not qbPracticeActive(s) then
-			practice.feedback = "Turn on Practice session or Passing practice mode first."
-			return false, "practice"
 		end
 		local info = Football.getTimingInfo()
 		local distance = math.abs(info.position - 0.5)
@@ -11578,14 +11864,14 @@ V3.Football = (function()
 
 	-- Section reset (only Universe Football keys). -------------------------------------
 	local RESET_GROUPS = {
-		qb = { "ufQbPassingPractice", "ufQbReceiverMode", "ufQbReceiverPick", "ufQbThrowTiming", "ufQbTargetIndicators", "ufQbPracticeDistance", "ufQbTimingSpeed", "ufQbTimingWindow" },
+		qb = { "ufQbReceiverMode", "ufQbReceiverPick", "ufQbThrowTiming", "ufQbTargetIndicators", "ufQbPracticeDistance", "ufQbTimingSpeed", "ufQbTimingWindow" },
 		hitbox = { "ufHitboxShow", "ufHitboxFootball", "ufHitboxPlayers", "ufHitboxOutline", "ufHitboxScale", "ufHitboxFillTransparency", "ufHitboxOutlineWidth", "ufHitboxFillColor", "ufHitboxOutlineColor" },
 		ball = { "ufBallTracking", "ufBallInfo", "ufBallDistance", "ufBallIndicators", "ufBallMaxDistance", "ufBallScale", "ufBallColor", "ufBallOutlineColor" },
 		player = { "ufPlayerInfo", "ufPlayerTrack", "ufPlayerIndicators", "ufPlayerNames", "ufPlayerDistance", "ufPlayerOutlines", "ufPlayerMaxDistance", "ufPlayerColor", "ufPlayerOutlineWidth" },
 		visuals = { "ufEspVisible", "ufEspEnabled", "ufEspPlayers", "ufEspFootball", "ufEspTeam", "ufEspNames", "ufEspDistance", "ufEspBoxes", "ufEspTracers", "ufEspBoxStyle", "ufEspColor", "ufEspFootballColor", "ufEspOutlineColor", "ufEspThickness", "ufEspMaxDistance" },
 	}
 	local ALL_RESET = {
-		"ufEnabled", "ufHudEnabled", "ufPracticeMode", "ufTrainingFeedback",
+		"ufEnabled", "ufHudEnabled", "ufTrainingFeedback",
 	}
 
 	function Football.resetSection(section)
@@ -11662,16 +11948,14 @@ V3.Football = (function()
 						end
 						local teamName, teamColor = nil, P.CobaltSoft
 						if showTeam and entity.player then
-							local okTeam, team = pcall(function()
-								return entity.player.Team
-							end)
-							if okTeam and team then
-								teamName = tostring(team.Name or "Team")
-								local okColor, tc = pcall(function()
-									return team.TeamColor.Color
-								end)
-								if okColor and typeof(tc) == "Color3" then
-									teamColor = Core.mix(tc, P.SoftWhite, 0.35)
+							local name, color = nil, nil
+							if Runtime.teamInfo then
+								name, color = Runtime.teamInfo(entity.player)
+							end
+							if name ~= nil then
+								teamName = tostring(name)
+								if typeof(color) == "Color3" then
+									teamColor = Core.mix(color, P.SoftWhite, 0.35)
 								end
 							end
 						end
@@ -11844,16 +12128,15 @@ V3.Football = (function()
 			ballTracer.Visible = false
 		end
 
-		local qbPractice = qbPracticeActive(s)
 		local receiver = receiverActive
-		if qbPractice and s.ufQbTargetIndicators == true and receiver ~= nil then
+		if Auth.allowed() and s.ufQbTargetIndicators == true and receiver ~= nil then
 			local pos = receiver.position or partPosition(receiver.root)
 			local rect = pos and boxRect(pos, 3.0, 0.6, nil) or nil
 			if rect then
 				local x, y, w, h = rect[1], rect[2], rect[3], rect[4]
 				targetBox.Visible = true
 				layoutOutline({ box = targetBox, fill = targetBox:FindFirstChild("Fill"), edges = targetEdges, corners = targetCorners, stroke = targetStroke }, x, y, w, h, P.CobaltBright, P.CobaltBright, 2, "Corners", false)
-				setText(targetLabel, string.format("PRACTICE TARGET  \u{2022}  %s  \u{2022}  %d st", tostring(receiver.displayName or receiver.name or "Receiver"), math.floor((receiver.distance or 0) + 0.5)))
+				setText(targetLabel, string.format("TARGET  \u{2022}  %s  \u{2022}  %d st", tostring(receiver.displayName or receiver.name or "Receiver"), math.floor((receiver.distance or 0) + 0.5)))
 				targetLabel.Position = UDim2.fromOffset(math.floor(x + w * 0.5 - 110), math.floor(y - 18))
 				targetLabel.TextColor3 = P.CobaltSoft
 				targetLabel.Visible = true
@@ -11901,14 +12184,14 @@ V3.Football = (function()
 		end
 		hud.Visible = true
 		local receiver = receiverActive
-		setText(hudPractice, "Practice: " .. (qbPracticeActive(s) and "ON" or "OFF") .. "  \u{2022}  Target: " .. (receiver and tostring(receiver.displayName or receiver.name) or "none"))
+		setText(hudPractice, "Tools: " .. (toolsOn(s) and "ON" or "OFF") .. "  \u{2022}  Target: " .. (receiver and tostring(receiver.displayName or receiver.name) or "none"))
 		setText(hudQb, string.format("QB accuracy: %d%%  \u{2022}  %d/%d  \u{2022}  Best streak %d", math.floor(practice.attempts > 0 and (practice.accurate / practice.attempts * 100 + 0.5) or 0), practice.accurate, practice.attempts, practice.bestStreak))
 		if s.ufBallInfo ~= false then
 			hudBall.Visible = true
 			if ballState.found then
 				setText(hudBall, string.format("Ball: %d st  \u{2022}  %d st/s", math.floor((ballState.distance or 0) + 0.5), math.floor((ballState.speed or 0) + 0.5)))
 			else
-				setText(hudBall, "Ball: not detected in permitted session")
+				setText(hudBall, "Ball: not detected")
 			end
 		else
 			hudBall.Visible = false
@@ -11935,11 +12218,6 @@ V3.Football = (function()
 		local s = Settings.state
 		if not Auth.allowed() or s.ufEnabled ~= true then
 			clearVisuals()
-			if s.ufHudEnabled ~= true or not Auth.allowed() then
-				if hud.Visible then
-					hud.Visible = false
-				end
-			end
 			return
 		end
 		local vp = viewportSize()
@@ -12034,7 +12312,7 @@ V3.Football = (function()
 		if key == "ufBallTracking" or key == "ufBallInfo" or key == "ufEspFootball" or key == "ufHitboxFootball" or key == "ufBallIndicators" then
 			lastBallScan = -10
 		end
-		if key == "ufQbReceiverMode" or key == "ufQbReceiverPick" or key == "ufQbPracticeDistance" or key == "ufQbPassingPractice" or key == "ufQbTargetIndicators" then
+		if key == "ufQbReceiverMode" or key == "ufQbReceiverPick" or key == "ufQbPracticeDistance" or key == "ufQbTargetIndicators" then
 			lastReceiverRefresh = -10
 		end
 	end)
@@ -12571,7 +12849,7 @@ do
 				local pid = tostring(Settings.currentGameId)
 				refs.placeValue.Text = pid == "local" and "Local profile" or ("Place " .. pid)
 				if Auth.allowed() then
-					refs.statusDetail.Text = "Training server authorized \u{2022} " .. Auth.applyLabel()
+					refs.statusDetail.Text = Auth.authorized and ("Training server authorized \u{2022} " .. Auth.applyLabel()) or ("Live game mode \u{2022} " .. Auth.applyLabel())
 					refs.statusDetail.TextColor3 = P.Green
 				elseif Auth.checked then
 					refs.statusDetail.Text = "Training tools locked \u{2022} interface ready"
@@ -12713,7 +12991,7 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.3, 1.2)
 		Theme.icon(badge, "football", 9, 9, 22, P.CobaltSoft, "Icon_football")
 		Theme.label(entry, "Title", "Universe Football", 62, 11, 300, 20, 13, P.SoftWhite, true, Theme.LEFT, 4)
-		local sub = Theme.label(entry, "Sub", "Dedicated dashboard  \u{2022}  6 practice tabs  \u{2022}  Purple edition", 62, 32, 360, 16, 8, P.Subtext, false, Theme.LEFT, 4)
+		local sub = Theme.label(entry, "Sub", "Live game dashboard  \u{2022}  6 tabs  \u{2022}  Purple edition", 62, 32, 360, 16, 8, P.Subtext, false, Theme.LEFT, 4)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		local pill, pillText = Theme.pill(entry, "OpenPill", 452, 22, 100, 28, "OPEN  \u{2192}", P.SoftWhite, {
 			background = P.Cobalt, backgroundTransparency = 0, strokeColor = P.CobaltSoft, strokeTransparency = 0.2, textSize = 8,
@@ -13323,7 +13601,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 22_page_combat.luau (809 lines)
+-- MODULE: 22_page_combat.luau (815 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Combat & Training
@@ -13467,7 +13745,7 @@ do
 		-- Behaviour card.
 		local behaviour = Ui.card(parent, "AimBehaviour", 532, 50, 472, 244, "Aim Behaviour", { icon = "settings", iconColor = P.CobaltSoft })
 		local rowX, rowW = 12, 448
-		Ui.toggleRow(behaviour, "aimEnabled", rowX, 46, rowW, "Enable NPC Aim Assist", "Protected: needs an authorized training session", { height = 45 })
+		Ui.toggleRow(behaviour, "aimEnabled", rowX, 46, rowW, "Enable NPC Aim Assist", "Protected: needs live game or training server", { height = 45 })
 		Ui.choiceRow(behaviour, "aimKey", rowX, 46 + 49, rowW, "Activation key", "Hold the key, or use Toggle mode", { height = 45, controlWidth = 200 })
 		Ui.choiceRow(behaviour, "aimPart", rowX, 46 + 98, rowW, "Aim point", "Where the camera looks on the NPC", { height = 45, controlWidth = 150 })
 		Ui.choiceRow(behaviour, "aimPriority", rowX, 46 + 147, rowW, "Target priority", "Closest to crosshair or nearest distance", { height = 45, controlWidth = 200 })
@@ -13515,7 +13793,7 @@ do
 		subHeader(parent, "NPC Training Trigger", "Asks your equipped tool to activate when an NPC stays inside the trigger area.", "target", P.CobaltSoft)
 		local setup = Ui.card(parent, "TriggerSetup", 0, 50, 476, 244, "Trigger Setup", { icon = "settings", iconColor = P.CobaltSoft })
 		local rowX, rowW = 12, 452
-		Ui.toggleRow(setup, "triggerEnabled", rowX, 46, rowW, "Enable NPC Training Trigger", "Protected: needs an authorized training session", { height = 45 })
+		Ui.toggleRow(setup, "triggerEnabled", rowX, 46, rowW, "Enable NPC Training Trigger", "Protected: needs live game or training server", { height = 45 })
 		Ui.choiceRow(setup, "triggerKey", rowX, 46 + 49, rowW, "Trigger key", "Hold the key; Always On needs no key", { height = 45, controlWidth = 240 })
 		Ui.toggleRow(setup, "triggerLos", rowX, 46 + 98, rowW, "Line of sight check", "Skip targets hidden behind walls", { height = 45 })
 		Ui.toggleRow(setup, "hitMarkersEnabled", rowX, 46 + 147, rowW, "Hit marker flash", "Show a short marker when a triggered shot registers", { height = 45 })
@@ -13680,9 +13958,15 @@ do
 				local lockBadge = Theme.frame(lockBox, "LockBadge", 16, 32, 34, 34, P.Panel, 10, 0, 5)
 				Theme.stroke(lockBadge, P.Amber, 0.5, 1)
 				Theme.icon(lockBadge, "lock", 9, 9, 16, P.Amber, "Icon_lock")
-				Theme.label(lockBox, "Title", "Training NPC list is locked", 62, 24, 560, 18, 11, P.Text, true)
-				local detailText = Auth.checked and ("Add XTRAA_V3.server.luau as a Script in ServerScriptService, then press Check Server above. " .. tostring(Auth.reason))
-					or "Checking the authorized training server..."
+				Theme.label(lockBox, "Title", Auth.live and "Server NPC hitboxes need your own place" or "Training NPC list is locked", 62, 24, 620, 18, 11, P.Text, true)
+				local detailText
+				if Auth.checked and Auth.live then
+					detailText = "NFL Universe Football cannot run the V3 server script, so NPC hitbox editing stays off here. Client-side tools on the other pages work without a server."
+				elseif Auth.checked then
+					detailText = "Add XTRAA_V3.server.luau as a Script in ServerScriptService, then press Check Server above. " .. tostring(Auth.reason)
+				else
+					detailText = "Checking the authorized training server..."
+				end
 				local detail = Theme.label(lockBox, "Detail", detailText, 62, 44, 880, 30, 8.5, P.Subtext, false)
 				detail.TextWrapped = true
 				return
@@ -14172,10 +14456,10 @@ do
 
 	-- 1. Debug Highlighting (controls left, highlight preview right)
 	local function buildHighlight(parent, refs)
-		Ui.subHeader(parent, "Debug Highlighting", "Add a clean fill, outline and optional glow to tracked NPCs or players in authorized sessions.", "visuals", P.CobaltSoft)
+		Ui.subHeader(parent, "Debug Highlighting", "Add a clean fill, outline and optional glow to tracked NPCs or players in live games and authorized sessions.", "visuals", P.CobaltSoft)
 		local controls = Ui.card(parent, "HighlightSettings", 0, 50, 408, 506, "Highlight Settings", { icon = "settings", iconColor = P.CobaltSoft })
 		local rx, rw = 12, 384
-		Ui.toggleRow(controls, "highlightEnabled", rx, 46, rw, "Enable debug highlighting", "Protected: needs an authorized training session", { height = 46 })
+		Ui.toggleRow(controls, "highlightEnabled", rx, 46, rw, "Enable debug highlighting", "Protected: needs live game or training server", { height = 46 })
 		Ui.choiceRow(controls, "highlightTargets", rx, 100, rw, "Highlight targets", "Choose NPCs, players or both", { height = 46, controlWidth = 200 })
 		Ui.sliderRow(controls, "highlightTransparency", rx, 154, rw, "Fill transparency", "Higher values show more of the model", Ui.pct, { height = 46, controlWidth = 166 })
 		Ui.compactToggle(controls, "highlightOutline", rx, 208, 188, 40, "Outline", { textSize = 8 })
@@ -14237,7 +14521,7 @@ do
 		local bullets = {
 			"Fill and outline follow the selected colour and transparency.",
 			"The glow adds a soft secondary ring around highlighted models.",
-			"Live highlighting only runs while the training server is authorized.",
+			"Live highlighting runs in live games and authorized sessions.",
 		}
 		for index, text in ipairs(bullets) do
 			local y = 52 + (index - 1) * 30
@@ -14294,7 +14578,7 @@ do
 		})
 		local controls = Ui.card(parent, "OutlineSettings", 0, 312, 492, 244, "Outline Settings", { icon = "settings", iconColor = P.CobaltSoft })
 		local rx, rw = 12, 468
-		Ui.toggleRow(controls, "boxEnabled", rx, 46, rw, "Enable visual outlines", "Protected: needs an authorized training session", { height = 44 })
+		Ui.toggleRow(controls, "boxEnabled", rx, 46, rw, "Enable visual outlines", "Protected: needs live game or training server", { height = 44 })
 		Ui.choiceRow(controls, "boxTargets", rx, 94, rw, "Outline targets", "NPCs, players or both", { height = 44, controlWidth = 200 })
 		Ui.choiceRow(controls, "boxStyle", rx, 142, rw, "Outline style", "Full box or corner brackets", { height = 44, controlWidth = 180 })
 		Ui.compactToggle(controls, "boxShowName", rx, 190, 226, 40, "Show target name", { textSize = 8 })
@@ -14369,7 +14653,7 @@ do
 		})
 		local controls = Ui.card(parent, "TracerSettings", 632, 50, 372, 506, "Tracer Settings", { icon = "settings", iconColor = P.CobaltSoft })
 		local rx, rw = 12, 348
-		Ui.toggleRow(controls, "tracersEnabled", rx, 46, rw, "Enable tracers", "Protected: needs an authorized training session", { height = 44 })
+		Ui.toggleRow(controls, "tracersEnabled", rx, 46, rw, "Enable tracers", "Protected: needs live game or training server", { height = 44 })
 		Ui.choiceRow(controls, "tracerTargets", rx, 94, rw, "Tracer targets", "NPCs, players or both", { height = 44, controlWidth = 190 })
 		Ui.choiceRow(controls, "tracerStart", rx, 142, rw, "Start anchor", "Where each line begins", { height = 44, controlWidth = 190 })
 		Ui.sliderRow(controls, "tracerThickness", rx, 190, rw, "Line weight", "Thickness in pixels", Ui.px, { height = 44, controlWidth = 156 })
@@ -14514,7 +14798,7 @@ do
 		Theme.icon(sIcon, "crosshair", 6, 6, 14, P.CobaltSoft, "Icon_crosshairStyle")
 		Theme.label(style, "Title", "Crosshair Style", 46, 8, 220, 18, 12, P.Text, true)
 		local rx, rw = 12, 276
-		Ui.toggleRow(style, "crosshairEnabled", rx, 46, rw, "Enable crosshair", "Protected: needs an authorized training session", { height = 44 })
+		Ui.toggleRow(style, "crosshairEnabled", rx, 46, rw, "Enable crosshair", "Protected: needs live game or training server", { height = 44 })
 		Theme.label(style, "StyleLabel", "STYLE", rx, 96, 200, 12, 8, P.Muted, true)
 		Ui.bindSegmented(style, "crosshairStyle", rx, 110, rw, 30, { textSize = 8 })
 		Ui.sliderRow(style, "crosshairSize", rx, 150, rw, "Size", nil, Ui.px, { height = 42, controlWidth = 150 })
@@ -14610,7 +14894,7 @@ do
 
 	-- 5. Status Displays (preview + controls + notes)
 	local function buildStatus(parent, refs)
-		Ui.subHeader(parent, "Status Displays", "Readable name, distance and health readouts drawn beside NPCs and players in authorized sessions.", "health", P.CobaltSoft)
+		Ui.subHeader(parent, "Status Displays", "Readable name, distance and health readouts drawn beside NPCs and players in live games and authorized sessions.", "health", P.CobaltSoft)
 		local stage, content = Ui.previewStage(parent, "StatusPreview", 0, 50, 620, 380, {
 			title = "STATUS PREVIEW",
 			hint = "Sample health, names and distances",
@@ -14618,7 +14902,7 @@ do
 		})
 		local controls = Ui.card(parent, "StatusSettings", 632, 50, 372, 506, "Status Displays", { icon = "settings", iconColor = P.CobaltSoft })
 		local rx, rw = 12, 348
-		Ui.toggleRow(controls, "statusEnabled", rx, 44, rw, "Enable status displays", "Protected: needs an authorized training session", { height = 42 })
+		Ui.toggleRow(controls, "statusEnabled", rx, 44, rw, "Enable status displays", "Protected: needs live game or training server", { height = 42 })
 		Ui.choiceRow(controls, "statusTargets", rx, 90, rw, "Status targets", "NPCs, players or both", { height = 42, controlWidth = 170 })
 		Ui.compactToggle(controls, "statusHealthBars", rx, 136, 170, 40, "Health bars", { textSize = 8 })
 		Ui.compactToggle(controls, "statusHealthText", 190, 136, 170, 40, "Health numbers", { textSize = 8 })
@@ -15264,7 +15548,7 @@ do
 					refs.live.details[row.key] = value
 				end
 				refs.live.details.userId.Text = tostring(entry.userId)
-				refs.live.details.team.Text = entry.team and (typeof(entry.team) == "Instance" and entry.team.Name or tostring(entry.team)) or "No team"
+				refs.live.details.team.Text = entry.teamName and tostring(entry.teamName) or (entry.team and (typeof(entry.team) == "Instance" and entry.team.Name or tostring(entry.team)) or "No team")
 				refs.live.details.position.Text = positionText(entry)
 				refs.live.details.session.Text = Core.formatUptime(Runtime.metrics.uptime)
 
@@ -15527,7 +15811,7 @@ do
 			Theme.icon(nIcon, "about", 6, 6, 14, P.CobaltSoft, "Icon_worldNotes")
 			Theme.label(notes, "Title", "Environment Notes", 46, 8, 220, 18, 11, P.Text, true)
 			local noteLines = {
-				"Overrides change only your client view while the training server is authorized.",
+				"Overrides change only your client view, in live games and authorized sessions.",
 				"Lighting, fog, camera and exposure return to normal the moment access is lost.",
 				"Every game profile stores its own world settings, so games never overwrite each other.",
 			}
@@ -15548,7 +15832,7 @@ do
 			Theme.stroke(cIcon, P.Line, 0.35, 1)
 			Theme.icon(cIcon, "settings", 6, 6, 16, P.CobaltSoft, "Icon_worldControls")
 			Theme.label(controls, "Title", "Environment Overrides", 50, 9, 280, 18, 12, P.Text, true)
-			Theme.label(controls, "Sub", "Protected toggles need an authorized session", 50, 26, 300, 14, 8, P.Muted, false)
+			Theme.label(controls, "Sub", "Protected toggles need a live game or training server", 50, 26, 300, 14, 8, P.Muted, false)
 			local scroll = Ui.scroll(controls, "WorldControlScroll", 10, 48, 350, 498)
 			local rx, rw = 2, 330
 
@@ -15764,10 +16048,10 @@ do
 
 	-- 1. Debug Tools
 	local function buildTools(parent, refs)
-		Ui.subHeader(parent, "Debug Tools", "Local character helpers for authorized sessions: movement, saved position, nearest player and rejoin.", "cube", P.CobaltSoft)
+		Ui.subHeader(parent, "Debug Tools", "Local character helpers for live games and authorized sessions: movement, saved position, nearest player and rejoin.", "cube", P.CobaltSoft)
 		local movement = Ui.card(parent, "MovementTools", 0, 50, 492, 506, "Local Movement Tools", { icon = "players", iconColor = P.CobaltSoft })
 		local rx, rw = 12, 468
-		Ui.toggleRow(movement, "moveWalkEnabled", rx, 46, rw, "Custom walk speed", "Protected: needs an authorized training session", { height = 46 })
+		Ui.toggleRow(movement, "moveWalkEnabled", rx, 46, rw, "Custom walk speed", "Protected: needs live game or training server", { height = 46 })
 		Ui.sliderRow(movement, "moveWalkSpeed", rx, 100, rw, "Walk speed", "Studs per second for your character", Ui.studs, { height = 46, controlWidth = 176 })
 		Ui.toggleRow(movement, "moveJumpEnabled", rx, 154, rw, "Custom jump power", "Changes only your own Humanoid", { height = 46 })
 		Ui.sliderRow(movement, "moveJumpPower", rx, 208, rw, "Jump power", "Jump strength for your character", Ui.num, { height = 46, controlWidth = 176 })
@@ -15863,11 +16147,11 @@ do
 		local shieldBadge = Theme.frame(safety, "Icon", 14, 12, 28, 28, P.Tile, 8, 0, 3)
 		Theme.stroke(shieldBadge, P.Line, 0.35, 1)
 		Theme.icon(shieldBadge, "shield", 6, 6, 16, P.CobaltSoft, "Icon_safety")
-		Theme.label(safety, "Title", "Authorized Use Only", 50, 10, 280, 18, 12, P.Text, true)
+		Theme.label(safety, "Title", "Safe Local Use", 50, 10, 280, 18, 12, P.Text, true)
 		local rules = {
 			"Character tools touch only your own local Humanoid and body parts.",
 			"Other players are never moved, edited or targeted by these tools.",
-			"Everything restores when you turn it off or leave an authorized session.",
+			"Everything restores when you turn it off or leave a live game or authorized session.",
 			"Rejoin is available only in your own experience or a private server.",
 		}
 		for index, text in ipairs(rules) do
@@ -16166,7 +16450,7 @@ do
 		local miniDefs = {
 			{ key = "entities", label = "Entity count", x = 18, width = 188 },
 			{ key = "npcs", label = "NPCs tracked", x = 218, width = 188 },
-			{ key = "authPing", label = "Training server ping", x = 418, width = 188 },
+			{ key = "authPing", label = "Session ping", x = 418, width = 188 },
 		}
 		refs.perfMinis = {}
 		for _, def in ipairs(miniDefs) do
@@ -16213,7 +16497,7 @@ do
 				refs.perfUpdate()
 			end
 		end, { textSize = 8.5, radius = 8, sound = "click", icon = "reset", iconSize = 11 })
-		Theme.label(overlay, "AuthCaption", "TRAINING SERVER PING", 14, 168, 200, 12, 8, P.Muted, true)
+		Theme.label(overlay, "AuthCaption", "SESSION PING", 14, 168, 200, 12, 8, P.Muted, true)
 		local authPingLabel = Theme.label(overlay, "AuthPingValue", "Unavailable", 14, 181, 200, 16, 8.5, P.Subtext, true)
 		refs.perfAuthPing = authPingLabel
 		Theme.wrapLabel(overlay, "OverlayHint", "The overlay sits over the game view for quick checks and never captures input.", 14, 204, 340, 28, 8, P.Faint, false, Theme.LEFT)
@@ -16321,7 +16605,7 @@ do
 					refs.perfAuthPing.Text = tostring(math.floor(Auth.pingMs + 0.5)) .. " ms round trip"
 					refs.perfAuthPing.TextColor3 = P.Subtext
 				else
-					refs.perfAuthPing.Text = "No server response yet"
+					refs.perfAuthPing.Text = (Auth.liveOnly and Auth.liveOnly()) and "Live game uses client tools only" or "No server response yet"
 					refs.perfAuthPing.TextColor3 = P.Muted
 				end
 			end
@@ -18310,7 +18594,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 32_page_settings.luau (433 lines)
+-- MODULE: 32_page_settings.luau (437 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Settings
@@ -18667,9 +18951,13 @@ do
 					return
 				end
 				local allowed = Auth.allowed()
-				refs.authFields.access.Text = allowed and ("Authorized  \u{2022}  " .. tostring(Auth.applyLabel and Auth.applyLabel() or Auth.note)) or "Locked"
+				refs.authFields.access.Text = allowed and ((Auth.authorized and "Authorized  \u{2022}  " or "Live game  \u{2022}  ") .. tostring(Auth.applyLabel and Auth.applyLabel() or Auth.note)) or "Locked"
 				refs.authFields.access.TextColor3 = allowed and P.Green or P.Amber
-				refs.authFields.note.Text = allowed and tostring(Auth.note or "Owner place") or tostring(Auth.reason or "Checking the training server...")
+				if allowed then
+					refs.authFields.note.Text = Auth.authorized and tostring(Auth.note ~= "" and Auth.note or "Owner place") or ("Client-side tools active  \u{2022}  " .. tostring(Auth.liveGame or "live game"))
+				else
+					refs.authFields.note.Text = tostring(Auth.reason ~= "" and Auth.reason or "Checking the training server...")
+				end
 				refs.authFields.version.Text = Auth.serverVersion and ("v" .. tostring(Auth.serverVersion)) or "--"
 				local place = Auth.placeId
 				if place == nil then
@@ -18819,7 +19107,7 @@ do
 				label.ZIndex = 7
 				pillX += def.width + 10
 			end
-			Theme.wrapLabel(hero, "AboutSummary", "A premium modular Roblox interface with a cinematic loading sequence, independent game profiles, an authorized NPC-only training studio and a full visual customization suite.", 220, 198, 500, 40, 9, P.Subtext, false, Theme.LEFT)
+			Theme.wrapLabel(hero, "AboutSummary", "A premium modular Roblox interface with a cinematic loading sequence, independent game profiles, live helpers for NFL Universe Football, an NPC-only training studio and a full visual customization suite.", 220, 198, 500, 40, 9, P.Subtext, false, Theme.LEFT)
 			Theme.label(hero, "HeroRightTop", "MIDNIGHT ELITE  //  V3", 744, 26, 236, 18, 8.5, P.Muted, true, Theme.RIGHT)
 			Theme.label(hero, "HeroRightFoot", "MORE THAN A CLIENT  //", 744, 210, 236, 18, 9, P.CobaltSoft, true, Theme.RIGHT)
 			Theme.frame(hero, "HeroRightLine", 840, 46, 140, 1, P.Line, 0, 0.4, 4)
@@ -18834,11 +19122,11 @@ do
 			local uIcon = Theme.frame(useCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
 			Theme.stroke(uIcon, P.Line, 0.35, 1)
 			Theme.icon(uIcon, "shield", 6, 6, 16, P.CobaltSoft, "Icon_aboutUse")
-			Theme.label(useCard, "Title", "Authorized Use", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(useCard, "Sub", "Your own experiences only, with NPC targets", 50, 25, 360, 14, 8, P.Muted, false)
+			Theme.label(useCard, "Title", "Use & Access", 50, 8, 260, 18, 12, P.Text, true)
+			Theme.label(useCard, "Sub", "Live Universe Football helpers and NPC training in your own places", 50, 25, 420, 14, 8, P.Muted, false)
 			local rules = {
-				"XTRAA V3 is built for Roblox experiences that you own or control.",
-				"Training tools work in Studio play tests, your own places, or private servers where you are the owner or a listed tester.",
+				"Universe Football helpers work in live NFL Universe Football matches and change only your client view.",
+				"NPC training tools work in Studio play tests, your own places, or private servers where you are the owner or a listed tester.",
 				"NPC models are the only training targets. Players are never edited by aim, trigger or hitbox tools.",
 				"The V3 server script checks access and rate limits every request before anything changes.",
 				"Stop using any feature in a place where the owner does not allow it.",
@@ -18920,13 +19208,14 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 34_page_football.luau (862 lines)
+-- MODULE: 34_page_football.luau (864 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Universe Football
 -- Purple dashboard under Games with six tabs: Main, QB Tools, Hitboxes,
 -- Football, Player and Visuals. Controls save to the current game profile.
--- Live helpers are read-only and run only in authorized practice sessions.
+-- Live helpers are read-only and work in live NFL Universe Football matches
+-- and in authorized training places.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -19053,13 +19342,13 @@ do
 		makeFootball(ballBadge, "BannerBall", 8, 7, 40, P.CobaltBright, -18)
 
 		Theme.label(banner, "BannerTitle", "Universe Football", 88, 12, 560, 38, 26, P.SoftWhite, true, Theme.LEFT, 6)
-		Theme.label(banner, "BannerSub", "Game: Universe Football (Roblox)", 90, 48, 460, 18, 10, P.Subtext, false, Theme.LEFT, 6)
+		Theme.label(banner, "BannerSub", "NFL Universe Football (Voldex)  \u{2022}  live game tools", 90, 48, 460, 18, 10, P.Subtext, false, Theme.LEFT, 6)
 		local pillElite, pillEliteText = Theme.pill(banner, "BannerElite", 90, 76, 122, 20, "MIDNIGHT ELITE", P.CobaltSoft, {
 			background = P.Tile, backgroundTransparency = 0.25, strokeTransparency = 0.35, textSize = 7,
 		})
 		pillElite.ZIndex = 7
 		pillEliteText.ZIndex = 8
-		local pillDash, pillDashText = Theme.pill(banner, "BannerDash", 220, 76, 136, 20, "PRACTICE DASHBOARD", P.Silver, {
+		local pillDash, pillDashText = Theme.pill(banner, "BannerDash", 220, 76, 136, 20, "LIVE GAME DASHBOARD", P.Silver, {
 			background = P.Tile, backgroundTransparency = 0.3, strokeTransparency = 0.45, textSize = 7,
 		})
 		pillDash.ZIndex = 7
@@ -19102,7 +19391,7 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "football", 8, 8, 22, P.CobaltSoft, "Icon_football")
 		Theme.label(control, "Title", "Universe Football Control Center", 62, 10, 450, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Client-side practice, tracking and read-only visuals for permitted environments", 62, 31, 620, 16, 9, P.Muted, false)
+		local sub = Theme.label(control, "Sub", "Live match helpers: receiver targets, throw timing, ball tracking and read-only visuals", 62, 31, 620, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		Theme.label(control, "EnableLabel", "ENABLE TOOLS", 770, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
 		Ui.bindToggle(control, "ufEnabled", W - 12 - 52, 22, nil, {})
@@ -19110,27 +19399,27 @@ do
 		mainSummary.TextTruncate = Enum.TextTruncate.AtEnd
 		refsMain.summary = mainSummary
 
-		local practiceCard = card(frame, "MainPractice", 0, 84, 494, 200, "Practice Session", nil, "target")
-		Ui.toggleRow(practiceCard, "ufPracticeMode", 12, 44, 470, "Practice session", "Enable training targets and live practice feedback", { height = 42 })
-		Ui.toggleRow(practiceCard, "ufHudEnabled", 12, 88, 470, "On-screen practice HUD", "Compact summary while the dashboard is closed", { height = 42 })
-		Ui.toggleRow(practiceCard, "ufTrainingFeedback", 12, 132, 470, "Training feedback", "Show graded throw results in the trainer", { height = 42 })
-		local practiceStatus = Theme.label(practiceCard, "PracticeStatus", "", 14, 176, 466, 16, 8, P.CobaltSoft, true)
+		local practiceCard = card(frame, "MainPractice", 0, 84, 494, 200, "Live Match Helpers", nil, "target")
+		Ui.toggleRow(practiceCard, "ufHudEnabled", 12, 44, 470, "On-screen live HUD", "Compact summary while the dashboard is closed", { height = 42 })
+		Ui.toggleRow(practiceCard, "ufTrainingFeedback", 12, 88, 470, "Throw grading feedback", "Show graded throw results in the QB trainer", { height = 42 })
+		Theme.wrapLabel(practiceCard, "LiveHelperHint", "Every helper runs on your client. Game data, hitboxes and other players are never changed.", 14, 136, 466, 28, 8, P.Faint, false)
+		local practiceStatus = Theme.label(practiceCard, "PracticeStatus", "", 14, 172, 466, 16, 8, P.CobaltSoft, true)
 		practiceStatus.TextTruncate = Enum.TextTruncate.AtEnd
 		refsMain.practiceStatus = practiceStatus
 
-		local envCard = card(frame, "MainEnvironment", 510, 84, 494, 200, "Session & Environment", nil, "shield")
-		local _, authValue = infoRow(envCard, "InfoAuth", 14, 44, 466, "Training server", "--")
-		local _, receiversValue = infoRow(envCard, "InfoReceivers", 14, 72, 466, "Practice receivers", "0 NPCs")
-		local _, receiverValue = infoRow(envCard, "InfoReceiver", 14, 100, 466, "Selected receiver", "--")
+		local envCard = card(frame, "MainEnvironment", 510, 84, 494, 200, "Live Game Info", nil, "shield")
+		local _, authValue = infoRow(envCard, "InfoAuth", 14, 44, 466, "Game session", "--")
+		local _, receiversValue = infoRow(envCard, "InfoReceivers", 14, 72, 466, "Receivers", "0 in range")
+		local _, receiverValue = infoRow(envCard, "InfoReceiver", 14, 100, 466, "Target receiver", "--")
 		local _, ballValue = infoRow(envCard, "InfoBall", 14, 128, 466, "Football", "--")
 		refsMain.auth = authValue
 		refsMain.receivers = receiversValue
 		refsMain.receiver = receiverValue
 		refsMain.ball = ballValue
-		Theme.label(envCard, "EnvHint", "Live helpers lock automatically when the server session ends.", 14, 164, 466, 22, 8, P.Faint, false)
+		Theme.label(envCard, "EnvHint", "Receivers are teammates first, then other players. No training server is needed in live games.", 14, 164, 466, 22, 8, P.Faint, false)
 
 		local actions = {
-			{ id = "qb", title = "QB Tools", icon = "target", x = 0, lines = { "Passing practice and receiver picks", "Throw timing trainer and accuracy stats", "Target indicators and live feedback" }, button = "Open QB Tools" },
+			{ id = "qb", title = "QB Tools", icon = "target", x = 0, lines = { "Receiver picks and pass targets", "Throw timing trainer and accuracy stats", "Target indicators and live feedback" }, button = "Open QB Tools" },
 			{ id = "hitbox", title = "Hitboxes", icon = "cube", x = 339, lines = { "Read-only football and player boxes", "Adjustable size and outline colours", "Never changes collision or hitboxes" }, button = "Open Hitboxes" },
 			{ id = "visuals", title = "Visuals", icon = "eye", x = 678, lines = { "Player ESP, team tags and distance", "Tracers, outlines and colour sets", "Football indicators and ESP controls" }, button = "Open Visuals" },
 		}
@@ -19156,14 +19445,13 @@ do
 	local function buildQbTab(frame, refs)
 		local refsQb = {}
 		refs.qb = refsQb
-		local practiceCard = card(frame, "QbPracticeCard", 0, 0, 494, 256, "Passing Practice", nil, "target")
-		Ui.toggleRow(practiceCard, "ufQbPassingPractice", 12, 44, 470, "Passing practice mode", "Enables receiver picks and practice targets", { height = 42 })
-		Ui.toggleRow(practiceCard, "ufQbThrowTiming", 12, 88, 470, "Throw timing trainer", "Release in the green centre window", { height = 42 })
-		Ui.toggleRow(practiceCard, "ufQbTargetIndicators", 12, 132, 470, "Target indicators", "Highlights the active practice receiver", { height = 42 })
-		local receiverRow = Ui.rowShell(practiceCard, "QbReceiverRow", 12, 178, 470, 42, {})
-		Theme.label(receiverRow, "Title", "Practice receiver", 14, 5, 210, 16, 10, P.Text, true)
-		Theme.label(receiverRow, "Desc", "Private training target selection", 14, 21, 220, 14, 8, P.Muted, false)
-		local initialReceivers = Football and Football.getReceiverState and Football.getReceiverState() or { selected = "auto", options = { { value = "auto", label = "Nearest NPC (auto)" } } }
+		local practiceCard = card(frame, "QbPracticeCard", 0, 0, 494, 256, "QB Live Tools", nil, "target")
+		Ui.toggleRow(practiceCard, "ufQbThrowTiming", 12, 44, 470, "Throw timing trainer", "Release in the green centre window", { height = 42 })
+		Ui.toggleRow(practiceCard, "ufQbTargetIndicators", 12, 88, 470, "Target indicators", "Highlights the active target receiver", { height = 42 })
+		local receiverRow = Ui.rowShell(practiceCard, "QbReceiverRow", 12, 134, 470, 42, {})
+		Theme.label(receiverRow, "Title", "Target receiver", 14, 5, 210, 16, 10, P.Text, true)
+		Theme.label(receiverRow, "Desc", "Teammates first, then nearest player", 14, 21, 230, 14, 8, P.Muted, false)
+		local initialReceivers = Football and Football.getReceiverState and Football.getReceiverState() or { selected = "auto", options = { { value = "auto", label = "Nearest player (auto)" } } }
 		local receiverDropdown = Theme.dropdown(receiverRow, "QbReceiverDropdown", 256, 6, 202, 30, initialReceivers.options, initialReceivers.selected, function(value)
 			if Core.destroyed then
 				return false
@@ -19183,12 +19471,12 @@ do
 			return Settings.set("ufQbReceiverMode", value, { source = "user", sound = false }) == true
 		end
 		V3.UI.control("ufQbReceiverMode", modeProxy)
-		local feedback = Theme.wrapLabel(practiceCard, "QbFeedback", "Turn on Passing practice and Throw timing trainer.", 14, 224, 466, 26, 8, P.CobaltSoft, true)
+		local feedback = Theme.wrapLabel(practiceCard, "QbFeedback", "Turn on Throw timing trainer, then press Space in the green window.", 14, 186, 466, 40, 8, P.CobaltSoft, true)
 		feedback.TextTruncate = Enum.TextTruncate.AtEnd
 		refsQb.feedback = feedback
 
-		local settingsCard = card(frame, "QbSettingsCard", 0, 268, 494, 230, "Practice Settings", nil, "sliders")
-		Ui.sliderRow(settingsCard, "ufQbPracticeDistance", 12, 44, 470, "Practice distance", "Preferred receiver search range", nil, { height = 48, controlWidth = 164 })
+		local settingsCard = card(frame, "QbSettingsCard", 0, 268, 494, 230, "Target & Timing Settings", nil, "sliders")
+		Ui.sliderRow(settingsCard, "ufQbPracticeDistance", 12, 44, 470, "Receiver range", "Search range for target receivers", nil, { height = 48, controlWidth = 164 })
 		Ui.sliderRow(settingsCard, "ufQbTimingSpeed", 12, 96, 470, "Timing speed", "Marker speed as a percentage", nil, { height = 48, controlWidth = 164 })
 		Ui.sliderRow(settingsCard, "ufQbTimingWindow", 12, 148, 470, "Timing window", "Accepted release time around centre", nil, { height = 48, controlWidth = 164 })
 		Theme.label(settingsCard, "SettingsHint", "Timing speed and window also change the release trainer on the right.", 14, 200, 466, 20, 8, P.Faint, false)
@@ -19217,11 +19505,11 @@ do
 				refs.lastLive = -10
 			end
 		end, { textSize = 9, radius = 9, icon = "play", iconSize = 12 })
-		Theme.wrapLabel(timingCard, "QbReleaseHint", "Press Space while this page is open. Works only in an authorized session.", 242, 174, 240, 38, 8, P.Muted, false)
+		Theme.wrapLabel(timingCard, "QbReleaseHint", "Press Space while this page is open. Works in live matches and training places.", 242, 174, 240, 38, 8, P.Muted, false)
 		local lastLine = Theme.label(timingCard, "QbLastLine", "Last: Ready  |  0 ms off centre", 14, 218, 466, 18, 8, P.Muted)
 		refsQb.lastLine = lastLine
 
-		local statsCard = card(frame, "QbStatsCard", 510, 268, 494, 230, "Passing Accuracy", nil, "performance")
+		local statsCard = card(frame, "QbStatsCard", 510, 268, 494, 230, "Throw Timing Accuracy", nil, "performance")
 		Theme.button(statsCard, "Button_resetQbStats", 384, 8, 98, 26, "Reset Stats", "secondary", function()
 			if not Core.destroyed and Football then
 				Football.resetStats()
@@ -19236,7 +19524,7 @@ do
 		refsQb.perfect = perfectTile.Value
 		refsQb.throws = throwsTile.Value
 		refsQb.streak = streakTile.Value
-		local receiverInfo = Theme.label(statsCard, "QbReceiverInfo", "Selected receiver: none nearby", 14, 168, 466, 18, 8, P.Subtext, true)
+		local receiverInfo = Theme.label(statsCard, "QbReceiverInfo", "Target receiver: none nearby", 14, 168, 466, 18, 8, P.Subtext, true)
 		receiverInfo.TextTruncate = Enum.TextTruncate.AtEnd
 		refsQb.receiverInfo = receiverInfo
 		local bar = Theme.progressBar(statsCard, "QbAccuracyBar", 14, 192, 466, 6, P.Cobalt, 0)
@@ -19288,7 +19576,7 @@ do
 		refsHit.previewPlayer = playerBox
 		refsHit.previewMode = Theme.label(previewCard, "HitboxPreviewMode", "", 14, 422, 466, 16, 8, P.CobaltSoft, true)
 		refsHit.previewMode.TextTruncate = Enum.TextTruncate.AtEnd
-		refsHit.note = Theme.wrapLabel(previewCard, "HitboxLiveNote", "Live boxes appear only in an authorized session and require Show hitbox visualisation. Other players' hitboxes and collision systems are never changed.", 14, 440, 466, 30, 8, P.Faint, false)
+		refsHit.note = Theme.wrapLabel(previewCard, "HitboxLiveNote", "Live boxes appear while Show hitbox visualisation is on, in live matches and authorized sessions. Other players' hitboxes and collision systems are never changed.", 14, 440, 466, 30, 8, P.Faint, false)
 		refsHit.previewTags = { ball = ballTag, player = playerTag }
 	end
 
@@ -19296,7 +19584,7 @@ do
 		local refsBall = {}
 		refs.ball = refsBall
 		local options = card(frame, "BallOptions", 0, 0, 494, 498, "Ball Tracking", nil, "football")
-		Ui.toggleRow(options, "ufBallTracking", 12, 44, 470, "Track football in practice", nil, { height = 38 })
+		Ui.toggleRow(options, "ufBallTracking", 12, 44, 470, "Track football in live game", nil, { height = 38 })
 		Ui.toggleRow(options, "ufBallInfo", 12, 86, 470, "Ball information", nil, { height = 38 })
 		Ui.toggleRow(options, "ufBallDistance", 12, 128, 470, "Ball distance display", nil, { height = 38 })
 		Ui.toggleRow(options, "ufBallIndicators", 12, 170, 470, "Ball indicators", nil, { height = 38 })
@@ -19306,7 +19594,7 @@ do
 		Ui.bindSwatches(options, "ufBallColor", 14, 326, { size = 19, gap = 5, maxCols = 6 })
 		Theme.label(options, "BallOutlineLabel", "OUTLINE COLOUR", 184, 310, 160, 12, 7, P.Muted, true)
 		Ui.bindSwatches(options, "ufBallOutlineColor", 184, 326, { size = 19, gap = 5, maxCols = 6 })
-		local note = Theme.wrapLabel(options, "BallTrackingNote", "Detects workspace parts named Football, Ball, SoccerBall, Pigskin or RugbyBall. Tracking is read-only and needs an authorized session.", 14, 380, 466, 38, 8, P.Faint, false)
+		local note = Theme.wrapLabel(options, "BallTrackingNote", "Finds the football in the workspace, including ball models and deeper objects. Tracking is read-only and works in live matches.", 14, 380, 466, 38, 8, P.Faint, false)
 		Theme.button(options, "Button_resetBall", 14, 430, 196, 32, "Reset Football Settings", "secondary", function()
 			if not Core.destroyed and Football then
 				Football.resetSection("ball")
@@ -19341,7 +19629,7 @@ do
 		refsBall.previewBox = previewBox
 		refsBall.previewLabel = previewLabel
 		refsBall.previewHint = previewHint
-		Theme.wrapLabel(info, "BallPracticeInfo", "Practice info: QB Tools has passing accuracy, receiver picks and throw timing. Visuals has ESP football controls. Ball tracking runs only in permitted practice environments.", 14, 440, 466, 42, 8, P.Faint, false)
+		Theme.wrapLabel(info, "BallPracticeInfo", "QB Tools has throw timing, accuracy stats and receiver picks. Visuals has ESP football controls. Ball tracking runs in live matches and training places.", 14, 440, 466, 42, 8, P.Faint, false)
 	end
 
 	local function buildPlayerTab(frame, refs)
@@ -19349,7 +19637,7 @@ do
 		refs.player = refsPlayer
 		local options = card(frame, "PlayerOptions", 0, 0, 494, 498, "Player Tracking", nil, "players")
 		Ui.toggleRow(options, "ufPlayerInfo", 12, 44, 470, "Player information", nil, { height = 38 })
-		Ui.toggleRow(options, "ufPlayerTrack", 12, 84, 470, "Practice environment player tracking", nil, { height = 38 })
+		Ui.toggleRow(options, "ufPlayerTrack", 12, 84, 470, "Live player tracking", nil, { height = 38 })
 		Ui.toggleRow(options, "ufPlayerIndicators", 12, 124, 470, "Player indicators", nil, { height = 38 })
 		Ui.toggleRow(options, "ufPlayerOutlines", 12, 164, 470, "Player outlines", nil, { height = 38 })
 		Ui.toggleRow(options, "ufPlayerNames", 12, 204, 470, "Player name display", nil, { height = 38 })
@@ -19358,7 +19646,7 @@ do
 		Ui.sliderRow(options, "ufPlayerOutlineWidth", 12, 336, 470, "Outline width", "Edge thickness of each player box", nil, { height = 46, controlWidth = 164 })
 		Theme.label(options, "PlayerColorLabel", "PLAYER COLOUR", 14, 388, 180, 12, 7, P.Muted, true)
 		Ui.bindSwatches(options, "ufPlayerColor", 14, 404, { size = 19, gap = 5, maxCols = 8 })
-		local note = Theme.wrapLabel(options, "PlayerTrackingNote", "Tracking and indicators are visual only. Live output uses the same authorized-session gate as the rest of V3.", 14, 456, 466, 30, 8, P.Faint, false)
+		local note = Theme.wrapLabel(options, "PlayerTrackingNote", "Tracking and indicators are visual only. They run in live matches and authorized sessions, with no player property changes.", 14, 456, 466, 30, 8, P.Faint, false)
 
 		local info = card(frame, "PlayerInfoCard", 510, 0, 494, 498, "Player Information", nil, "info")
 		local countLabel = Theme.label(info, "PlayerCount", "0 other players", 14, 46, 220, 18, 9, P.Text, true)
@@ -19393,7 +19681,7 @@ do
 		refsPlayer.previewBox = previewBox
 		refsPlayer.previewName = previewName
 		refsPlayer.previewDist = previewDist
-		Theme.wrapLabel(info, "PlayerInfoNote", "Team labels come from Roblox Team objects. No player properties, hitboxes or collision settings are changed.", 14, 442, 466, 34, 8, P.Faint, false)
+		Theme.wrapLabel(info, "PlayerInfoNote", "Team labels use Roblox teams and game team attributes when available. No player properties, hitboxes or collision settings are changed.", 14, 442, 466, 34, 8, P.Faint, false)
 	end
 
 	local function buildVisualsTab(frame, refs)
@@ -19410,9 +19698,9 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "eye", 9, 9, 18, P.CobaltSoft, "Icon_eye")
 		Theme.label(master, "Title", "ESP Indicators", 60, 10, 330, 22, 13, P.Text, true)
-		Theme.label(master, "Desc", "Player and football ESP overlays for authorized practice sessions.", 60, 31, 344, 16, 8, P.Muted, false).TextTruncate = Enum.TextTruncate.AtEnd
+		Theme.label(master, "Desc", "Player and football ESP overlays for live matches and training places.", 60, 31, 344, 16, 8, P.Muted, false).TextTruncate = Enum.TextTruncate.AtEnd
 		Ui.compactToggle(master, "ufEspVisible", 412, 15, 188, 40, "ESP visibility", { textSize = 8, tooltip = "Master visibility for ESP overlays" })
-		Ui.compactToggle(master, "ufEspEnabled", 606, 15, 188, 40, "Enable ESP", { textSize = 8, tooltip = "Draw ESP-style overlays in permitted sessions" })
+		Ui.compactToggle(master, "ufEspEnabled", 606, 15, 188, 40, "Enable ESP", { textSize = 8, tooltip = "Draw ESP-style overlays" })
 		Ui.compactToggle(master, "ufEspTracers", 800, 15, 188, 40, "Tracers", { textSize = 8, tooltip = "Draw tracer lines to ESP targets" })
 
 		local playerCard = card(frame, "EspPlayerCard", 0, 82, 494, 416, "Player ESP", nil, "players")
@@ -19434,7 +19722,7 @@ do
 		Ui.bindSwatches(footballCard, "ufEspOutlineColor", 14, 174, { size = 19, gap = 5, maxCols = 8 })
 		Ui.sliderRow(footballCard, "ufEspThickness", 12, 226, 470, "Outline thickness", "Thickness of ESP outlines and tracers", nil, { height = 46, controlWidth = 160 })
 		Ui.sliderRow(footballCard, "ufEspMaxDistance", 12, 276, 470, "ESP maximum distance", "Hide ESP targets beyond this range", nil, { height = 46, controlWidth = 160 })
-		local noteRight = Theme.wrapLabel(footballCard, "EspFootballNote", "ESP is visual only. Colours, box style, thickness and maximum distance apply to overlays in permitted environments.", 14, 328, 466, 44, 8, P.Faint, false)
+		local noteRight = Theme.wrapLabel(footballCard, "EspFootballNote", "ESP is visual only. Colours, box style, thickness and maximum distance apply to overlays.", 14, 328, 466, 44, 8, P.Faint, false)
 		local status = Theme.label(footballCard, "EspStatus", "ESP off", 14, 382, 466, 18, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
 		refsEsp.status = status
@@ -19460,7 +19748,8 @@ do
 		local tab = refs.tab or "main"
 		local allowed = Auth.allowed()
 		if refs.authPillText ~= nil then
-			refs.authPillText.Text = allowed and "AUTHORIZED" or "LOCKED"
+			local pillText = allowed and (Auth.authorized and "AUTHORIZED" or "LIVE") or "LOCKED"
+			refs.authPillText.Text = pillText
 			refs.authPillText.TextColor3 = allowed and P.Green or P.Amber
 			if refs.authPill ~= nil then
 				local pillStroke = refs.authPill:FindFirstChildOfClass("UIStroke")
@@ -19471,28 +19760,34 @@ do
 		end
 		if tab == "main" and refs.main ~= nil then
 			local m = refs.main
-			m.auth.Text = allowed and ("Authorized  |  " .. tostring(Auth.note or "session ready")) or "Locked  |  authorized server needed"
+			m.auth.Text = allowed and (Auth.authorized and ("Authorized  |  " .. tostring(Auth.note ~= "" and Auth.note or "session ready")) or ("Live game  |  " .. tostring(Auth.liveGame or "Universe Football"))) or "Locked  |  training server needed in this game"
 			m.auth.TextColor3 = allowed and P.Green or P.Amber
 			local rec = Football.getReceiverState()
 			local ball = Football.getBall()
-			local npcs = #Runtime.npcEntities
-			m.receivers.Text = tostring(npcs) .. (npcs == 1 and " practice NPC" or " practice NPCs")
+			local p = Football.getPracticeState()
+			local count = tonumber(rec.count) or 0
+			if count == 0 then
+				m.receivers.Text = "None in range"
+			elseif rec.source == "npcs" then
+				m.receivers.Text = string.format("%d NPC%s in range", count, count == 1 and "" or "s")
+			else
+				m.receivers.Text = string.format("%d player%s in range", count, count == 1 and "" or "s")
+			end
 			m.receiver.Text = rec.active and string.format("%s  |  %d st", rec.active.name, math.floor(rec.active.distance + 0.5)) or "None nearby"
 			m.ball.Text = ball.found and string.format("%s  |  %d st", ball.name, math.floor((ball.distance or 0) + 0.5)) or "Not detected"
-			local p = Football.getPracticeState()
-			m.practiceStatus.Text = p.active and ("Practice active  |  " .. p.feedback) or "Practice off  |  Use Practice session or Passing practice mode"
-			m.practiceStatus.TextColor3 = p.active and P.CobaltSoft or P.Muted
-			m.summary.Text = allowed and (s.ufEnabled and "Tools enabled  |  " .. Settings.currentGameLabel() or "Tools off  |  " .. Settings.currentGameLabel()) or "Session locked  |  authorized server needed"
+			m.practiceStatus.Text = allowed and (p.active and ("Helpers ON  |  " .. p.feedback) or "Helpers off  |  Turn on Enable Universe Football tools") or "Locked  |  training server needed in this game"
+			m.practiceStatus.TextColor3 = allowed and (p.active and P.CobaltSoft or P.Muted) or P.Amber
+			m.summary.Text = allowed and (s.ufEnabled and "Tools enabled  |  " .. Settings.currentGameLabel() or "Tools off  |  " .. Settings.currentGameLabel()) or "Session locked  |  server needed"
 			m.summary.TextColor3 = allowed and (s.ufEnabled and P.CobaltSoft or P.Muted) or P.Amber
 			local st = m.actionStatus
 			if st.qb then
-				st.qb.Text = p.timingActive and string.format("Trainer live  |  Accuracy %d%%  |  %d throws", math.floor(p.accuracy + 0.5), p.attempts) or (s.ufQbPassingPractice and "Passing practice on  |  Start the timing trainer" or "Idle  |  Enable Passing practice in QB Tools")
+				st.qb.Text = p.timingActive and string.format("Trainer live  |  Accuracy %d%%  |  %d throws", math.floor(p.accuracy + 0.5), p.attempts) or (allowed and "Idle  |  Enable Throw timing in QB Tools" or "Locked  |  training server needed")
 			end
 			if st.hitbox then
-				st.hitbox.Text = s.ufHitboxShow and ("Visualisation on  |  Football " .. (s.ufHitboxFootball and "on" or "off") .. "  |  Player " .. (s.ufHitboxPlayers and "on" or "off")) or "Hidden  |  Visual-only preview ready"
+				st.hitbox.Text = not allowed and "Locked  |  training server needed" or (s.ufHitboxShow and ("Visualisation on  |  Football " .. (s.ufHitboxFootball and "on" or "off") .. "  |  Player " .. (s.ufHitboxPlayers and "on" or "off")) or "Hidden  |  Visual-only preview ready")
 			end
 			if st.visuals then
-				st.visuals.Text = (s.ufEspVisible ~= false and s.ufEspEnabled) and string.format("ESP on  |  %d player targets in range", #Runtime.playerEntities) or "ESP off  |  Purple overlay profile ready"
+				st.visuals.Text = not allowed and "Locked  |  training server needed" or ((s.ufEspVisible ~= false and s.ufEspEnabled) and string.format("ESP on  |  %d player targets in range", #Runtime.playerEntities) or "ESP off  |  Purple overlay profile ready")
 			end
 		elseif tab == "qb" and refs.qb ~= nil then
 			local q = refs.qb
@@ -19507,7 +19802,7 @@ do
 			q.throws.Text = tostring(p.attempts)
 			q.streak.Text = tostring(p.bestStreak)
 			q.bar:Set(p.accuracy / 100)
-			q.receiverInfo.Text = rec.active and string.format("Active receiver: %s  |  %d studs  |  Mode: %s", rec.active.name, math.floor(rec.active.distance + 0.5), rec.mode) or ("Active receiver: none nearby  |  Mode: " .. rec.mode)
+			q.receiverInfo.Text = rec.active and string.format("Target receiver: %s  |  %d studs  |  Mode: %s", rec.active.name, math.floor(rec.active.distance + 0.5), rec.mode) or ("Target receiver: none nearby  |  Mode: " .. rec.mode)
 			local partsList = {}
 			for _, option in ipairs(rec.options) do
 				table.insert(partsList, tostring(option.value) .. ":" .. tostring(option.label))
@@ -19541,7 +19836,7 @@ do
 			local ball = Football.getBall()
 			local tracking = s.ufBallTracking == true
 			if not allowed then
-				b.status.Text = "Locked  |  authorized server needed"
+				b.status.Text = "Locked  |  training server needed in this game"
 				b.status.TextColor3 = P.Amber
 				b.name.Text = "--"
 				b.distance.Text = "--"
@@ -19609,17 +19904,11 @@ do
 					row.name.Text = tostring(item.displayName or item.name or "Player")
 					local teamName = "None"
 					local dotColor = P.CobaltBright
-					local okTeam, team = pcall(function()
-						return item.team
-					end)
-					if okTeam and team then
-						teamName = tostring(team.Name or "Team")
-						local okColor, color = pcall(function()
-							return team.TeamColor.Color
-						end)
-						if okColor and typeof(color) == "Color3" then
-							dotColor = Core.mix(color, P.SoftWhite, 0.3)
-						end
+					if item.teamName ~= nil then
+						teamName = tostring(item.teamName)
+					end
+					if typeof(item.teamColor) == "Color3" then
+						dotColor = Core.mix(item.teamColor, P.SoftWhite, 0.3)
 					end
 					row.team.Text = "Team: " .. teamName
 					row.dot.BackgroundColor3 = dotColor
@@ -19653,7 +19942,8 @@ do
 				end
 			end
 			local modeText = (espOn and s.ufEspFootball == true) and (s.ufEspVisible ~= false and "on" or "hidden") or "off"
-			refs.esp.status.Text = string.format("ESP: %s  |  Players: %s (%d in range)  |  Football: %s  |  Live: %s", espOn and "ON" or "OFF", s.ufEspPlayers and "on" or "off", activeCount, modeText, allowed and "authorized" or "locked")
+			local liveText = allowed and (Auth.authorized and "authorized" or "live") or "locked"
+			refs.esp.status.Text = string.format("ESP: %s  |  Players: %s (%d in range)  |  Football: %s  |  Live: %s", espOn and "ON" or "OFF", s.ufEspPlayers and "on" or "off", activeCount, modeText, liveText)
 			refs.esp.status.TextColor3 = espOn and P.CobaltSoft or P.Muted
 		end
 	end
