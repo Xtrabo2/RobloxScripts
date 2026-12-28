@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1189 lines)
+-- MODULE: 00_core.luau (1200 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.1.0",
+		Version = "3.1.1",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -1052,6 +1052,17 @@ V3.Core = (function()
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
 		{
+			version = "3.1.1",
+			date = "2026-12-28",
+			name = "Startup Reliability Fix",
+			summary = "Fixes the startup screen error on real Roblox clients and removes hidden attribute writes.",
+			fixes = {
+				"Fixed the 'XTRAA V3 could not start' error caused by helper data stored on Roblox interface objects.",
+				"Replaced unsupported object and table attributes with local values, so the loading screen and every page build on real Roblox.",
+				"Removed leftover unused fields from the interface helpers.",
+			},
+		},
+		{
 			version = "3.1.0",
 			date = "2026-12-28",
 			name = "Universe Football Update",
@@ -1274,7 +1285,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 01_branding.luau (1607 lines)
+-- MODULE: 01_branding.luau (1617 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Branding and Interface Components
@@ -1303,6 +1314,25 @@ V3.Theme = (function()
 		Deep = P.CobaltDeep,
 	}
 	Theme.Accent = accent
+
+	-- Weak store for per-instance data. Roblox rejects unknown members on
+	-- Instance objects, so helper state lives in this table instead.
+	local meta = setmetatable({}, { __mode = "k" })
+	function Theme.setMeta(instance, key, value)
+		local bag = meta[instance]
+		if not bag then
+			bag = {}
+			meta[instance] = bag
+		end
+		bag[key] = value
+	end
+	function Theme.getMeta(instance, key)
+		local bag = meta[instance]
+		if bag then
+			return bag[key]
+		end
+		return nil
+	end
 
 	-- Low-level builders --------------------------------------------------------
 	function Theme.corner(parent, radius)
@@ -1437,7 +1467,6 @@ V3.Theme = (function()
 				rightLabel.Name = "HeaderRight"
 			end
 			Theme.divider(card, "HeaderLine", 0, headerH - 1, width, 0.45)
-			card:SetAttribute("ContentY", headerH)
 		end
 		return card, headerH
 	end
@@ -1944,8 +1973,7 @@ V3.Theme = (function()
 				button.Text = textPrefix .. text
 			end
 		end
-		button.__textPrefix = textPrefix
-		local hovered = false
+		Theme.setMeta(button, "textPrefix", textPrefix)
 		local function hover()
 			if primary then
 				Theme.animate(button, 0.12, { BackgroundColor3 = P.CobaltBright })
@@ -1986,14 +2014,12 @@ V3.Theme = (function()
 			if Core.destroyed then
 				return
 			end
-			hovered = true
 			hover()
 		end)
 		button.MouseLeave:Connect(function()
 			if Core.destroyed then
 				return
 			end
-			hovered = false
 			rest()
 		end)
 		button.MouseButton1Down:Connect(function()
@@ -2019,8 +2045,6 @@ V3.Theme = (function()
 				onClick(button)
 			end
 		end)
-		button.__hover = hover
-		button.__rest = rest
 		return button
 	end
 
@@ -2029,7 +2053,7 @@ V3.Theme = (function()
 		if button == nil then
 			return
 		end
-		button.Text = tostring(button.__textPrefix or "") .. tostring(text or "")
+		button.Text = tostring(Theme.getMeta(button, "textPrefix") or "") .. tostring(text or "")
 	end
 
 	function Theme.iconButton(parent, name, x, y, size, iconKind, onClick, opts)
@@ -2039,8 +2063,7 @@ V3.Theme = (function()
 			button.BackgroundTransparency = 0.15
 		end
 		local iconSize = opts.iconSize or math.floor(size * 0.5)
-		local iconRoot = Theme.icon(button, iconKind, math.floor((size - iconSize) / 2), math.floor((size - iconSize) / 2), iconSize, opts.iconColor or P.Subtext, "Icon_" .. tostring(iconKind))
-		button.__icon = iconRoot
+		Theme.icon(button, iconKind, math.floor((size - iconSize) / 2), math.floor((size - iconSize) / 2), iconSize, opts.iconColor or P.Subtext, "Icon_" .. tostring(iconKind))
 		Theme.attachTooltip(button, opts.tooltip or "", true)
 		return button
 	end
@@ -2570,7 +2593,6 @@ V3.Theme = (function()
 					ZIndex = 41,
 				})
 				Theme.corner(row, 6)
-				row:SetAttribute("Value", optionValue)
 				row.Activated:Connect(function()
 					if Core.destroyed then
 						return
@@ -2794,9 +2816,9 @@ V3.Theme = (function()
 			Size = UDim2.new(1, -20, 1, 0),
 			Active = true,
 		})
-		holder.__focused = false
+		local isFocused = false
 		local function styleFocus(focused)
-			holder.__focused = focused
+			isFocused = focused
 			local st = holder:FindFirstChildOfClass("UIStroke")
 			Theme.animate(holder, 0.12, { BackgroundColor3 = focused and P.Tile or (opts.fieldColor or P.Field) })
 			if st then
@@ -2819,13 +2841,13 @@ V3.Theme = (function()
 			end)
 			if opts.live then
 				box:GetPropertyChangedSignal("Text"):Connect(function()
-					if not Core.destroyed and holder.__focused then
+					if not Core.destroyed and isFocused then
 						onChanged(box.Text, false)
 					end
 				end)
 			end
 		end
-		box.__holder = holder
+		Theme.setMeta(box, "holder", holder)
 		return box
 	end
 
@@ -2835,7 +2857,6 @@ V3.Theme = (function()
 		pill:SetAttribute("KeepColor", true)
 		Theme.stroke(pill, color or P.CobaltSoft, opts.strokeTransparency == nil and 0.5 or opts.strokeTransparency, 1)
 		local label = Theme.label(pill, "Label", text or "", 0, 0, width, height or 22, opts.textSize or 9, color or P.CobaltSoft, true, Theme.CENTER)
-		pill.__label = label
 		return pill, label
 	end
 
@@ -8932,7 +8953,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 11_shell.luau (1097 lines)
+-- MODULE: 11_shell.luau (1085 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Application Shell
@@ -9010,6 +9031,7 @@ V3.Shell = (function()
 
 	-- Loading screen
 	local loadingRoot, loadingBarFill, loadingPercent, loadingMessage, loadingGlow, logoScale, loadingShine
+	local loadingBarHead, loadingInnerGlow
 	local loadingBeams, loadingParticles, loadingFadeTargets = {}, {}, nil
 	local loadingMessages = {
 		{ at = 0.0, text = "Initializing secure session" },
@@ -9085,7 +9107,7 @@ V3.Shell = (function()
 		innerGlow.AnchorPoint = Vector2.new(0.5, 0.5)
 		innerGlow.Position = UDim2.new(0.5, 0, 0.44, 0)
 		Theme.corner(innerGlow, 150)
-		loadingGlow:SetAttribute("InnerGlow", innerGlow)
+		loadingInnerGlow = innerGlow
 
 		buildParticles(loadingRoot, screen)
 
@@ -9126,7 +9148,7 @@ V3.Shell = (function()
 		loadingBarFill = Theme.frame(barTrack, "ProgressFill", 0, 0, 0, 5, P.Cobalt, 3, 0, 10)
 		Theme.gradient(loadingBarFill, P.Cobalt, P.CobaltBright, 0)
 		local fillGlow = Theme.frame(barTrack, "ProgressHead", 0, -1, 10, 7, P.SoftWhite, 3.5, 0.15, 11)
-		loadingBarFill:SetAttribute("Head", fillGlow)
+		loadingBarHead = fillGlow
 		Theme.label(center, "VersionTag", "VERSION " .. Core.Info.Version, 400, 340, 160, 18, 9, P.Muted, true, Theme.RIGHT, 9)
 		loadingPercent = Theme.label(center, "Percent", "0%", 520, 328, 40, 20, 10, P.CobaltSoft, true, Theme.RIGHT, 9)
 		loadingMessage = Theme.label(center, "Message", "Initializing secure session", 80, 340, 300, 20, 10, P.Subtext, false, Theme.LEFT, 9)
@@ -9175,7 +9197,7 @@ V3.Shell = (function()
 			local eased = 1 - (1 - t) ^ 2.2
 			local width = math.floor(LOADING_BAR_WIDTH * eased + 0.5)
 			loadingBarFill.Size = UDim2.fromOffset(width, 5)
-			local head = loadingBarFill:GetAttribute("Head")
+			local head = loadingBarHead
 			if head and head.Parent ~= nil then
 				head.Position = UDim2.fromOffset(math.max(0, width - 5), -1)
 				head.Visible = width > 4
@@ -9193,7 +9215,7 @@ V3.Shell = (function()
 				loadingShine.BackgroundTransparency = 0.35 + 0.25 * math.abs(math.sin(elapsed * 2.2))
 				loadingShine.Visible = reveal >= 1
 			end
-			local innerGlow = loadingGlow:GetAttribute("InnerGlow")
+			local innerGlow = loadingInnerGlow
 			local pulse = 0.5 + 0.5 * math.sin(elapsed * 1.9)
 			loadingGlow.BackgroundTransparency = 0.84 + pulse * 0.035
 			if innerGlow and innerGlow.Parent ~= nil then
@@ -9296,16 +9318,17 @@ V3.Shell = (function()
 		local stroke = Theme.stroke(button, P.Line, 1, 1)
 		local glyphColor = P.Subtext
 		local glyph = Theme.frame(button, "Glyph", 0, 0, 1, 1, P.Black, 0, 1, 13)
+		local hoverLines, hoverSquareStroke
 		if kind == "minimize" then
 			Theme.frame(glyph, "Line", 8, 15, 12, 2, glyphColor, 1, 0, 14)
 		elseif kind == "maximize" then
 			local sq = Theme.frame(glyph, "Square", 8, 8, 12, 12, P.Black, 2, 1, 14)
 			local sqStroke = Theme.stroke(sq, glyphColor, 0.05, 1.6)
 			sqStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-			button:SetAttribute("SquareStroke", sqStroke)
-			button:SetAttribute("Square", sq)
-			Theme.frame(sq, "Fill", 3, 3, 6, 6, P.CobaltBright, 1, 0, 15).Visible = false
-			button:SetAttribute("SquareFill", sq:FindFirstChild("Fill"))
+			hoverSquareStroke = sqStroke
+			local fill = Theme.frame(sq, "Fill", 3, 3, 6, 6, P.CobaltBright, 1, 0, 15)
+			fill.Visible = false
+			Theme.setMeta(button, "fill", fill)
 		else
 			local a = Theme.frame(glyph, "LineA", 8, 13, 12, 2, glyphColor, 1, 0, 14)
 			a.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -9315,7 +9338,7 @@ V3.Shell = (function()
 			b.AnchorPoint = Vector2.new(0.5, 0.5)
 			b.Position = UDim2.fromOffset(14, 14)
 			b.Rotation = -45
-			button:SetAttribute("Lines", { a, b })
+			hoverLines = { a, b }
 		end
 		button.MouseEnter:Connect(function()
 			if Core.destroyed then
@@ -9329,18 +9352,14 @@ V3.Shell = (function()
 				Theme.animate(stroke, 0.1, { Color = P.Cobalt, Transparency = 0.3 })
 			end
 			local color = danger and P.SoftWhite or P.Text
-			local lines = button:GetAttribute("Lines")
-			if lines then
-				for _, line in ipairs(lines) do
+			if hoverLines then
+				for _, line in ipairs(hoverLines) do
 					line.BackgroundColor3 = color
 				end
 			elseif kind == "minimize" then
 				glyph:FindFirstChild("Line").BackgroundColor3 = color
-			elseif kind == "maximize" then
-				local ss = button:GetAttribute("SquareStroke")
-				if ss then
-					ss.Color = color
-				end
+			elseif hoverSquareStroke then
+				hoverSquareStroke.Color = color
 			end
 		end)
 		button.MouseLeave:Connect(function()
@@ -9349,18 +9368,14 @@ V3.Shell = (function()
 			end
 			Theme.animate(button, 0.12, { BackgroundTransparency = 1 })
 			Theme.animate(stroke, 0.12, { Transparency = 1 })
-			local lines = button:GetAttribute("Lines")
-			if lines then
-				for _, line in ipairs(lines) do
+			if hoverLines then
+				for _, line in ipairs(hoverLines) do
 					line.BackgroundColor3 = P.Subtext
 				end
 			elseif kind == "minimize" then
 				glyph:FindFirstChild("Line").BackgroundColor3 = P.Subtext
-			elseif kind == "maximize" then
-				local ss = button:GetAttribute("SquareStroke")
-				if ss then
-					ss.Color = P.Subtext
-				end
+			elseif hoverSquareStroke then
+				hoverSquareStroke.Color = P.Subtext
 			end
 		end)
 		button.Activated:Connect(function()
@@ -9688,7 +9703,6 @@ V3.Shell = (function()
 		-- Keep the widget above the window if a display resize happens while hidden.
 		Shell.miniStatusDot = dot
 		Shell.miniStatusLabel = status
-		mini:SetAttribute("MiniScale", miniScale)
 	end
 
 	local function refreshMiniStatus()
@@ -9855,7 +9869,7 @@ V3.Shell = (function()
 			Theme.animate(windowScale, 0.22, { Scale = preferredScale() })
 			Theme.animate(Shell.window, 0.22, { Position = windowPosition(0) })
 			if Shell.maximizeButton then
-				local fill = Shell.maximizeButton:GetAttribute("SquareFill")
+				local fill = Theme.getMeta(Shell.maximizeButton, "fill")
 				if fill then
 					fill.Visible = false
 				end
@@ -9876,7 +9890,7 @@ V3.Shell = (function()
 		Shell.window.Position = UDim2.new(0.5, 0, 0.5, 0)
 		Theme.animate(windowScale, 0.24, { Scale = fit })
 		if Shell.maximizeButton then
-			local fill = Shell.maximizeButton:GetAttribute("SquareFill")
+			local fill = Theme.getMeta(Shell.maximizeButton, "fill")
 			if fill then
 				fill.Visible = true
 			end
@@ -9955,11 +9969,6 @@ V3.Shell = (function()
 		if state.active or state.phase ~= "idle" then
 			updateLoadingVisual(dt or (1 / 60))
 		end
-		if Shell.onlineDot then
-			if Shell.onlineDot:GetAttribute("Pulse") == nil then
-				Shell.onlineDot:SetAttribute("Pulse", 0)
-			end
-		end
 	end
 
 	-- Build ----------------------------------------------------------------------------
@@ -10035,7 +10044,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 12_ui_helpers.luau (614 lines)
+-- MODULE: 12_ui_helpers.luau (607 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Shared UI Helpers
@@ -10142,8 +10151,7 @@ V3.Ui = (function()
 			pill.ZIndex = 4
 			pillText.ZIndex = 5
 		end
-		local line = Theme.divider(root, "HeaderLine", 0, 53, Ui.W, 0.55)
-		root:SetAttribute("TitleLabel", titleLabel)
+		Theme.divider(root, "HeaderLine", 0, 53, Ui.W, 0.55)
 		return root, titleLabel
 	end
 
@@ -10480,7 +10488,6 @@ V3.Ui = (function()
 			Theme.label(stage, "StageHint", opts.hint, 14, 26, width - 28, 14, 8, P.Muted, false, Theme.LEFT, 12)
 		end
 		local content = Theme.frame(stage, "StageContent", 0, 0, width, height, P.Black, 0, 1, 6)
-		stage:SetAttribute("StageContent", content)
 		return stage, content
 	end
 
@@ -10533,11 +10540,6 @@ V3.Ui = (function()
 		-- Neck.
 		Theme.frame(root, "Neck", cx - 2, math.floor(height * 0.21), 4, math.max(3, torsoY - math.floor(height * 0.21) + 2), Core.mix(body, P.Midnight, 0.45), 1, 0, 8)
 
-		root:SetAttribute("FigureWidth", w)
-		root:SetAttribute("FigureHeight", height)
-		root:SetAttribute("TorsoTop", torsoY)
-		root:SetAttribute("TorsoBottom", torsoY + torsoH)
-		root:SetAttribute("CentreX", cx)
 		return root
 	end
 
@@ -10655,7 +10657,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 13_game_art.luau (170 lines)
+-- MODULE: 13_game_art.luau (168 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Game Artwork
@@ -10820,8 +10822,6 @@ V3.GameArt = (function()
 			local tag = Theme.label(root, "ArtTag", theme.tagline, 10, height - 18, width - 20, 12, 7, P.SoftWhite, true, Theme.LEFT, 8)
 			tag.TextTransparency = 0.15
 		end
-		root:SetAttribute("Accent", theme.accent)
-		root:SetAttribute("ThemeSeed", theme.seed)
 		return root, theme
 	end
 
@@ -12638,12 +12638,12 @@ do
 			refs.refreshActivity()
 			refs.refreshSystem()
 
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.overview
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.heroDate.Text = Core.dateStamp("%A, %B %d, %Y") .. "   \u{2022}   Midnight Elite"
 				refs.refreshStatus()
@@ -12657,7 +12657,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 21_page_games.luau (656 lines)
+-- MODULE: 21_page_games.luau (653 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Games Hub
@@ -12988,7 +12988,6 @@ do
 			local inspectorBody = Theme.frame(inspector, "InspectorBody", 0, 0, 396, 606, P.Black, 0, 1, 3)
 			refs.inspectorBody = inspectorBody
 			refs.snapshotLabels = {}
-			refs.noteHolder = nil
 
 			local function miniStat(parent, name, x, y, width, height, label, value, accent)
 				local tile = Theme.panel(parent, name, x, y, width, height, {
@@ -13032,7 +13031,6 @@ do
 			refs.refreshInspector = function()
 				clearChildren(inspectorBody)
 				refs.snapshotLabels = {}
-				refs.noteHolder = nil
 				local profile = Settings.selectedProfile()
 				if not profile then
 					Ui.empty(inspectorBody, "NoProfile", 12, 120, 372, 220, "No profile selected", "Pick a game on the left, or add a custom profile.", "games")
@@ -13129,13 +13127,12 @@ do
 
 				-- Profile note.
 				Theme.label(inspectorBody, "NoteLabel", "PROFILE NOTE", 14, 242, 200, 13, 8, P.Muted, true)
-				local noteBox = Theme.textbox(inspectorBody, "ProfileNote", 12, 258, 372, 32, "Add a short note for this game...", profile.note or "", function(text)
+				Theme.textbox(inspectorBody, "ProfileNote", 12, 258, 372, 32, "Add a short note for this game...", profile.note or "", function(text)
 					if Core.destroyed then
 						return
 					end
 					Settings.setNote(profile.id, text)
 				end, { textSize = 9, maxLength = 90 })
-				refs.noteHolder = noteBox.__holder or noteBox.Parent
 
 				-- Profile snapshot.
 				Theme.label(inspectorBody, "SnapshotLabel", "PROFILE SNAPSHOT", 14, 300, 200, 13, 8, P.Muted, true)
@@ -13296,19 +13293,19 @@ do
 			refs.refreshInspector()
 			refs.closeAddDialog = closeDialog
 
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		hide = function()
 			local page = V3.Nav.frames.games
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs and refs.closeAddDialog then
 				refs.closeAddDialog()
 			end
 		end,
 		show = function()
 			local page = V3.Nav.frames.games
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.refreshLibrary()
 				refs.refreshInspector()
@@ -14119,12 +14116,12 @@ do
 
 			showSub("aim")
 			refs.showSub = showSub
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function(subId)
 			local page = V3.Nav.frames.combat
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs and refs.showSub then
 				refs.showSub(subId or "aim")
 			end
@@ -14912,12 +14909,12 @@ do
 			end
 			refs.showSub = showSub
 			showSub("highlight")
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function(subId)
 			local page = V3.Nav.frames.visuals
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs and refs.showSub then
 				refs.showSub(subId or "highlight")
 			end
@@ -15377,12 +15374,12 @@ do
 			end
 
 			rebuildAll()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.players
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.rebuildList()
 				refs.rebuildInspector()
@@ -15506,8 +15503,8 @@ do
 				local y = 44 + (index - 1) * 29
 				local row = Ui.rowShell(active, "Override_" .. def.key, 12, y, 282, 25, { transparency = 0.5, radius = 7 })
 				Theme.label(row, "Label", def.label, 10, 0, 180, 25, 8.5, P.Subtext, false)
-				local pill = Ui.statePill(row, "State", 280 - 68, 3, false, "Enabled", "Off", { width = 60, height = 19 })
-				overrideLabels[def.key] = pill
+				local pill, pillLabel = Ui.statePill(row, "State", 280 - 68, 3, false, "Enabled", "Off", { width = 60, height = 19 })
+				overrideLabels[def.key] = { pill = pill, label = pillLabel }
 			end
 			refs.overrideLabels = overrideLabels
 
@@ -15573,11 +15570,11 @@ do
 			-- Preview + summary refresh
 			local function update()
 				local s = Settings.state
-				for key, pill in pairs(overrideLabels) do
+				for key, entry in pairs(overrideLabels) do
 					local on = s[key] == true
-					pill.__label.Text = on and "Enabled" or "Off"
-					pill.__label.TextColor3 = on and P.Green or P.Muted
-					local stroke = pill:FindFirstChildOfClass("UIStroke")
+					entry.label.Text = on and "Enabled" or "Off"
+					entry.label.TextColor3 = on and P.Green or P.Muted
+					local stroke = entry.pill:FindFirstChildOfClass("UIStroke")
 					if stroke then
 						stroke.Color = on and P.Green or P.Line
 					end
@@ -15718,12 +15715,12 @@ do
 				end
 			end)
 			update()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.world
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs and refs.worldUpdate then
 				refs.worldUpdate()
 			end
@@ -16411,12 +16408,12 @@ do
 			end)
 
 			showSub("tools")
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function(subId)
 			local page = V3.Nav.frames.misc
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if not refs or not refs.showSub then
 				return
 			end
@@ -16709,12 +16706,12 @@ do
 
 			refresh()
 			updateSide()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.keybinds
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.resetArmed = false
 				refs.refresh()
@@ -16723,7 +16720,7 @@ do
 		end,
 		hide = function()
 			local page = V3.Nav.frames.keybinds
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.resetArmed = false
 				if V3.Keybinds.isCapturing() then
@@ -16944,8 +16941,8 @@ do
 					dSub.Text = "Saves the current game's feature settings into a new config."
 					dField.Text = "CONFIG NAME"
 					dHint.Text = "Loading a config later changes only the game profile you are in."
-					nameInput.__holder.Visible = true
-					importInput.__holder.Visible = false
+					Theme.getMeta(nameInput, "holder").Visible = true
+					Theme.getMeta(importInput, "holder").Visible = false
 				elseif mode == "rename" then
 					local profile = Configs.selected()
 					if not profile then
@@ -16957,16 +16954,16 @@ do
 					dField.Text = "NEW NAME"
 					dHint.Text = "The config keeps its saved settings and update time."
 					nameInput.Text = profile.name
-					nameInput.__holder.Visible = true
-					importInput.__holder.Visible = false
+					Theme.getMeta(nameInput, "holder").Visible = true
+					Theme.getMeta(importInput, "holder").Visible = false
 				elseif mode == "import" then
 					refs.dialogTarget = nil
 					dTitle.Text = "Import Configuration"
 					dSub.Text = "Pasted config text becomes a new, separate config."
 					dField.Text = "EXPORTED TEXT"
 					dHint.Text = "Imports never overwrite existing configs and never change another game."
-					nameInput.__holder.Visible = false
-					importInput.__holder.Visible = true
+					Theme.getMeta(nameInput, "holder").Visible = false
+					Theme.getMeta(importInput, "holder").Visible = true
 				end
 				dialog.Visible = true
 			end
@@ -17370,12 +17367,12 @@ do
 			end)
 
 			refreshAll()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.configs
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.deleteArmed = false
 				refs.resetArmed = false
@@ -17385,7 +17382,7 @@ do
 		end,
 		hide = function()
 			local page = V3.Nav.frames.configs
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.deleteArmed = false
 				refs.resetArmed = false
@@ -17791,12 +17788,12 @@ do
 			end)
 
 			refs.refresh()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.errors
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.clearArmed = false
 				refs.refresh()
@@ -17804,7 +17801,7 @@ do
 		end,
 		hide = function()
 			local page = V3.Nav.frames.errors
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.clearArmed = false
 			end
@@ -18044,12 +18041,12 @@ do
 			end
 
 			refs.refresh()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.history
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.refresh()
 			end
@@ -18283,12 +18280,12 @@ do
 			end)
 
 			refs.previewUpdate()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.interface
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.resetArmed = false
 				refs.previewUpdate()
@@ -18296,7 +18293,7 @@ do
 		end,
 		hide = function()
 			local page = V3.Nav.frames.interface
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.resetArmed = false
 			end
@@ -18718,12 +18715,12 @@ do
 			refs.refreshSave()
 			refs.refreshAuth()
 			refs.refreshV2()
-			page.__refs = refs
+			Theme.setMeta(page, "refs", refs)
 			return page
 		end,
 		show = function()
 			local page = V3.Nav.frames.settings
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.resetGameArmed = false
 				refs.resetGlobalArmed = false
@@ -18734,7 +18731,7 @@ do
 		end,
 		hide = function()
 			local page = V3.Nav.frames.settings
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.resetGameArmed = false
 				refs.resetGlobalArmed = false
@@ -19764,7 +19761,7 @@ do
 			refreshLive(refs, now, false)
 		end)
 
-		page.__refs = refs
+		Theme.setMeta(page, "refs", refs)
 		return page
 	end
 
@@ -19772,7 +19769,7 @@ do
 		build = build,
 		show = function()
 			local page = V3.Nav.frames.universe
-			local refs = page and page.__refs
+			local refs = page and Theme.getMeta(page, "refs")
 			if refs then
 				refs.lastLive = -10
 				refreshLive(refs, os.clock(), true)
