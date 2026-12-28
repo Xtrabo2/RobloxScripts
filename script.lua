@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1235 lines)
+-- MODULE: 00_core.luau (1293 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.2.0",
+		Version = "3.3.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -802,9 +802,34 @@ V3.Core = (function()
 		ufQbReceiverPick = "",
 		ufQbThrowTiming = false,
 		ufQbTargetIndicators = false,
-		ufQbPracticeDistance = 30,
+		ufQbPracticeDistance = 60,
 		ufQbTimingSpeed = 100,
 		ufQbTimingWindow = 260,
+		-- Universe Football: Cheats (aimbot, magnet catch, defense, movement)
+		ufAimEnabled = false,
+		ufAimAutoThrow = false,
+		ufAimLeadMs = 300,
+		ufAimPower = 100,
+		ufMagEnabled = false,
+		ufMagRange = 35,
+		ufMagPull = 56,
+		ufCatchEnabled = false,
+		ufCatchJump = false,
+		ufCatchRadius = 7,
+		ufCarryBurst = false,
+		ufCarryBurstSpeed = 34,
+		ufTrajectoryEnabled = false,
+		ufTackleEnabled = false,
+		ufTackleSpeed = 42,
+		ufTackleRange = 7,
+		ufSpeedEnabled = false,
+		ufSpeedValue = 32,
+		ufJumpEnabled = false,
+		ufJumpValue = 95,
+		ufAutoSprint = false,
+		ufDiveBoost = false,
+		ufDivePower = 50,
+		ufStaminaLock = false,
 		-- Universe Football: Hitboxes (visual only)
 		ufHitboxShow = false,
 		ufHitboxFootball = false,
@@ -901,9 +926,20 @@ V3.Core = (function()
 		worldExposure = { -2, 2, 0.1 },
 		moveWalkSpeed = { 8, 200, 1 },
 		moveJumpPower = { 50, 300, 5 },
-		ufQbPracticeDistance = { 10, 120, 5 },
+		ufQbPracticeDistance = { 10, 150, 5 },
 		ufQbTimingSpeed = { 60, 140, 5 },
 		ufQbTimingWindow = { 100, 500, 10 },
+		ufAimLeadMs = { 0, 1200, 25 },
+		ufAimPower = { 50, 150, 5 },
+		ufMagRange = { 10, 150, 5 },
+		ufMagPull = { 16, 140, 2 },
+		ufCatchRadius = { 3, 16, 1 },
+		ufCarryBurstSpeed = { 18, 100, 1 },
+		ufTackleSpeed = { 16, 120, 2 },
+		ufTackleRange = { 3, 20, 1 },
+		ufSpeedValue = { 16, 120, 1 },
+		ufJumpValue = { 50, 250, 5 },
+		ufDivePower = { 10, 120, 2 },
 		ufHitboxScale = { 50, 200, 5 },
 		ufHitboxFillTransparency = { 20, 90, 1 },
 		ufHitboxOutlineWidth = { 1, 4, 1 },
@@ -1021,7 +1057,7 @@ V3.Core = (function()
 			return tostring(value) .. (key == "aimLeadMs" and " ms" or "%")
 		elseif key == "aimMaxDistance" or key == "triggerRange" or key == "diagRange" or key == "moveWalkSpeed" then
 			return tostring(value) .. " st"
-		elseif key == "triggerDelay" or key == "triggerCooldown" or key == "triggerBurstPause" then
+		elseif key == "triggerDelay" or key == "triggerCooldown" or key == "triggerBurstPause" or key == "ufAimLeadMs" then
 			return tostring(value) .. " ms"
 		elseif key == "triggerBurst" then
 			return tostring(value) .. (value == 1 and " shot" or " shots")
@@ -1046,9 +1082,11 @@ V3.Core = (function()
 			return tostring(value) .. " px"
 		elseif key == "ufQbTimingWindow" then
 			return tostring(value) .. " ms"
-		elseif key == "ufQbPracticeDistance" or key == "ufBallMaxDistance" or key == "ufPlayerMaxDistance" or key == "ufEspMaxDistance" then
+		elseif key == "ufQbPracticeDistance" or key == "ufBallMaxDistance" or key == "ufPlayerMaxDistance" or key == "ufEspMaxDistance" or key == "ufMagRange" or key == "ufCatchRadius" or key == "ufTackleRange" then
 			return tostring(value) .. " st"
-		elseif key == "ufHitboxScale" or key == "ufHitboxFillTransparency" or key == "ufQbTimingSpeed" or key == "ufBallScale" then
+		elseif key == "ufMagPull" or key == "ufCarryBurstSpeed" or key == "ufTackleSpeed" or key == "ufSpeedValue" or key == "ufDivePower" then
+			return tostring(value) .. " st/s"
+		elseif key == "ufHitboxScale" or key == "ufHitboxFillTransparency" or key == "ufQbTimingSpeed" or key == "ufBallScale" or key == "ufAimPower" then
 			return tostring(value) .. "%"
 		end
 		return tostring(value)
@@ -1056,6 +1094,26 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.3.0",
+			date = "2026-12-28",
+			name = "Universe Football Cheats Update",
+			summary = "Universe Football now has real live-match cheats: QB aimbot, magnet catch, auto catch, auto tackle, speed, jump and ball carrier burst.",
+			features = {
+				"QB Aimbot: locks the camera and cursor on the lead receiver, with lead time, throw power and auto throw (hold and release left click).",
+				"Magnet catch: pulls your own character to the predicted ball landing point, with range and pull speed sliders.",
+				"Auto catch and auto jump: taps the catch input when the ball is in reach and jumps for high balls.",
+				"Auto tackle: chases the ball carrier and presses E (dive) when the carrier is in range.",
+				"Movement cheats: run speed, jump power, always sprint (Left Shift), dive boost and a local stamina lock.",
+				"Ball carrier burst: extra run speed when a defender is close while you carry the ball.",
+				"Ball trajectory: draws the predicted flight path of a thrown ball.",
+				"New tabs: QB Aim, Catch, Defense and Move. Legit and Blatant presets set every cheat in one click.",
+				"Input pauses while the XTRAA window is open so auto clicks never touch the dashboard.",
+			},
+			fixes = {
+				"Throw timing trainer, ball tracking, hitboxes, player tracking and ESP stay in the same dashboard.",
+			},
+		},
 		{
 			version = "3.2.0",
 			date = "2026-12-28",
@@ -6058,7 +6116,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 09_runtime.luau (2444 lines)
+-- MODULE: 09_runtime.luau (2450 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Runtime
@@ -7927,6 +7985,8 @@ V3.Runtime = (function()
 	local movementCharacter = nil
 	local appliedWalk, appliedJump = false, false
 	local noclipParts = {}
+	-- Set by the Universe Football cheats while they control WalkSpeed/JumpPower.
+	Runtime.footballMoveHold = false
 
 	local function restoreMovement()
 		if movementCharacter then
@@ -7982,7 +8042,11 @@ V3.Runtime = (function()
 		if not okHum then
 			humanoid = nil
 		end
-		if humanoid then
+		if humanoid and Runtime.footballMoveHold then
+			-- The Universe Football cheats own WalkSpeed and JumpPower this frame.
+			appliedWalk = false
+			appliedJump = false
+		elseif humanoid then
 			if state.moveWalkEnabled then
 				if not appliedWalk or humanoid.WalkSpeed ~= state.moveWalkSpeed then
 					pcall(function()
@@ -11012,16 +11076,17 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 14_football.luau (1323 lines)
+-- MODULE: 14_football.luau (2777 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Universe Football Runtime
--- Client-side live helpers: receiver targets, throw timing trainer, ball
--- tracking, read-only hitbox visualisation, player and football ESP overlays
--- and an on-screen live HUD. Works in live NFL Universe Football matches and in
--- authorized training places. Every helper is read-only and gated by V3.Auth.
--- No collision, hitbox or character properties are changed, and other players
--- are never modified.
+-- Client-side live cheats and helpers for NFL Universe Football: QB aimbot
+-- with auto throw, magnet catch, auto catch and jump, auto tackle, ball
+-- carrier burst, speed and jump cheats, dive boost, stamina lock, ball
+-- trajectory, receiver targets, throw timing trainer, ball tracking,
+-- read-only hitbox visualisation, ESP overlays and a live HUD.
+-- Cheats act on your own character and your own inputs only. The ball, other
+-- players and game data are never changed. Every tool is gated by V3.Auth.
 V3.Football = (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -11052,7 +11117,7 @@ V3.Football = (function()
 	local receiverTeamKnown = false
 	local ballPart = nil
 	local ballLabel = nil
-	local ballState = { found = false, name = "Football", distance = 0, speed = 0 }
+	local ballState = { found = false, name = "Football", distance = 0, speed = 0, velocity = nil, position = nil }
 	local practice = {
 		phase = 0,
 		cycle = 1.6,
@@ -11064,6 +11129,103 @@ V3.Football = (function()
 		lastGrade = "Ready",
 		lastOffsetMs = 0,
 		feedback = "Turn on Throw timing trainer, then press Space in the green window.",
+	}
+
+	-- Cheat engine state. Every timer uses the frame clock below, not os.clock,
+	-- so hold times, cooldowns and dive pushes measure real frame time.
+	local cheat = {
+		time = 0,
+		guiBlocked = false,
+		character = nil,
+		aimActive = false,
+		aimTargetName = nil,
+		aimLockedFor = 0,
+		aimState = "Off",
+		aimError = 1,
+		holding = false,
+		holdStart = 0,
+		holdDuration = 0,
+		releaseAt = nil,
+		throwCooldownUntil = 0,
+		throws = 0,
+		lastThrowAt = -10,
+		lastThrowTarget = nil,
+		magnetActive = false,
+		magnetDistance = 0,
+		ballFlight = false,
+		ballLoose = false,
+		ballHeldBy = nil,
+		ballHeldByLocal = false,
+		ballLanding = nil,
+		ballRelSpeed = 0,
+		catchClicks = 0,
+		catchJumps = 0,
+		lastCatchAt = -10,
+		lastJumpAt = -10,
+		carrierName = nil,
+		carrierDistance = 0,
+		carrierTeam = nil,
+		defenseActive = false,
+		defenseState = "Off",
+		tackles = 0,
+		lastTackleAt = -10,
+		tackleCooldownUntil = 0,
+		autoDiveAt = -10,
+		appliedWalk = false,
+		appliedJump = false,
+		burstActive = false,
+		diveUntil = 0,
+		diveDir = nil,
+		divePower = 0,
+		staminaLocked = 0,
+		staminaCount = 0,
+		staminaScanAt = -10,
+		staminaTargets = {},
+		staminaTops = {},
+		staminaCharacter = nil,
+		baseline = nil,
+		baselineCharacter = nil,
+		autoRotateOriginal = nil,
+		autoRotateCharacter = nil,
+		autoRotateOwned = false,
+		faceRequested = false,
+		heldFrames = 0,
+	}
+	local inputState = {
+		mouseDown = false,
+		mouseDownAt = 0,
+		mouseReleaseAt = nil,
+		sprintHeld = false,
+		pendingKeys = {},
+		lastBackend = nil,
+	}
+	local lastPreset = ""
+	local applyingPreset = false
+	local PRESETS = {
+		Legit = {
+			ufEnabled = true, ufHudEnabled = true, ufTrainingFeedback = true,
+			ufAimEnabled = true, ufAimAutoThrow = false, ufAimLeadMs = 250, ufAimPower = 95,
+			ufQbTargetIndicators = true, ufQbReceiverMode = "Nearest",
+			ufMagEnabled = true, ufMagRange = 25, ufMagPull = 24,
+			ufCatchEnabled = true, ufCatchJump = false, ufCatchRadius = 6,
+			ufCarryBurst = false, ufCarryBurstSpeed = 26, ufTrajectoryEnabled = true,
+			ufTackleEnabled = true, ufTackleSpeed = 28, ufTackleRange = 6,
+			ufSpeedEnabled = true, ufSpeedValue = 22,
+			ufJumpEnabled = false, ufJumpValue = 60,
+			ufAutoSprint = false, ufDiveBoost = false, ufDivePower = 36, ufStaminaLock = false,
+		},
+		Blatant = {
+			ufEnabled = true, ufHudEnabled = true, ufTrainingFeedback = true,
+			ufAimEnabled = true, ufAimAutoThrow = true, ufAimLeadMs = 350, ufAimPower = 115,
+			ufQbTargetIndicators = true, ufQbReceiverMode = "Nearest",
+			ufMagEnabled = true, ufMagRange = 60, ufMagPull = 70,
+			ufCatchEnabled = true, ufCatchJump = true, ufCatchRadius = 11,
+			ufCarryBurst = true, ufCarryBurstSpeed = 52, ufTrajectoryEnabled = true,
+			ufTackleEnabled = true, ufTackleSpeed = 62, ufTackleRange = 11,
+			ufSpeedEnabled = true, ufSpeedValue = 60,
+			ufJumpEnabled = true, ufJumpValue = 140,
+			ufAutoSprint = true, ufDiveBoost = true, ufDivePower = 86, ufStaminaLock = true,
+		},
 	}
 
 	local function clamp(value, lo, hi)
@@ -11237,6 +11399,14 @@ V3.Football = (function()
 	local ballTracer = Theme.frame(tracerLayer, "UF_BallTracer", 0, 0, 1, 2, P.CobaltSoft, 1, 0, 3)
 	ballTracer.AnchorPoint = Vector2.new(0, 0.5)
 	ballTracer.Visible = false
+
+	-- Predicted ball flight dots (one pooled dot per prediction step). ---------------
+	local trajectoryPool = pool(14, function(index)
+		local dot = Theme.frame(ballLayer, "UF_TrajDot_" .. index, 0, 0, 6, 6, P.CobaltSoft, 3, 0.2, 3)
+		dot.Visible = false
+		Theme.stroke(dot, P.MidnightDeep, 0.35, 1)
+		return { dot = dot }
+	end)
 
 	-- QB target indicator. -------------------------------------------------------------
 	local targetBox = Theme.frame(qbLayer, "UF_TargetBox", 0, 0, 10, 10, P.Black, 0, 1, 6)
@@ -11425,6 +11595,11 @@ V3.Football = (function()
 		if ballTracer.Visible then
 			ballTracer.Visible = false
 		end
+		for _, entry in ipairs(trajectoryPool) do
+			if entry.dot.Visible then
+				entry.dot.Visible = false
+			end
+		end
 		if targetBox.Visible then
 			targetBox.Visible = false
 		end
@@ -11561,30 +11736,36 @@ V3.Football = (function()
 		if ballPart == nil then
 			ballState.found = false
 			ballState.speed = 0
+			ballState.position = nil
 			return nil
 		end
 		local pos = partPosition(ballPart)
 		if pos == nil then
 			ballState.found = false
 			ballState.speed = 0
+			ballState.position = nil
 			return nil
 		end
 		local refPos = localRootPosition()
 		ballState.found = true
 		ballState.name = tostring(ballLabel or ballPart.Name or "Football")
 		ballState.distance = refPos and distanceBetween(refPos, pos) or 0
+		ballState.position = pos
 		local okVel, velocity = pcall(function()
 			return ballPart.AssemblyLinearVelocity
 		end)
 		if okVel and typeof(velocity) == "Vector3" then
+			ballState.velocity = velocity
 			ballState.speed = math.sqrt(velocity.X * velocity.X + velocity.Y * velocity.Y + velocity.Z * velocity.Z)
 		else
 			local okV2, oldVelocity = pcall(function()
 				return ballPart.Velocity
 			end)
 			if okV2 and typeof(oldVelocity) == "Vector3" then
+				ballState.velocity = oldVelocity
 				ballState.speed = math.sqrt(oldVelocity.X * oldVelocity.X + oldVelocity.Y * oldVelocity.Y + oldVelocity.Z * oldVelocity.Z)
 			else
+				ballState.velocity = Vector3.new(0, 0, 0)
 				ballState.speed = 0
 			end
 		end
@@ -11863,8 +12044,13 @@ V3.Football = (function()
 	end
 
 	-- Section reset (only Universe Football keys). -------------------------------------
+	local AIM_KEYS = { "ufQbReceiverMode", "ufQbReceiverPick", "ufQbThrowTiming", "ufQbTargetIndicators", "ufQbPracticeDistance", "ufQbTimingSpeed", "ufQbTimingWindow", "ufAimEnabled", "ufAimAutoThrow", "ufAimLeadMs", "ufAimPower" }
 	local RESET_GROUPS = {
-		qb = { "ufQbReceiverMode", "ufQbReceiverPick", "ufQbThrowTiming", "ufQbTargetIndicators", "ufQbPracticeDistance", "ufQbTimingSpeed", "ufQbTimingWindow" },
+		qb = AIM_KEYS,
+		aim = AIM_KEYS,
+		catch = { "ufMagEnabled", "ufMagRange", "ufMagPull", "ufCatchEnabled", "ufCatchJump", "ufCatchRadius", "ufCarryBurst", "ufCarryBurstSpeed", "ufTrajectoryEnabled" },
+		defense = { "ufTackleEnabled", "ufTackleSpeed", "ufTackleRange" },
+		move = { "ufSpeedEnabled", "ufSpeedValue", "ufJumpEnabled", "ufJumpValue", "ufAutoSprint", "ufDiveBoost", "ufDivePower", "ufStaminaLock" },
 		hitbox = { "ufHitboxShow", "ufHitboxFootball", "ufHitboxPlayers", "ufHitboxOutline", "ufHitboxScale", "ufHitboxFillTransparency", "ufHitboxOutlineWidth", "ufHitboxFillColor", "ufHitboxOutlineColor" },
 		ball = { "ufBallTracking", "ufBallInfo", "ufBallDistance", "ufBallIndicators", "ufBallMaxDistance", "ufBallScale", "ufBallColor", "ufBallOutlineColor" },
 		player = { "ufPlayerInfo", "ufPlayerTrack", "ufPlayerIndicators", "ufPlayerNames", "ufPlayerDistance", "ufPlayerOutlines", "ufPlayerMaxDistance", "ufPlayerColor", "ufPlayerOutlineWidth" },
@@ -11881,7 +12067,7 @@ V3.Football = (function()
 			for _, key in ipairs(ALL_RESET) do
 				table.insert(keys, key)
 			end
-			for _, name in ipairs({ "qb", "hitbox", "ball", "player", "visuals" }) do
+			for _, name in ipairs({ "aim", "catch", "defense", "move", "hitbox", "ball", "player", "visuals" }) do
 				for _, key in ipairs(RESET_GROUPS[name]) do
 					table.insert(keys, key)
 				end
@@ -11896,17 +12082,1199 @@ V3.Football = (function()
 				Settings.set(key, Core.GAME_DEFAULTS[key], { source = "user", sound = false })
 			end
 		end
-		if section == "qb" or section == "all" then
+		if section == "qb" or section == "aim" or section == "all" then
 			selectedReceiverValue = "auto"
 			lastReceiverRefresh = -10
 			Football.resetStats()
 			practice.phase = 0
 		end
+		lastPreset = ""
 		Settings.save("uf-reset-" .. section, { silent = true })
 		if Core.logActivity then
 			Core.logActivity("Universe Football " .. section .. " settings reset", "training")
 		end
 		return true
+	end
+
+	-- Cheat engine: input simulation --------------------------------------------------
+	-- Xeno provides the Universal Naming Convention mouse and key functions. The
+	-- VirtualInputManager service is the fallback. Nothing is sent while the XTRAA
+	-- window is open, so synthetic clicks can never press dashboard controls.
+	local function shellOpen()
+		local ok, visible = pcall(function()
+			return V3.Shell ~= nil and type(V3.Shell.isVisible) == "function" and V3.Shell.isVisible() == true
+		end)
+		return ok and visible == true
+	end
+
+	local function canSendInput()
+		return Core.loaded == true and Auth.allowed() == true and Settings.state.ufEnabled == true and not shellOpen()
+	end
+
+	local function getVim()
+		local ok, vim = pcall(function()
+			return game:GetService("VirtualInputManager")
+		end)
+		if ok and vim ~= nil and type(vim.SendMouseButtonEvent) == "function" then
+			return vim
+		end
+		local okGlobal, globalVim = pcall(function()
+			return VirtualInputManager
+		end)
+		if okGlobal and globalVim ~= nil and type(globalVim.SendMouseButtonEvent) == "function" then
+			return globalVim
+		end
+		return nil
+	end
+
+	local function pressMouse()
+		if inputState.mouseDown then
+			return true
+		end
+		local ok = false
+		if type(mouse1press) == "function" then
+			ok = pcall(mouse1press)
+			if ok then
+				inputState.backend = "mouse"
+			end
+		end
+		if not ok then
+			local vim = getVim()
+			if vim ~= nil then
+				local vp = viewportSize()
+				local cx = math.floor((vp.X or 0) * 0.5)
+				local cy = math.floor((vp.Y or 0) * 0.5)
+				ok = pcall(function()
+					vim:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+				end)
+				if ok then
+					inputState.backend = "vim"
+				end
+			end
+		end
+		if ok then
+			inputState.mouseDown = true
+			inputState.mouseDownAt = cheat.time
+			inputState.mouseReleaseAt = nil
+			inputState.lastBackend = inputState.backend == "vim" and "VirtualInputManager" or "Mouse API"
+		end
+		return ok
+	end
+
+	local function releaseMouse()
+		if not inputState.mouseDown then
+			inputState.mouseReleaseAt = nil
+			return true
+		end
+		local ok = false
+		if inputState.backend == "mouse" and type(mouse1release) == "function" then
+			ok = pcall(mouse1release)
+		end
+		if not ok then
+			local vim = getVim()
+			if vim ~= nil then
+				local vp = viewportSize()
+				local cx = math.floor((vp.X or 0) * 0.5)
+				local cy = math.floor((vp.Y or 0) * 0.5)
+				ok = pcall(function()
+					vim:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+				end)
+			end
+		end
+		inputState.mouseDown = false
+		inputState.mouseReleaseAt = nil
+		inputState.backend = nil
+		return ok
+	end
+
+	local function keyEvent(name, down)
+		local okCode, code = pcall(function()
+			return Enum.KeyCode[name]
+		end)
+		if not okCode or code == nil then
+			return false
+		end
+		local ok = false
+		local funcName = down and "keypress" or "keyrelease"
+		local fn = nil
+		if down then
+			if type(keypress) == "function" then
+				fn = keypress
+			end
+		elseif type(keyrelease) == "function" then
+			fn = keyrelease
+		end
+		if fn ~= nil then
+			ok = pcall(fn, code)
+			if not ok and code.Value ~= nil then
+				ok = pcall(fn, code.Value)
+			end
+		end
+		if not ok then
+			local vim = getVim()
+			if vim ~= nil and type(vim.SendKeyEvent) == "function" then
+				ok = pcall(function()
+					vim:SendKeyEvent(code, down, game)
+				end)
+				if not ok and code.Value ~= nil then
+					ok = pcall(function()
+						vim:SendKeyEvent(code.Value, down, game)
+					end)
+				end
+			end
+		end
+		return ok
+	end
+
+	local function tapKey(name, hold)
+		if keyEvent(name, true) then
+			table.insert(inputState.pendingKeys, { name = name, at = cheat.time + (hold or 0.07) })
+			return true
+		end
+		return false
+	end
+
+	local function moveCursorTo(x, y)
+		if type(mousemoveabs) == "function" then
+			pcall(mousemoveabs, x, y)
+			inputState.lastBackend = "Mouse API"
+			return true
+		end
+		return false
+	end
+
+	local function releaseInputs()
+		if inputState.mouseDown then
+			releaseMouse()
+		end
+		inputState.mouseReleaseAt = nil
+		if inputState.sprintHeld then
+			keyEvent("LeftShift", false)
+			inputState.sprintHeld = false
+		end
+		for index = #inputState.pendingKeys, 1, -1 do
+			local item = inputState.pendingKeys[index]
+			keyEvent(item.name, false)
+			inputState.pendingKeys[index] = nil
+		end
+		cheat.holding = false
+		cheat.releaseAt = nil
+	end
+
+	local function processInputQueue()
+		if inputState.mouseReleaseAt ~= nil and cheat.time >= inputState.mouseReleaseAt then
+			releaseMouse()
+		end
+		for index = #inputState.pendingKeys, 1, -1 do
+			local item = inputState.pendingKeys[index]
+			if cheat.time >= item.at then
+				keyEvent(item.name, false)
+				table.remove(inputState.pendingKeys, index)
+			end
+		end
+	end
+
+	-- Cheat engine: own character movement --------------------------------------------
+	local function flatDistance(a, b)
+		if a == nil or b == nil then
+			return math.huge
+		end
+		local dx, dz = a.X - b.X, a.Z - b.Z
+		return math.sqrt(dx * dx + dz * dz)
+	end
+
+	local function relativeSpeed(a, b)
+		if a == nil or b == nil then
+			return 0
+		end
+		local dx, dy, dz = a.X - b.X, a.Y - b.Y, a.Z - b.Z
+		return math.sqrt(dx * dx + dy * dy + dz * dz)
+	end
+
+	local function readVelocity(part)
+		if part == nil then
+			return Vector3.new(0, 0, 0)
+		end
+		local ok, velocity = pcall(function()
+			return part.AssemblyLinearVelocity
+		end)
+		if ok and typeof(velocity) == "Vector3" then
+			return velocity
+		end
+		local okOld, old = pcall(function()
+			return part.Velocity
+		end)
+		if okOld and typeof(old) == "Vector3" then
+			return old
+		end
+		return Vector3.new(0, 0, 0)
+	end
+
+	local function localCharacterData()
+		local okChar, character = pcall(function()
+			return localPlayer.Character
+		end)
+		if not okChar or character == nil then
+			return nil, nil, nil
+		end
+		local okHum, humanoid = pcall(function()
+			return character:FindFirstChildOfClass("Humanoid")
+		end)
+		if not okHum then
+			humanoid = nil
+		end
+		local okRoot, root = pcall(function()
+			return character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart
+		end)
+		if not okRoot then
+			root = nil
+		end
+		return character, humanoid, root
+	end
+
+	local function faceDirection(root, rootPos, ux, uz)
+		if root == nil or rootPos == nil then
+			return
+		end
+		local len = math.sqrt(ux * ux + uz * uz)
+		if len < 0.01 then
+			return
+		end
+		ux, uz = ux / len, uz / len
+		cheat.faceRequested = true
+		pcall(function()
+			root.CFrame = CFrame.lookAt(rootPos, Vector3.new(rootPos.X + ux, rootPos.Y, rootPos.Z + uz))
+		end)
+	end
+
+	local function facePosition(root, rootPos, targetPos)
+		if targetPos == nil then
+			return
+		end
+		faceDirection(root, rootPos, targetPos.X - (rootPos and rootPos.X or 0), targetPos.Z - (rootPos and rootPos.Z or 0))
+	end
+
+	-- Drive the local character toward a point. Only the local root velocity is used.
+	local function steerToward(root, rootPos, targetPos, speed, alpha, face)
+		if root == nil or rootPos == nil or targetPos == nil then
+			return 0
+		end
+		local dx, dz = targetPos.X - rootPos.X, targetPos.Z - rootPos.Z
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist < 0.05 then
+			return dist
+		end
+		local ux, uz = dx / dist, dz / dist
+		local want = dist < 0.75 and 0 or math.min(speed, math.max(4, dist * 7))
+		if face then
+			faceDirection(root, rootPos, ux, uz)
+		end
+		local vel = readVelocity(root)
+		local a = clamp(alpha or 0.5, 0.05, 1)
+		local vx = vel.X + (ux * want - vel.X) * a
+		local vz = vel.Z + (uz * want - vel.Z) * a
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.new(vx, vel.Y, vz)
+		end)
+		return dist
+	end
+
+	local function startDive(root, rootPos, ux, uz, power)
+		local len = math.sqrt(ux * ux + uz * uz)
+		if len < 0.01 then
+			return false
+		end
+		ux, uz = ux / len, uz / len
+		cheat.diveDir = Vector3.new(ux, 0, uz)
+		cheat.divePower = clamp(tonumber(power) or 50, 10, 160)
+		cheat.diveUntil = cheat.time + 0.26
+		if root ~= nil and rootPos ~= nil then
+			faceDirection(root, rootPos, ux, uz)
+		end
+		return true
+	end
+
+	local function resetCheatRuntime()
+		cheat.aimActive = false
+		cheat.aimTargetName = nil
+		cheat.aimLockedFor = 0
+		cheat.aimState = "Off"
+		cheat.aimError = 1
+		cheat.magnetActive = false
+		cheat.magnetDistance = 0
+		cheat.ballFlight = false
+		cheat.ballLoose = false
+		cheat.ballHeldBy = nil
+		cheat.ballHeldByLocal = false
+		cheat.ballLanding = nil
+		cheat.ballRelSpeed = 0
+		cheat.carrierName = nil
+		cheat.carrierDistance = 0
+		cheat.carrierTeam = nil
+		cheat.defenseActive = false
+		cheat.defenseState = "Off"
+		cheat.diveUntil = 0
+		cheat.diveDir = nil
+		cheat.burstActive = false
+		cheat.staminaTargets = {}
+		cheat.staminaTops = {}
+		cheat.staminaLocked = 0
+		cheat.staminaCount = 0
+		cheat.staminaScanAt = -10
+		cheat.staminaCharacter = nil
+		cheat.heldFrames = 0
+		cheat.faceRequested = false
+		cheat.autoRotateOwned = false
+		cheat.autoRotateOriginal = nil
+		cheat.autoRotateCharacter = nil
+		cheat.baseline = nil
+		cheat.baselineCharacter = nil
+	end
+
+	-- Remember the character's own movement values before the first write, so
+	-- disable, lock, respawn and destroy give the game's values back exactly.
+	local function ensureBaseline(humanoid)
+		if humanoid == nil then
+			return
+		end
+		if cheat.baseline ~= nil and cheat.baselineCharacter == cheat.character then
+			return
+		end
+		local okW, walk = pcall(function()
+			return humanoid.WalkSpeed
+		end)
+		local okP, power = pcall(function()
+			return humanoid.JumpPower
+		end)
+		local okU, rawUsePower = pcall(function()
+			return humanoid.UseJumpPower
+		end)
+		local usePower = nil
+		if okU and type(rawUsePower) == "boolean" then
+			usePower = rawUsePower
+		end
+		cheat.baseline = {
+			walk = (okW and tonumber(walk)) or 16,
+			jumpPower = (okP and tonumber(power)) or 50,
+			useJumpPower = usePower,
+		}
+		cheat.baselineCharacter = cheat.character
+	end
+
+	local function baselineWalk()
+		local b = cheat.baseline
+		return (b ~= nil and tonumber(b.walk)) or 16
+	end
+
+	local function baselineJumpPower()
+		local b = cheat.baseline
+		return (b ~= nil and tonumber(b.jumpPower)) or 50
+	end
+
+	local function baselineUseJumpPower()
+		local b = cheat.baseline
+		return not (b ~= nil and b.useJumpPower == false)
+	end
+
+	-- Facing is written through root.CFrame; turn AutoRotate off while cheats own
+	-- the facing and give the original value back when they stop.
+	local function updateAutoRotate(humanoid, want)
+		if humanoid == nil then
+			return
+		end
+		if cheat.autoRotateCharacter ~= cheat.character or cheat.autoRotateOriginal == nil then
+			local okA, value = pcall(function()
+				return humanoid.AutoRotate
+			end)
+			cheat.autoRotateOriginal = nil
+			if okA and type(value) == "boolean" then
+				cheat.autoRotateOriginal = value
+			end
+			cheat.autoRotateCharacter = cheat.character
+		end
+		if want then
+			cheat.autoRotateOwned = true
+			pcall(function()
+				humanoid.AutoRotate = false
+			end)
+		elseif cheat.autoRotateOwned then
+			cheat.autoRotateOwned = false
+			local original = cheat.autoRotateOriginal ~= false
+			pcall(function()
+				humanoid.AutoRotate = original
+			end)
+		end
+	end
+
+	local function restoreMovement()
+		local _, humanoid = localCharacterData()
+		if humanoid ~= nil then
+			if cheat.appliedWalk then
+				local walk = baselineWalk()
+				pcall(function()
+					humanoid.WalkSpeed = walk
+				end)
+			end
+			if cheat.appliedJump then
+				local power = baselineJumpPower()
+				local usePower = baselineUseJumpPower()
+				pcall(function()
+					humanoid.UseJumpPower = usePower
+					humanoid.JumpPower = power
+				end)
+			end
+			if cheat.autoRotateOwned then
+				local original = cheat.autoRotateOriginal ~= false
+				pcall(function()
+					humanoid.AutoRotate = original
+				end)
+			end
+		end
+		cheat.appliedWalk = false
+		cheat.appliedJump = false
+		cheat.burstActive = false
+		cheat.autoRotateOwned = false
+		Runtime.footballMoveHold = false
+	end
+
+	local function shutdownCheats()
+		releaseInputs()
+		restoreMovement()
+		resetCheatRuntime()
+		cheat.character = nil
+	end
+
+	-- Cheat engine: ball prediction and carrier detection -----------------------------
+	local function gravityValue()
+		local ok, g = pcall(function()
+			return Workspace.Gravity
+		end)
+		if ok and type(g) == "number" and g > 0 then
+			return g
+		end
+		return 196.2
+	end
+
+	-- Where a free ball reaches catch height. Returns the landing point and time.
+	local function predictLanding(ballPos, ballVel, rootY)
+		if ballPos == nil or ballVel == nil then
+			return nil, nil
+		end
+		local g = gravityValue()
+		local baseY = rootY or ballPos.Y
+		local catchY = baseY + 2.0
+		local y0, vy = ballPos.Y, ballVel.Y
+		local function fallTime(height)
+			local a = 0.5 * g
+			local b = -vy
+			local c = height - y0
+			local disc = b * b - 4 * a * c
+			if disc >= 0 then
+				local t = (-b + math.sqrt(disc)) / (2 * a)
+				if t >= 0 then
+					return t
+				end
+			end
+			return nil
+		end
+		local t = fallTime(catchY)
+		if t == nil then
+			t = fallTime(baseY - 1.0)
+		end
+		if t == nil then
+			t = 0.25
+		end
+		t = clamp(t, 0, 3.0)
+		return Vector3.new(ballPos.X + ballVel.X * t, catchY, ballPos.Z + ballVel.Z * t), t
+	end
+
+	local function findCarrier(ballPos, ballVel)
+		if ballPos == nil then
+			return nil, nil
+		end
+		local best, bestDist = nil, 5.5
+		-- A ball welded or anchored to a carrier can read zero velocity, so a
+		-- slow ball near a player counts as carried even if that player runs.
+		local ballSpeed = 0
+		if ballVel ~= nil then
+			ballSpeed = math.sqrt(ballVel.X * ballVel.X + ballVel.Y * ballVel.Y + ballVel.Z * ballVel.Z)
+		end
+		for _, entity in ipairs(Runtime.playerEntities) do
+			if entity.player ~= nil and entity.player ~= localPlayer then
+				local pos = partPosition(entity.root) or entity.position
+				if pos ~= nil then
+					local d = distanceBetween(pos, ballPos)
+					if d <= 5.0 and d < bestDist then
+						local entityVel = readVelocity(entity.root)
+						if relativeSpeed(ballVel, entityVel) <= 12 or ballSpeed < 4 then
+							best, bestDist = entity, d
+						end
+					end
+				end
+			end
+		end
+		return best, bestDist
+	end
+
+	local function classifyBall(rootPos, root, character)
+		local info = {
+			pos = nil,
+			vel = Vector3.new(0, 0, 0),
+			speed = 0,
+			localDist = math.huge,
+			relSpeed = 0,
+			heldByLocal = false,
+			inFlight = false,
+			loose = false,
+			carrier = nil,
+			carrierDist = math.huge,
+			landing = nil,
+			landingDist = math.huge,
+		}
+		if not ballState.found or ballState.position == nil then
+			return info
+		end
+		local pos = ballState.position
+		local vel = ballState.velocity or Vector3.new(0, 0, 0)
+		local speed = tonumber(ballState.speed) or 0
+		info.pos, info.vel, info.speed = pos, vel, speed
+		local rootVel = Vector3.new(0, 0, 0)
+		if rootPos ~= nil and root ~= nil then
+			rootVel = readVelocity(root)
+			info.localDist = distanceBetween(rootPos, pos)
+		end
+		info.relSpeed = relativeSpeed(vel, rootVel)
+		local carrier, carrierDist = findCarrier(pos, vel)
+		info.carrier = carrier
+		info.carrierDist = carrierDist or math.huge
+		local descendant = character ~= nil and ballPart ~= nil and isDescendantOf(ballPart, character)
+		-- Possession fallback for games that keep a carried ball in Workspace:
+		-- tight to the feet, at body height, slow relative to the player, and
+		-- stable for two frames so a loose rolling ball is not called held.
+		local dy = math.abs(pos.Y - (rootPos and rootPos.Y or pos.Y))
+		local nearBody = rootPos ~= nil and carrier == nil and flatDistance(rootPos, pos) <= 2.5 and dy <= 4.5 and info.relSpeed < 7
+		if descendant then
+			cheat.heldFrames = 0
+		elseif nearBody then
+			cheat.heldFrames = cheat.heldFrames + 1
+		else
+			cheat.heldFrames = 0
+		end
+		local heldLocal = descendant == true or (nearBody and cheat.heldFrames >= 2)
+		info.heldByLocal = heldLocal
+		info.inFlight = (not heldLocal) and carrier == nil and speed >= 12
+		info.loose = (not heldLocal) and carrier == nil and (not info.inFlight)
+		if (info.inFlight or info.loose) and rootPos ~= nil then
+			local landing = predictLanding(pos, vel, rootPos.Y)
+			if landing ~= nil then
+				info.landing = landing
+				info.landingDist = flatDistance(rootPos, landing)
+			end
+		end
+		return info
+	end
+
+	local function nearestOpponentDistance(rootPos)
+		if rootPos == nil then
+			return math.huge
+		end
+		local best = math.huge
+		for _, entity in ipairs(Runtime.playerEntities) do
+			if entity.player ~= nil and entity.player ~= localPlayer then
+				local same = false
+				if Runtime.sameTeam then
+					local relation = Runtime.sameTeam(localPlayer, entity.player)
+					same = relation == true
+				end
+				if not same then
+					local pos = partPosition(entity.root) or entity.position
+					if pos ~= nil then
+						local d = flatDistance(rootPos, pos)
+						if d < best then
+							best = d
+						end
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	-- Cheat engine: local stamina lock ------------------------------------------------
+	local function staminaName(name)
+		if type(name) ~= "string" then
+			return false
+		end
+		local lower = string.lower(name)
+		return string.find(lower, "stamina", 1, true) ~= nil or string.find(lower, "energy", 1, true) ~= nil
+	end
+
+	local function collectStaminaTargets()
+		local targets = {}
+		local seen = {}
+		local function scan(inst, depth)
+			if inst == nil or depth > 2 or #targets >= 24 or seen[inst] then
+				return
+			end
+			seen[inst] = true
+			local okAttr, attrs = pcall(function()
+				return inst:GetAttributes()
+			end)
+			if okAttr and type(attrs) == "table" then
+				for name, value in pairs(attrs) do
+					if type(value) == "number" and staminaName(name) then
+						table.insert(targets, { kind = "attr", inst = inst, name = name, key = "attr:" .. tostring(name), top = value })
+					end
+				end
+			end
+			local okKids, kids = pcall(function()
+				return inst:GetChildren()
+			end)
+			if not okKids or type(kids) ~= "table" then
+				return
+			end
+			for _, child in ipairs(kids) do
+				local className = nil
+				pcall(function()
+					className = child.ClassName
+				end)
+				if className == "IntValue" or className == "NumberValue" then
+					local childName = nil
+					pcall(function()
+						childName = child.Name
+					end)
+					if staminaName(childName) then
+						local okValue, value = pcall(function()
+							return child.Value
+						end)
+						if okValue and type(value) == "number" then
+							table.insert(targets, { kind = "value", inst = child, key = "value", top = value })
+						end
+					end
+				elseif className == "Folder" or className == "Configuration" or className == "Model" then
+					scan(child, depth + 1)
+				end
+			end
+		end
+		scan(localPlayer.Character, 0)
+		scan(localPlayer, 0)
+		local okHum, hum = pcall(function()
+			local character = localPlayer.Character
+			return character and character:FindFirstChildOfClass("Humanoid") or nil
+		end)
+		if okHum and hum ~= nil then
+			scan(hum, 0)
+		end
+		return targets
+	end
+
+	local function refreshStaminaTargets()
+		local fresh = collectStaminaTargets()
+		for _, entry in ipairs(fresh) do
+			local tops = cheat.staminaTops[entry.inst]
+			if type(tops) == "table" and type(tops[entry.key]) == "number" and tops[entry.key] > entry.top then
+				entry.top = tops[entry.key]
+			end
+			cheat.staminaTops[entry.inst] = cheat.staminaTops[entry.inst] or {}
+			cheat.staminaTops[entry.inst][entry.key] = entry.top
+		end
+		cheat.staminaTargets = fresh
+		cheat.staminaCount = #fresh
+	end
+
+	local function updateStaminaLock(now, s)
+		if s.ufStaminaLock ~= true then
+			cheat.staminaLocked = 0
+			if cheat.staminaCount ~= 0 then
+				cheat.staminaTargets = {}
+				cheat.staminaCount = 0
+				cheat.staminaTops = {}
+				cheat.staminaScanAt = -10
+			end
+			return
+		end
+		local character = localPlayer.Character
+		if character ~= cheat.staminaCharacter then
+			cheat.staminaCharacter = character
+			cheat.staminaTargets = {}
+			cheat.staminaTops = {}
+			cheat.staminaCount = 0
+			cheat.staminaScanAt = -10
+		end
+		if #cheat.staminaTargets == 0 or now - cheat.staminaScanAt >= 2.5 then
+			cheat.staminaScanAt = now
+			refreshStaminaTargets()
+		end
+		local locked = 0
+		for _, entry in ipairs(cheat.staminaTargets) do
+			local ok = false
+			local value = nil
+			if entry.kind == "attr" then
+				ok, value = pcall(function()
+					return entry.inst:GetAttribute(entry.name)
+				end)
+			else
+				ok, value = pcall(function()
+					return entry.inst.Value
+				end)
+			end
+			if ok and type(value) == "number" then
+				if value > entry.top then
+					entry.top = value
+				end
+				local tops = cheat.staminaTops[entry.inst]
+				if type(tops) == "table" then
+					tops[entry.key] = math.max(tonumber(tops[entry.key]) or 0, entry.top)
+				end
+				if entry.top > 0 and value < entry.top then
+					if entry.kind == "attr" then
+						pcall(function()
+							entry.inst:SetAttribute(entry.name, entry.top)
+						end)
+					else
+						pcall(function()
+							entry.inst.Value = entry.top
+						end)
+					end
+					locked += 1
+				end
+			end
+		end
+		cheat.staminaLocked = locked
+	end
+
+	-- Cheat engine: movement values ---------------------------------------------------
+	local function applySpeedAndJump(s, humanoid, hasBall, opponentNear)
+		cheat.burstActive = s.ufCarryBurst == true and hasBall == true and opponentNear == true
+		if humanoid == nil then
+			return
+		end
+		ensureBaseline(humanoid)
+		local wantWalk = nil
+		if s.ufSpeedEnabled == true then
+			wantWalk = tonumber(s.ufSpeedValue) or 32
+		end
+		if cheat.burstActive then
+			wantWalk = math.max(wantWalk or 0, tonumber(s.ufCarryBurstSpeed) or 34)
+		end
+		if wantWalk ~= nil and wantWalk > 0 then
+			cheat.appliedWalk = true
+			local okW, currentWalk = pcall(function()
+				return humanoid.WalkSpeed
+			end)
+			if not okW or tonumber(currentWalk) ~= wantWalk then
+				pcall(function()
+					humanoid.WalkSpeed = wantWalk
+				end)
+			end
+		elseif cheat.appliedWalk then
+			local walk = baselineWalk()
+			pcall(function()
+				humanoid.WalkSpeed = walk
+			end)
+			cheat.appliedWalk = false
+		end
+		if s.ufJumpEnabled == true then
+			local power = tonumber(s.ufJumpValue) or 95
+			cheat.appliedJump = true
+			local okP, currentPower = pcall(function()
+				return humanoid.JumpPower
+			end)
+			local okU, usePower = pcall(function()
+				return humanoid.UseJumpPower
+			end)
+			if not okP or tonumber(currentPower) ~= power or (okU and usePower == false) then
+				pcall(function()
+					humanoid.UseJumpPower = true
+					humanoid.JumpPower = power
+				end)
+			end
+		elseif cheat.appliedJump then
+			local power = baselineJumpPower()
+			local usePower = baselineUseJumpPower()
+			pcall(function()
+				humanoid.UseJumpPower = usePower
+				humanoid.JumpPower = power
+			end)
+			cheat.appliedJump = false
+		end
+	end
+
+	-- Cheat engine: QB aimbot and auto throw ------------------------------------------
+	local function updateAimbot(s, dt, root, rootPos, inputsOk, hasBall, alive, diving)
+		local receiver = receiverActive
+		local targetPos = nil
+		local targetName = nil
+		if receiver ~= nil then
+			targetPos = partPosition(receiver.root) or receiver.position
+			targetName = tostring(receiver.displayName or receiver.name or "Player")
+		end
+		-- QB aim only while this player holds the ball: running routes or playing
+		-- defense must keep normal camera control.
+		local wantActive = s.ufAimEnabled == true and inputsOk and alive and not diving and hasBall == true and receiver ~= nil and targetPos ~= nil and rootPos ~= nil
+		if not wantActive then
+			if cheat.holding then
+				releaseMouse()
+				cheat.holding = false
+				cheat.releaseAt = nil
+			end
+			cheat.aimActive = false
+			cheat.aimTargetName = targetName
+			cheat.aimLockedFor = 0
+			cheat.aimError = 1
+			if s.ufAimEnabled ~= true then
+				cheat.aimState = "Off"
+			elseif cheat.guiBlocked then
+				cheat.aimState = "Paused (window open)"
+			elseif receiver == nil or targetPos == nil or rootPos == nil then
+				cheat.aimState = "No receiver"
+			elseif hasBall ~= true then
+				cheat.aimState = "Waiting for ball"
+			elseif diving then
+				cheat.aimState = "Diving"
+			else
+				cheat.aimState = "Idle"
+			end
+			return
+		end
+		local receiverVel = readVelocity(receiver.root)
+		local lead = (tonumber(s.ufAimLeadMs) or 300) / 1000
+		local lx, lz = receiverVel.X * lead, receiverVel.Z * lead
+		local leadLen = math.sqrt(lx * lx + lz * lz)
+		if leadLen > 45 then
+			local k = 45 / leadLen
+			lx, lz = lx * k, lz * k
+		end
+		local aimPoint = Vector3.new(targetPos.X + lx, targetPos.Y + 1.8, targetPos.Z + lz)
+		local cam = cameraObject()
+		local camPos = cameraPosition()
+		local settled = false
+		if cam ~= nil and camPos ~= nil then
+			local okWant, want = pcall(function()
+				return CFrame.lookAt(camPos, aimPoint)
+			end)
+			if okWant and want ~= nil then
+				pcall(function()
+					local current = cam.CFrame
+					if type(current.Lerp) == "function" then
+						cam.CFrame = current:Lerp(want, clamp(dt * 14, 0.25, 1))
+					else
+						cam.CFrame = want
+					end
+				end)
+			end
+			local look = nil
+			pcall(function()
+				look = cam.CFrame.LookVector
+			end)
+			local dx, dy, dz = aimPoint.X - camPos.X, aimPoint.Y - camPos.Y, aimPoint.Z - camPos.Z
+			local dl = math.sqrt(dx * dx + dy * dy + dz * dz)
+			if look ~= nil and dl > 0.001 then
+				local dot = (look.X * dx + look.Y * dy + look.Z * dz) / dl
+				cheat.aimError = dot
+				settled = dot >= 0.997
+			end
+		end
+		if settled then
+			cheat.aimLockedFor += dt
+		else
+			cheat.aimLockedFor = 0
+		end
+		facePosition(root, rootPos, aimPoint)
+		if inputsOk then
+			local vp = viewportSize()
+			moveCursorTo(math.floor((vp.X or 0) * 0.5), math.floor((vp.Y or 0) * 0.5))
+		end
+		cheat.aimActive = true
+		cheat.aimTargetName = targetName
+		if cheat.holding then
+			if cheat.time >= (cheat.releaseAt or 0) or not hasBall then
+				releaseMouse()
+				cheat.holding = false
+				cheat.releaseAt = nil
+				cheat.throwCooldownUntil = cheat.time + 0.85
+				cheat.throws += 1
+				cheat.lastThrowAt = cheat.time
+				cheat.lastThrowTarget = targetName
+				cheat.aimState = "Thrown at " .. tostring(targetName or "receiver")
+			else
+				cheat.aimState = "Charging throw"
+			end
+			return
+		end
+		if s.ufAimAutoThrow == true and hasBall and cheat.aimLockedFor >= 0.05 and cheat.time >= cheat.throwCooldownUntil then
+			local dist = distanceBetween(rootPos, aimPoint)
+			if dist >= 4 and dist <= 180 then
+				local powerPct = clamp(tonumber(s.ufAimPower) or 100, 50, 150) / 100
+				local holdMs = clamp((190 + dist * 7.5) * powerPct, 180, 1500)
+				if pressMouse() then
+					cheat.holding = true
+					cheat.holdStart = cheat.time
+					cheat.holdDuration = holdMs / 1000
+					cheat.releaseAt = cheat.time + cheat.holdDuration
+					cheat.aimState = "Charging throw"
+				else
+					cheat.throwCooldownUntil = cheat.time + 1.0
+					cheat.aimState = "Mouse input missing"
+				end
+			else
+				cheat.aimState = "Locked on " .. tostring(targetName)
+			end
+		elseif s.ufAimAutoThrow == true and hasBall then
+			cheat.aimState = cheat.aimLockedFor < 0.05 and ("Locking on " .. tostring(targetName)) or "Waiting to throw"
+		else
+			cheat.aimState = "Locked on " .. tostring(targetName)
+		end
+	end
+
+	-- Cheat engine: magnet catch, auto catch and auto jump ----------------------------
+	local function updateMagnetAndCatch(s, root, rootPos, humanoid, info, inputsOk, alive, diving)
+		cheat.magnetActive = false
+		local eligible = s.ufMagEnabled == true and alive and rootPos ~= nil and info.pos ~= nil
+			and not info.heldByLocal and info.carrier == nil and (info.inFlight or info.loose)
+			and info.landing ~= nil and info.landingDist <= (tonumber(s.ufMagRange) or 35)
+			and info.landingDist <= info.localDist + 1.5
+			and not cheat.holding and not diving
+		if eligible then
+			cheat.magnetActive = true
+			if info.landingDist > 0.75 then
+				steerToward(root, rootPos, info.landing, tonumber(s.ufMagPull) or 55, 0.55, true)
+			else
+				facePosition(root, rootPos, info.landing)
+			end
+		end
+		if s.ufCatchEnabled == true and inputsOk and alive and rootPos ~= nil and info.pos ~= nil and not info.heldByLocal and info.carrier == nil then
+			local radius = tonumber(s.ufCatchRadius) or 7
+			local dx = info.pos.X - rootPos.X
+			local dy = info.pos.Y - (rootPos.Y + 2.0)
+			local dz = info.pos.Z - rootPos.Z
+			local catchDist = math.sqrt(dx * dx + dy * dy + dz * dz)
+			local flat = math.sqrt(dx * dx + dz * dz)
+			if catchDist <= radius and (info.relSpeed > 8 or info.localDist > 4.5) then
+				if cheat.time - cheat.lastCatchAt >= 0.22 and pressMouse() then
+					inputState.mouseReleaseAt = cheat.time + 0.05
+					cheat.lastCatchAt = cheat.time
+					cheat.catchClicks += 1
+				end
+			end
+			if s.ufCatchJump == true and humanoid ~= nil and flat <= radius * 1.15 and (info.pos.Y - rootPos.Y) >= 3.0 and cheat.time - cheat.lastJumpAt >= 0.45 then
+				local rootVel = readVelocity(root)
+				if rootVel.Y <= 4 then
+					local okJump = pcall(function()
+						humanoid.Jump = true
+					end)
+					if okJump then
+						cheat.lastJumpAt = cheat.time
+						cheat.catchJumps += 1
+					end
+				end
+			end
+		end
+	end
+
+	-- Cheat engine: auto tackle and auto follow ---------------------------------------
+	local function updateAutoDefense(s, root, rootPos, info, inputsOk, alive, diving)
+		cheat.defenseActive = false
+		cheat.carrierDistance = 0
+		local carrier = info.carrier
+		if carrier == nil then
+			cheat.carrierName = nil
+			cheat.carrierTeam = nil
+			cheat.defenseState = s.ufTackleEnabled == true and "No ball carrier" or "Off"
+			return
+		end
+		local carrierName = tostring(carrier.displayName or carrier.name or "Player")
+		cheat.carrierName = carrierName
+		local relation = nil
+		if Runtime.sameTeam then
+			relation = Runtime.sameTeam(localPlayer, carrier.player)
+		end
+		if relation == true then
+			cheat.carrierTeam = "teammate"
+		elseif relation == false then
+			cheat.carrierTeam = "opponent"
+		else
+			cheat.carrierTeam = "unknown"
+		end
+		local carrierPos = partPosition(carrier.root) or carrier.position
+		if carrierPos == nil or rootPos == nil then
+			cheat.defenseState = s.ufTackleEnabled == true and "Carrier out of view" or "Off"
+			return
+		end
+		local d = flatDistance(rootPos, carrierPos)
+		cheat.carrierDistance = d
+		if s.ufTackleEnabled ~= true then
+			cheat.defenseState = "Off"
+			return
+		end
+		if relation == true then
+			cheat.defenseState = "Teammate has ball"
+			return
+		end
+		if info.heldByLocal then
+			cheat.defenseState = "You have the ball"
+			return
+		end
+		if not alive then
+			cheat.defenseState = "Idle"
+			return
+		end
+		cheat.defenseActive = true
+		if diving then
+			cheat.defenseState = "Diving at " .. carrierName
+			return
+		end
+		local range = tonumber(s.ufTackleRange) or 7
+		local speed = tonumber(s.ufTackleSpeed) or 42
+		if not cheat.holding then
+			if d > 2.2 then
+				steerToward(root, rootPos, carrierPos, speed, 0.5, true)
+			else
+				facePosition(root, rootPos, carrierPos)
+			end
+		end
+		if d <= range and cheat.time >= cheat.tackleCooldownUntil and inputsOk then
+			local dy = math.abs(carrierPos.Y - rootPos.Y)
+			if dy <= 7 then
+				if tapKey("E", 0.06) then
+					cheat.lastTackleAt = cheat.time
+					cheat.tackles += 1
+					cheat.tackleCooldownUntil = cheat.time + 0.9
+					cheat.autoDiveAt = cheat.time
+					if s.ufDiveBoost == true then
+						startDive(root, rootPos, carrierPos.X - rootPos.X, carrierPos.Z - rootPos.Z, s.ufDivePower)
+						cheat.defenseState = "Diving at " .. carrierName
+					else
+						cheat.defenseState = "Tackling " .. carrierName
+					end
+				else
+					cheat.tackleCooldownUntil = cheat.time + 1.0
+					cheat.defenseState = "Key input missing"
+				end
+			end
+		elseif d <= range then
+			cheat.defenseState = cheat.time < cheat.tackleCooldownUntil and "In range (cooldown)" or "In range"
+		else
+			cheat.defenseState = "Chasing " .. carrierName
+		end
+	end
+
+	-- Cheat engine: frame update -----------------------------------------------------
+	local function updateCheats(now, dt)
+		local s = Settings.state
+		local character, humanoid, root = localCharacterData()
+		if character ~= cheat.character then
+			cheat.appliedWalk = false
+			cheat.appliedJump = false
+			cheat.staminaTargets = {}
+			cheat.staminaTops = {}
+			cheat.staminaCount = 0
+			cheat.staminaScanAt = -10
+			cheat.staminaCharacter = nil
+			cheat.baseline = nil
+			cheat.baselineCharacter = nil
+			cheat.autoRotateOwned = false
+			cheat.autoRotateOriginal = nil
+			cheat.autoRotateCharacter = nil
+			cheat.heldFrames = 0
+			cheat.faceRequested = false
+			cheat.character = character
+		end
+		cheat.faceRequested = false
+		local rootPos = partPosition(root)
+		local alive = humanoid == nil or (tonumber(humanoid.Health) or 100) > 0
+		local inputsOk = canSendInput()
+		cheat.guiBlocked = shellOpen()
+
+		local info = classifyBall(rootPos, root, character)
+		cheat.ballFlight = info.inFlight == true
+		cheat.ballLoose = info.loose == true
+		cheat.ballHeldByLocal = info.heldByLocal == true
+		cheat.ballHeldBy = info.carrier ~= nil and tostring(info.carrier.displayName or info.carrier.name or "Player") or nil
+		cheat.ballRelSpeed = info.relSpeed or 0
+		cheat.ballLanding = info.landing
+		cheat.magnetDistance = info.landingDist or 0
+		local hasBall = info.heldByLocal == true
+
+		local opponentNear = false
+		if s.ufCarryBurst == true and hasBall and rootPos ~= nil then
+			opponentNear = nearestOpponentDistance(rootPos) <= 12
+		end
+		applySpeedAndJump(s, humanoid, hasBall, opponentNear)
+		Runtime.footballMoveHold = (s.ufSpeedEnabled == true) or (s.ufJumpEnabled == true) or (cheat.burstActive == true)
+		if s.ufAutoSprint == true and inputsOk then
+			if not inputState.sprintHeld then
+				inputState.sprintHeld = keyEvent("LeftShift", true)
+			end
+		elseif inputState.sprintHeld then
+			keyEvent("LeftShift", false)
+			inputState.sprintHeld = false
+		end
+		-- Own frame clock: os.clock can stall or jump and must not drive the lock.
+		updateStaminaLock(cheat.time, s)
+
+		local diving = false
+		if cheat.diveDir ~= nil and cheat.time < cheat.diveUntil and root ~= nil and rootPos ~= nil then
+			diving = true
+			local vel = readVelocity(root)
+			local power = cheat.divePower
+			local vx = vel.X + (cheat.diveDir.X * power - vel.X) * 0.85
+			local vz = vel.Z + (cheat.diveDir.Z * power - vel.Z) * 0.85
+			pcall(function()
+				root.AssemblyLinearVelocity = Vector3.new(vx, vel.Y, vz)
+			end)
+			faceDirection(root, rootPos, cheat.diveDir.X, cheat.diveDir.Z)
+		elseif cheat.diveDir ~= nil and cheat.time >= cheat.diveUntil then
+			cheat.diveDir = nil
+		end
+
+		updateAimbot(s, dt, root, rootPos, inputsOk, hasBall, alive, diving)
+		updateMagnetAndCatch(s, root, rootPos, humanoid, info, inputsOk, alive, diving)
+		updateAutoDefense(s, root, rootPos, info, inputsOk, alive, diving)
+		updateAutoRotate(humanoid, cheat.faceRequested == true)
+	end
+
+	-- Predicted ball flight dots. ------------------------------------------------------
+	local function updateTrajectory(s)
+		local show = s.ufTrajectoryEnabled == true and ballState.found == true and cheat.ballFlight == true
+		local count = 0
+		if show and ballState.position ~= nil then
+			local pos = ballState.position
+			local vel = ballState.velocity or Vector3.new(0, 0, 0)
+			local g = gravityValue()
+			local step = 0.12
+			local px, py, pz = pos.X, pos.Y, pos.Z
+			local vx, vy, vz = vel.X, vel.Y, vel.Z
+			local ref = localRootPosition()
+			local floorY = (ref and ref.Y or py) - 2
+			local color = Core.hex(s.ufBallColor)
+			for index = 1, #trajectoryPool do
+				vy -= g * step
+				px += vx * step
+				py += vy * step
+				pz += vz * step
+				if py < floorY then
+					break
+				end
+				local screen = project(Vector3.new(px, py, pz))
+				local entry = trajectoryPool[index]
+				if screen ~= nil then
+					count += 1
+					entry.dot.Visible = true
+					entry.dot.Position = UDim2.fromOffset(math.floor(screen.X - 3), math.floor(screen.Y - 3))
+					entry.dot.BackgroundColor3 = color
+					entry.dot.BackgroundTransparency = clamp(0.15 + index * 0.04, 0.15, 0.85)
+				else
+					entry.dot.Visible = false
+				end
+			end
+		end
+		for index = count + 1, #trajectoryPool do
+			local entry = trajectoryPool[index]
+			if entry.dot.Visible then
+				entry.dot.Visible = false
+			end
+		end
 	end
 
 	-- Live overlay update. -------------------------------------------------------------
@@ -12184,12 +13552,29 @@ V3.Football = (function()
 		end
 		hud.Visible = true
 		local receiver = receiverActive
-		setText(hudPractice, "Tools: " .. (toolsOn(s) and "ON" or "OFF") .. "  \u{2022}  Target: " .. (receiver and tostring(receiver.displayName or receiver.name) or "none"))
-		setText(hudQb, string.format("QB accuracy: %d%%  \u{2022}  %d/%d  \u{2022}  Best streak %d", math.floor(practice.attempts > 0 and (practice.accurate / practice.attempts * 100 + 0.5) or 0), practice.accurate, practice.attempts, practice.bestStreak))
+		local aimText = "OFF"
+		if cheat.aimActive then
+			aimText = cheat.holding and "AUTO" or "LOCK"
+		elseif cheat.guiBlocked and s.ufAimEnabled == true then
+			aimText = "PAUSED"
+		end
+		setText(hudPractice, "Tools: " .. (toolsOn(s) and "ON" or "OFF") .. "  \u{2022}  Aim: " .. aimText .. "  \u{2022}  Target: " .. (receiver and tostring(receiver.displayName or receiver.name) or "none"))
+		local throwLine = s.ufQbThrowTiming == true and "Throw trainer: ON" or "Throw trainer: off"
+		local catchLine = s.ufCatchEnabled == true and "Catch: AUTO" or (s.ufMagEnabled == true and "Catch: MAG" or "Catch: off")
+		local defLine = s.ufTackleEnabled == true and "Tackle: AUTO" or "Tackle: off"
+		setText(hudQb, string.format("QB accuracy: %d%%  \u{2022}  %d/%d  \u{2022}  %s  \u{2022}  %s  \u{2022}  %s", math.floor(practice.attempts > 0 and (practice.accurate / practice.attempts * 100 + 0.5) or 0), practice.accurate, practice.attempts, throwLine, catchLine, defLine))
 		if s.ufBallInfo ~= false then
 			hudBall.Visible = true
 			if ballState.found then
-				setText(hudBall, string.format("Ball: %d st  \u{2022}  %d st/s", math.floor((ballState.distance or 0) + 0.5), math.floor((ballState.speed or 0) + 0.5)))
+				local line = string.format("Ball: %d st  \u{2022}  %d st/s", math.floor((ballState.distance or 0) + 0.5), math.floor((ballState.speed or 0) + 0.5))
+				if cheat.ballHeldByLocal then
+					line ..= "  \u{2022}  IN HAND"
+				elseif cheat.ballHeldBy ~= nil then
+					line ..= "  \u{2022}  HELD: " .. string.upper(cheat.ballHeldBy)
+				elseif cheat.ballFlight then
+					line ..= "  \u{2022}  IN FLIGHT"
+				end
+				setText(hudBall, line)
 			else
 				setText(hudBall, "Ball: not detected")
 			end
@@ -12198,7 +13583,8 @@ V3.Football = (function()
 		end
 		if s.ufPlayerInfo ~= false then
 			hudState.Visible = true
-			setText(hudState, string.format("Players: %d  \u{2022}  ESP: %s  \u{2022}  Hitboxes: %s", #Runtime.playerEntities, (s.ufEspVisible ~= false and s.ufEspEnabled) and "ON" or "OFF", s.ufHitboxShow and "ON" or "OFF"))
+			local speedText = s.ufSpeedEnabled == true and ("Speed: " .. string.format("%d", math.floor((tonumber(s.ufSpeedValue) or 32) + 0.5))) or (s.ufJumpEnabled == true and "Jump: ON" or "Move: off")
+			setText(hudState, string.format("Players: %d  \u{2022}  ESP: %s  \u{2022}  Hitboxes: %s  \u{2022}  %s", #Runtime.playerEntities, (s.ufEspVisible ~= false and s.ufEspEnabled) and "ON" or "OFF", s.ufHitboxShow and "ON" or "OFF", speedText))
 		else
 			hudState.Visible = false
 		end
@@ -12213,15 +13599,98 @@ V3.Football = (function()
 		}
 	end
 
+	function Football.getCheatState()
+		return {
+			guiBlocked = cheat.guiBlocked == true,
+			inputBackend = inputState.lastBackend or "None",
+			mouseDown = inputState.mouseDown == true,
+			aim = {
+				active = cheat.aimActive == true,
+				state = cheat.aimState,
+				target = cheat.aimTargetName,
+				lockedFor = cheat.aimLockedFor,
+				error = cheat.aimError,
+				holding = cheat.holding == true,
+				holdStart = cheat.holdStart,
+				holdDuration = cheat.holdDuration,
+				releaseAt = cheat.releaseAt,
+				throws = cheat.throws,
+				lastThrowAt = cheat.lastThrowAt,
+				lastThrowTarget = cheat.lastThrowTarget,
+			},
+			magnet = { active = cheat.magnetActive == true, landing = cheat.ballLanding, landingDistance = cheat.magnetDistance },
+			catch = { clicks = cheat.catchClicks, jumps = cheat.catchJumps, lastAt = cheat.lastCatchAt, lastJumpAt = cheat.lastJumpAt },
+			ball = {
+				flight = cheat.ballFlight == true,
+				loose = cheat.ballLoose == true,
+				heldByLocal = cheat.ballHeldByLocal == true,
+				heldBy = cheat.ballHeldBy,
+				relativeSpeed = cheat.ballRelSpeed,
+				speed = ballState.speed,
+				landing = cheat.ballLanding,
+				position = ballState.position,
+			},
+			carrier = { name = cheat.carrierName, distance = cheat.carrierDistance, team = cheat.carrierTeam },
+			defense = {
+				active = cheat.defenseActive == true,
+				state = cheat.defenseState,
+				tackles = cheat.tackles,
+				lastTackleAt = cheat.lastTackleAt,
+				diving = cheat.diveDir ~= nil,
+			},
+			movement = {
+				walkApplied = cheat.appliedWalk == true,
+				jumpApplied = cheat.appliedJump == true,
+				burst = cheat.burstActive == true,
+				sprintHeld = inputState.sprintHeld == true,
+				diving = cheat.diveDir ~= nil,
+				staminaLocked = cheat.staminaLocked,
+				staminaTargets = cheat.staminaCount,
+			},
+		}
+	end
+
+	function Football.getPreset()
+		return lastPreset
+	end
+
+	function Football.applyPreset(name)
+		local preset = PRESETS[tostring(name or "")]
+		if preset == nil then
+			return false
+		end
+		applyingPreset = true
+		for key, value in pairs(preset) do
+			if Core.GAME_DEFAULTS[key] ~= nil then
+				Settings.set(key, value, { source = "user", sound = false })
+			end
+		end
+		applyingPreset = false
+		lastPreset = tostring(name)
+		lastReceiverRefresh = -10
+		lastHudRefresh = -10
+		cheat.throwCooldownUntil = cheat.time + 0.4
+		Settings.save("uf-preset", { silent = true })
+		if Core.logActivity then
+			Core.logActivity("Universe Football preset: " .. tostring(name), "training")
+		end
+		return true
+	end
+
 	-- Step and lifecycle ---------------------------------------------------------------
-	local function updateLive(now)
+	local function updateLive(now, dt)
 		local s = Settings.state
 		if not Auth.allowed() or s.ufEnabled ~= true then
+			if cheat.character ~= nil or cheat.appliedWalk or cheat.appliedJump or inputState.mouseDown or inputState.sprintHeld or #inputState.pendingKeys > 0 or Runtime.footballMoveHold then
+				shutdownCheats()
+			end
 			clearVisuals()
 			return
 		end
 		local vp = viewportSize()
 		local ballPos = readBall()
+		updateCheats(now, dt)
+		updateTrajectory(s)
 		updateHud(now, s)
 		updatePlayers(s, vp)
 		updateHitboxes(s, ballPos)
@@ -12234,6 +13703,8 @@ V3.Football = (function()
 		end
 		local now = os.clock()
 		local safeDt = clamp(tonumber(dt) or (1 / 60), 0, 0.25)
+		cheat.time += safeDt
+		processInputQueue()
 		local s = Settings.state
 		practice.cycle = 1.6 * 100 / clamp(tonumber(s.ufQbTimingSpeed) or 100, 60, 140)
 		if Auth.allowed() then
@@ -12250,10 +13721,12 @@ V3.Football = (function()
 			ballPart = nil
 			ballState.found = false
 			ballState.speed = 0
+			ballState.position = nil
 			receiverActive = nil
 			practice.phase = 0
+			shutdownCheats()
 		end
-		updateLive(now)
+		updateLive(now, safeDt)
 	end
 
 	local function onInputBegan(input)
@@ -12261,6 +13734,39 @@ V3.Football = (function()
 			return
 		end
 		if input == nil or input.GameProcessedEvent == true then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.E then
+			-- Dive boost: a manual E still triggers the game dive; add forward speed.
+			if Settings.state.ufDiveBoost ~= true or not Auth.allowed() or Settings.state.ufEnabled ~= true or shellOpen() then
+				return
+			end
+			if cheat.time - cheat.autoDiveAt < 0.2 then
+				return
+			end
+			local _, _, root = localCharacterData()
+			local rootPos = partPosition(root)
+			if root == nil or rootPos == nil then
+				return
+			end
+			local ux, uz = nil, nil
+			local vel = readVelocity(root)
+			local speed = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+			if speed > 4 then
+				ux, uz = vel.X, vel.Z
+			else
+				local look = nil
+				pcall(function()
+					look = root.CFrame.LookVector
+				end)
+				if look ~= nil then
+					ux, uz = look.X, look.Z
+				end
+			end
+			if ux == nil or (math.abs(ux) + math.abs(uz)) < 0.01 then
+				return
+			end
+			startDive(root, rootPos, ux, uz, Settings.state.ufDivePower)
 			return
 		end
 		if input.KeyCode ~= Enum.KeyCode.Space then
@@ -12298,7 +13804,8 @@ V3.Football = (function()
 	Auth.subscribe(function()
 		lastBallScan = -10
 		lastReceiverRefresh = -10
-		if not Auth.allowed() and not destroyedFootball then
+		if not destroyedFootball and not Auth.allowed() then
+			shutdownCheats()
 			clearVisuals()
 		end
 	end)
@@ -12308,6 +13815,9 @@ V3.Football = (function()
 		end
 		if string.sub(key, 1, 2) == "uf" then
 			lastHudRefresh = -10
+			if not applyingPreset and lastPreset ~= "" then
+				lastPreset = "Custom"
+			end
 		end
 		if key == "ufBallTracking" or key == "ufBallInfo" or key == "ufEspFootball" or key == "ufHitboxFootball" or key == "ufBallIndicators" then
 			lastBallScan = -10
@@ -12315,12 +13825,20 @@ V3.Football = (function()
 		if key == "ufQbReceiverMode" or key == "ufQbReceiverPick" or key == "ufQbPracticeDistance" or key == "ufQbTargetIndicators" then
 			lastReceiverRefresh = -10
 		end
+		if key == "ufStaminaLock" then
+			cheat.staminaTargets = {}
+			cheat.staminaTops = {}
+			cheat.staminaCount = 0
+			cheat.staminaLocked = 0
+			cheat.staminaScanAt = -10
+		end
 	end)
 
 	function Football.destroy()
 		if destroyedFootball then
 			return
 		end
+		shutdownCheats()
 		destroyedFootball = true
 		startedFootball = false
 		clearVisuals()
@@ -19208,14 +20726,14 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 34_page_football.luau (864 lines)
+-- MODULE: 34_page_football.luau (1340 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Universe Football
--- Purple dashboard under Games with six tabs: Main, QB Tools, Hitboxes,
--- Football, Player and Visuals. Controls save to the current game profile.
--- Live helpers are read-only and work in live NFL Universe Football matches
--- and in authorized training places.
+-- Purple dashboard under Games with nine tabs: Main, QB Aim, Catch, Defense,
+-- Move, Hitboxes, Football, Player and Visuals. Controls save to the current
+-- game profile. Live cheats and helpers work in live NFL Universe Football
+-- matches and in authorized training places.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -19231,12 +20749,16 @@ do
 	local TAB_Y, CONTENT_Y, CONTENT_H = 120, 170, 498
 	local TAB_DEFS = {
 		{ id = "main", label = "Main", icon = "grid" },
-		{ id = "qb", label = "QB Tools", icon = "target" },
+		{ id = "aim", label = "QB Aim", icon = "target" },
+		{ id = "catch", label = "Catch", icon = "football" },
+		{ id = "defense", label = "Defense", icon = "shield" },
+		{ id = "move", label = "Move", icon = "performance" },
 		{ id = "hitbox", label = "Hitboxes", icon = "cube" },
 		{ id = "ball", label = "Football", icon = "football" },
 		{ id = "player", label = "Player", icon = "players" },
 		{ id = "visuals", label = "Visuals", icon = "eye" },
 	}
+	local refreshLive
 
 	local function card(parent, name, x, y, width, height, title, subtitle, iconKind)
 		return Theme.card(parent, name, x, y, width, height, title, subtitle, {
@@ -19391,50 +20913,77 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "football", 8, 8, 22, P.CobaltSoft, "Icon_football")
 		Theme.label(control, "Title", "Universe Football Control Center", 62, 10, 450, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Live match helpers: receiver targets, throw timing, ball tracking and read-only visuals", 62, 31, 620, 16, 9, P.Muted, false)
+		local sub = Theme.label(control, "Sub", "Live match cheats: aimbot, magnet catch, auto tackle, speed, jump and read-only visuals", 62, 31, 620, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
-		Theme.label(control, "EnableLabel", "ENABLE TOOLS", 770, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
+		Theme.label(control, "EnableLabel", "ENABLE CHEATS", 770, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
 		Ui.bindToggle(control, "ufEnabled", W - 12 - 52, 22, nil, {})
 		local mainSummary = Theme.label(control, "MainSummary", "", 750, 32, 222, 22, 8, P.Muted, false, Theme.RIGHT)
 		mainSummary.TextTruncate = Enum.TextTruncate.AtEnd
 		refsMain.summary = mainSummary
 
-		local practiceCard = card(frame, "MainPractice", 0, 84, 494, 200, "Live Match Helpers", nil, "target")
-		Ui.toggleRow(practiceCard, "ufHudEnabled", 12, 44, 470, "On-screen live HUD", "Compact summary while the dashboard is closed", { height = 42 })
-		Ui.toggleRow(practiceCard, "ufTrainingFeedback", 12, 88, 470, "Throw grading feedback", "Show graded throw results in the QB trainer", { height = 42 })
-		Theme.wrapLabel(practiceCard, "LiveHelperHint", "Every helper runs on your client. Game data, hitboxes and other players are never changed.", 14, 136, 466, 28, 8, P.Faint, false)
-		local practiceStatus = Theme.label(practiceCard, "PracticeStatus", "", 14, 172, 466, 16, 8, P.CobaltSoft, true)
+		local presetBar = Theme.panel(frame, "MainPresets", 0, 80, W, 40, {
+			radius = 12,
+			top = Color3.fromRGB(26, 19, 48),
+			bottom = Color3.fromRGB(10, 8, 19),
+			strokeColor = P.Line,
+			strokeTransparency = 0.2,
+		})
+		Theme.label(presetBar, "PresetLabel", "CHEAT PRESETS", 14, 0, 108, 40, 8, P.Muted, true)
+		Theme.button(presetBar, "Button_presetLegit", 122, 6, 128, 28, "Legit", "secondary", function()
+			if not Core.destroyed and Football then
+				Football.applyPreset("Legit")
+				refs.lastLive = -10
+				refreshLive(refs, os.clock(), true)
+			end
+		end, { textSize = 9, radius = 8, icon = "shield", iconSize = 12 })
+		Theme.button(presetBar, "Button_presetBlatant", 258, 6, 128, 28, "Blatant", "primary", function()
+			if not Core.destroyed and Football then
+				Football.applyPreset("Blatant")
+				refs.lastLive = -10
+				refreshLive(refs, os.clock(), true)
+			end
+		end, { textSize = 9, radius = 8, icon = "performance", iconSize = 12 })
+		Theme.label(presetBar, "PresetHint", "Legit: light help. Blatant: every cheat on with auto throw.", 398, 0, 350, 40, 8, P.Faint, false)
+		local presetStatus = Theme.label(presetBar, "PresetStatus", "Preset: none", 760, 0, 232, 40, 8, P.CobaltSoft, true, Theme.RIGHT)
+		presetStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		refsMain.presetStatus = presetStatus
+
+		local practiceCard = card(frame, "MainCheatsCard", 0, 128, 494, 180, "Live Match Cheats", nil, "target")
+		Ui.toggleRow(practiceCard, "ufHudEnabled", 12, 44, 470, "On-screen live HUD", "Compact summary while the dashboard is closed", { height = 40 })
+		Ui.toggleRow(practiceCard, "ufTrainingFeedback", 12, 86, 470, "Throw grading feedback", "Show graded throw results in the throw trainer", { height = 40 })
+		Theme.wrapLabel(practiceCard, "LiveHelperHint", "Cheats act on your own character and inputs. Game data, hitboxes and other players are never changed.", 14, 130, 466, 26, 8, P.Faint, false)
+		local practiceStatus = Theme.label(practiceCard, "PracticeStatus", "", 14, 156, 466, 16, 8, P.CobaltSoft, true)
 		practiceStatus.TextTruncate = Enum.TextTruncate.AtEnd
 		refsMain.practiceStatus = practiceStatus
 
-		local envCard = card(frame, "MainEnvironment", 510, 84, 494, 200, "Live Game Info", nil, "shield")
-		local _, authValue = infoRow(envCard, "InfoAuth", 14, 44, 466, "Game session", "--")
-		local _, receiversValue = infoRow(envCard, "InfoReceivers", 14, 72, 466, "Receivers", "0 in range")
-		local _, receiverValue = infoRow(envCard, "InfoReceiver", 14, 100, 466, "Target receiver", "--")
-		local _, ballValue = infoRow(envCard, "InfoBall", 14, 128, 466, "Football", "--")
+		local envCard = card(frame, "MainEnvironment", 510, 128, 494, 180, "Live Game Info", nil, "shield")
+		local _, authValue = infoRow(envCard, "InfoAuth", 14, 42, 466, "Game session", "--")
+		local _, receiversValue = infoRow(envCard, "InfoReceivers", 14, 68, 466, "Receivers", "0 in range")
+		local _, receiverValue = infoRow(envCard, "InfoReceiver", 14, 94, 466, "Target receiver", "--")
+		local _, ballValue = infoRow(envCard, "InfoBall", 14, 120, 466, "Football", "--")
 		refsMain.auth = authValue
 		refsMain.receivers = receiversValue
 		refsMain.receiver = receiverValue
 		refsMain.ball = ballValue
-		Theme.label(envCard, "EnvHint", "Receivers are teammates first, then other players. No training server is needed in live games.", 14, 164, 466, 22, 8, P.Faint, false)
+		Theme.label(envCard, "EnvHint", "Receivers are teammates first, then other players. No training server is needed in live games.", 14, 150, 466, 24, 8, P.Faint, false)
 
 		local actions = {
-			{ id = "qb", title = "QB Tools", icon = "target", x = 0, lines = { "Receiver picks and pass targets", "Throw timing trainer and accuracy stats", "Target indicators and live feedback" }, button = "Open QB Tools" },
+			{ id = "aim", title = "QB Aim", icon = "target", x = 0, lines = { "Camera lock and throw lead for your QB", "Auto throw: holds and releases left click", "Catch, Defense and Move cheats in new tabs" }, button = "Open QB Aim" },
 			{ id = "hitbox", title = "Hitboxes", icon = "cube", x = 339, lines = { "Read-only football and player boxes", "Adjustable size and outline colours", "Never changes collision or hitboxes" }, button = "Open Hitboxes" },
 			{ id = "visuals", title = "Visuals", icon = "eye", x = 678, lines = { "Player ESP, team tags and distance", "Tracers, outlines and colour sets", "Football indicators and ESP controls" }, button = "Open Visuals" },
 		}
 		refsMain.actionStatus = {}
 		for _, def in ipairs(actions) do
-			local actionCard = card(frame, "MainAction_" .. def.id, def.x, 296, 326, 202, def.title, nil, def.icon)
+			local actionCard = card(frame, "MainAction_" .. def.id, def.x, 318, 326, 180, def.title, nil, def.icon)
 			for index, line in ipairs(def.lines) do
-				Theme.frame(actionCard, "BulletDot" .. index, 18, 60 + (index - 1) * 23, 5, 5, P.CobaltBright, 2.5, 0, 3)
-				local bullet = Theme.label(actionCard, "Bullet" .. index, line, 32, 53 + (index - 1) * 23, 280, 18, 9, P.Subtext, false)
+				Theme.frame(actionCard, "BulletDot" .. index, 18, 56 + (index - 1) * 20, 5, 5, P.CobaltBright, 2.5, 0, 3)
+				local bullet = Theme.label(actionCard, "Bullet" .. index, line, 32, 49 + (index - 1) * 20, 280, 18, 9, P.Subtext, false)
 				bullet.TextTruncate = Enum.TextTruncate.AtEnd
 			end
-			local status = Theme.label(actionCard, "ActionStatus", "", 14, 127, 298, 16, 8, P.CobaltSoft, true)
+			local status = Theme.label(actionCard, "ActionStatus", "", 14, 112, 298, 16, 8, P.CobaltSoft, true)
 			status.TextTruncate = Enum.TextTruncate.AtEnd
 			refsMain.actionStatus[def.id] = status
-			Theme.button(actionCard, "Button_open_" .. def.id, 14, 152, 298, 34, def.button, "primary", function()
+			Theme.button(actionCard, "Button_open_" .. def.id, 14, 136, 298, 32, def.button, "primary", function()
 				if not Core.destroyed then
 					refs.selectTab(def.id)
 				end
@@ -19442,17 +20991,22 @@ do
 		end
 	end
 
-	local function buildQbTab(frame, refs)
+	local function buildAimTab(frame, refs)
 		local refsQb = {}
 		refs.qb = refsQb
-		local practiceCard = card(frame, "QbPracticeCard", 0, 0, 494, 256, "QB Live Tools", nil, "target")
-		Ui.toggleRow(practiceCard, "ufQbThrowTiming", 12, 44, 470, "Throw timing trainer", "Release in the green centre window", { height = 42 })
-		Ui.toggleRow(practiceCard, "ufQbTargetIndicators", 12, 88, 470, "Target indicators", "Highlights the active target receiver", { height = 42 })
-		local receiverRow = Ui.rowShell(practiceCard, "QbReceiverRow", 12, 134, 470, 42, {})
-		Theme.label(receiverRow, "Title", "Target receiver", 14, 5, 210, 16, 10, P.Text, true)
-		Theme.label(receiverRow, "Desc", "Teammates first, then nearest player", 14, 21, 230, 14, 8, P.Muted, false)
+
+		-- Column 1: aimbot, receiver target, timing toggles ---------------------------
+		local aimCard = card(frame, "AimCard", 0, 0, 330, 498, "QB Aimbot & Target", nil, "target")
+		Ui.toggleRow(aimCard, "ufAimEnabled", 10, 44, 310, "Aimbot", "Lock camera on the lead receiver", { height = 40 })
+		Ui.toggleRow(aimCard, "ufAimAutoThrow", 10, 86, 310, "Auto throw", "Hold and release left click", { height = 40 })
+		Ui.sliderRow(aimCard, "ufAimLeadMs", 10, 130, 310, "Lead time", "Aim ahead of the receiver", nil, { height = 46, controlWidth = 120 })
+		Ui.sliderRow(aimCard, "ufAimPower", 10, 178, 310, "Throw power", "Scales the click hold time", nil, { height = 46, controlWidth = 120 })
+		Theme.label(aimCard, "ReceiverSection", "RECEIVER TARGET", 14, 232, 200, 14, 7, P.Muted, true)
+		local receiverRow = Ui.rowShell(aimCard, "QbReceiverRow", 10, 252, 310, 84, {})
+		Theme.label(receiverRow, "Title", "Target receiver", 14, 8, 280, 16, 10, P.Text, true)
+		Theme.label(receiverRow, "Desc", "Teammates first, then nearest player", 14, 24, 280, 14, 8, P.Muted, false)
 		local initialReceivers = Football and Football.getReceiverState and Football.getReceiverState() or { selected = "auto", options = { { value = "auto", label = "Nearest player (auto)" } } }
-		local receiverDropdown = Theme.dropdown(receiverRow, "QbReceiverDropdown", 256, 6, 202, 30, initialReceivers.options, initialReceivers.selected, function(value)
+		local receiverDropdown = Theme.dropdown(receiverRow, "QbReceiverDropdown", 14, 46, 282, 30, initialReceivers.options, initialReceivers.selected, function(value)
 			if Core.destroyed then
 				return false
 			end
@@ -19471,65 +21025,231 @@ do
 			return Settings.set("ufQbReceiverMode", value, { source = "user", sound = false }) == true
 		end
 		V3.UI.control("ufQbReceiverMode", modeProxy)
-		local feedback = Theme.wrapLabel(practiceCard, "QbFeedback", "Turn on Throw timing trainer, then press Space in the green window.", 14, 186, 466, 40, 8, P.CobaltSoft, true)
-		feedback.TextTruncate = Enum.TextTruncate.AtEnd
-		refsQb.feedback = feedback
+		local receiverInfo = Theme.label(aimCard, "QbReceiverInfo", "Target receiver: none nearby", 14, 342, 302, 18, 8, P.Subtext, true)
+		receiverInfo.TextTruncate = Enum.TextTruncate.AtEnd
+		refsQb.receiverInfo = receiverInfo
+		Ui.toggleRow(aimCard, "ufQbTargetIndicators", 10, 366, 310, "Target indicators", "Highlight the active receiver", { height = 38 })
+		Ui.sliderRow(aimCard, "ufQbPracticeDistance", 10, 406, 310, "Receiver range", "Search range for receivers", nil, { height = 46, controlWidth = 120 })
+		Theme.wrapLabel(aimCard, "ReceiverHint", "The aimbot aims at this receiver. Teammates come first when teams are known.", 14, 456, 302, 36, 8, P.Faint, false)
 
-		local settingsCard = card(frame, "QbSettingsCard", 0, 268, 494, 230, "Target & Timing Settings", nil, "sliders")
-		Ui.sliderRow(settingsCard, "ufQbPracticeDistance", 12, 44, 470, "Receiver range", "Search range for target receivers", nil, { height = 48, controlWidth = 164 })
-		Ui.sliderRow(settingsCard, "ufQbTimingSpeed", 12, 96, 470, "Timing speed", "Marker speed as a percentage", nil, { height = 48, controlWidth = 164 })
-		Ui.sliderRow(settingsCard, "ufQbTimingWindow", 12, 148, 470, "Timing window", "Accepted release time around centre", nil, { height = 48, controlWidth = 164 })
-		Theme.label(settingsCard, "SettingsHint", "Timing speed and window also change the release trainer on the right.", 14, 200, 466, 20, 8, P.Faint, false)
+		-- Column 2: aim status and throw timing settings ------------------------------
+		local statusCard = card(frame, "AimStatusCard", 337, 0, 330, 498, "Aim Status & Timing", nil, "performance")
+		local _, aimStatusValue = infoRow(statusCard, "AimStateRow", 12, 44, 302, "Aim state", "Off")
+		local _, aimTargetValue = infoRow(statusCard, "AimTargetRow", 12, 70, 302, "Aim target", "--")
+		local _, aimLockValue = infoRow(statusCard, "AimLockRow", 12, 96, 302, "Lock", "Off")
+		local _, aimThrowsValue = infoRow(statusCard, "AimThrowsRow", 12, 122, 302, "Auto throws", "0")
+		local _, aimHoldValue = infoRow(statusCard, "AimHoldRow", 12, 148, 302, "Last hold", "--")
+		local _, aimInputValue = infoRow(statusCard, "AimInputRow", 12, 174, 302, "Input", "Waiting")
+		refsQb.aimStatus = aimStatusValue
+		refsQb.aimTarget = aimTargetValue
+		refsQb.aimLock = aimLockValue
+		refsQb.aimThrows = aimThrowsValue
+		refsQb.aimHold = aimHoldValue
+		refsQb.aimInput = aimInputValue
+		Theme.label(statusCard, "TimingSection", "THROW TIMING TRAINER", 14, 214, 240, 14, 7, P.Muted, true)
+		Ui.toggleRow(statusCard, "ufQbThrowTiming", 10, 234, 310, "Throw timing trainer", "Release in the green centre window", { height = 40 })
+		Ui.sliderRow(statusCard, "ufQbTimingSpeed", 10, 278, 310, "Timing speed", "Marker speed percent", nil, { height = 46, controlWidth = 120 })
+		Ui.sliderRow(statusCard, "ufQbTimingWindow", 10, 326, 310, "Timing window", "Accepted time around centre", nil, { height = 46, controlWidth = 120 })
+		Theme.wrapLabel(statusCard, "AimStatusNote", "Aim pauses while the XTRAA window is open. Auto throw only clicks when locked on and holding the ball.", 14, 382, 302, 40, 8, P.Faint, false)
+		Theme.wrapLabel(statusCard, "TimingNote", "Timing speed and window change the release bar in the next column.", 14, 430, 302, 32, 8, P.Faint, false)
 
-		local timingCard = card(frame, "QbTimingCard", 510, 0, 494, 256, "Throw Timing Trainer", nil, "performance")
-		local stage = Theme.frame(timingCard, "TimingStage", 12, 46, 470, 96, P.Field, 10, 0, 2)
-		Theme.stroke(stage, P.Line, 0.3, 1)
-		Theme.label(stage, "StageTitle", "RELEASE WINDOW", 14, 8, 160, 14, 8, P.Muted, true, Theme.LEFT, 3)
-		Theme.frame(stage, "TimingTrack", 20, 49, 430, 8, P.TrackOff, 4, 0, 3)
-		local zone = Theme.frame(stage, "TimingZone", 195, 46, 100, 14, P.Green, 6, 0.3, 4)
-		Theme.stroke(zone, P.Green, 0.25, 1)
-		local marker = Theme.frame(stage, "TimingMarker", 20, 53, 6, 26, P.CobaltBright, 3, 0, 6)
-		marker.AnchorPoint = Vector2.new(0.5, 0.5)
-		Theme.stroke(marker, P.SoftWhite, 0.1, 1.4)
-		Theme.label(stage, "EarlyLabel", "EARLY", 20, 70, 100, 14, 7, P.Faint, true, Theme.LEFT, 3)
-		Theme.label(stage, "PerfectLabel", "PERFECT", 185, 70, 100, 14, 7, P.Green, true, Theme.CENTER, 3)
-		Theme.label(stage, "LateLabel", "LATE", 350, 70, 100, 14, 7, P.Faint, true, Theme.RIGHT, 3)
-		refsQb.marker = marker
-		refsQb.zone = zone
-		local mainFeedback = Theme.label(timingCard, "QbFeedbackMain", "Ready", 14, 148, 466, 22, 10, P.CobaltSoft, true)
-		mainFeedback.TextTruncate = Enum.TextTruncate.AtEnd
-		refsQb.mainFeedback = mainFeedback
-		Theme.button(timingCard, "Button_releaseThrow", 14, 176, 216, 34, "Release Throw  (Space)", "primary", function()
-			if not Core.destroyed and Football then
-				Football.releaseThrow()
-				refs.lastLive = -10
-			end
-		end, { textSize = 9, radius = 9, icon = "play", iconSize = 12 })
-		Theme.wrapLabel(timingCard, "QbReleaseHint", "Press Space while this page is open. Works in live matches and training places.", 242, 174, 240, 38, 8, P.Muted, false)
-		local lastLine = Theme.label(timingCard, "QbLastLine", "Last: Ready  |  0 ms off centre", 14, 218, 466, 18, 8, P.Muted)
-		refsQb.lastLine = lastLine
-
-		local statsCard = card(frame, "QbStatsCard", 510, 268, 494, 230, "Throw Timing Accuracy", nil, "performance")
-		Theme.button(statsCard, "Button_resetQbStats", 384, 8, 98, 26, "Reset Stats", "secondary", function()
+		-- Column 3: throw timing trainer visual and accuracy stats ---------------------
+		local timingCard = card(frame, "QbTimingCard", 674, 0, 330, 498, "Throw Timing Trainer", nil, "performance")
+		Theme.button(timingCard, "Button_resetQbStats", 222, 8, 96, 26, "Reset Stats", "secondary", function()
 			if not Core.destroyed and Football then
 				Football.resetStats()
 				refs.lastLive = -10
 			end
 		end, { textSize = 8, radius = 7 })
-		local accTile = Ui.statTile(statsCard, "QbAccTile", 12, 48, 231, 52, { label = "Accuracy", value = "0%", valueSize = 18, accent = P.Cobalt })
-		local perfectTile = Ui.statTile(statsCard, "QbPerfectTile", 251, 48, 231, 52, { label = "Perfect throws", value = "0", valueSize = 18, accent = P.CobaltBright })
-		local throwsTile = Ui.statTile(statsCard, "QbThrowsTile", 12, 108, 231, 52, { label = "Total throws", value = "0", valueSize = 18, accent = P.Silver })
-		local streakTile = Ui.statTile(statsCard, "QbStreakTile", 251, 108, 231, 52, { label = "Best streak", value = "0", valueSize = 18, accent = P.Green })
+		local stage = Theme.frame(timingCard, "TimingStage", 10, 44, 310, 80, P.Field, 10, 0, 2)
+		Theme.stroke(stage, P.Line, 0.3, 1)
+		Theme.label(stage, "StageTitle", "RELEASE WINDOW", 12, 6, 160, 14, 8, P.Muted, true, Theme.LEFT, 3)
+		Theme.frame(stage, "TimingTrack", 16, 42, 278, 8, P.TrackOff, 4, 0, 3)
+		local zone = Theme.frame(stage, "TimingZone", 120, 39, 70, 14, P.Green, 6, 0.3, 4)
+		Theme.stroke(zone, P.Green, 0.25, 1)
+		local marker = Theme.frame(stage, "TimingMarker", 16, 46, 6, 22, P.CobaltBright, 3, 0, 6)
+		marker.AnchorPoint = Vector2.new(0.5, 0.5)
+		Theme.stroke(marker, P.SoftWhite, 0.1, 1.4)
+		Theme.label(stage, "EarlyLabel", "EARLY", 16, 58, 60, 12, 7, P.Faint, true, Theme.LEFT, 3)
+		Theme.label(stage, "PerfectLabel", "PERFECT", 120, 58, 70, 12, 7, P.Green, true, Theme.CENTER, 3)
+		Theme.label(stage, "LateLabel", "LATE", 234, 58, 60, 12, 7, P.Faint, true, Theme.RIGHT, 3)
+		refsQb.marker = marker
+		refsQb.zone = zone
+		local mainFeedback = Theme.label(timingCard, "QbFeedbackMain", "Ready", 14, 128, 302, 18, 9, P.CobaltSoft, true)
+		mainFeedback.TextTruncate = Enum.TextTruncate.AtEnd
+		refsQb.mainFeedback = mainFeedback
+		refsQb.feedback = mainFeedback
+		Theme.button(timingCard, "Button_releaseThrow", 14, 150, 156, 28, "Release Throw (Space)", "primary", function()
+			if not Core.destroyed and Football then
+				Football.releaseThrow()
+				refs.lastLive = -10
+			end
+		end, { textSize = 8, radius = 8, icon = "play", iconSize = 12 })
+		Theme.wrapLabel(timingCard, "QbReleaseHint", "Press Space while this page is open. Works in live matches.", 178, 148, 140, 32, 7, P.Muted, false)
+		local accTile = Ui.statTile(timingCard, "QbAccTile", 12, 184, 147, 46, { label = "Accuracy", value = "0%", valueSize = 13, accent = P.Cobalt })
+		local perfectTile = Ui.statTile(timingCard, "QbPerfectTile", 167, 184, 147, 46, { label = "Perfect", value = "0", valueSize = 13, accent = P.CobaltBright })
+		local throwsTile = Ui.statTile(timingCard, "QbThrowsTile", 12, 236, 147, 46, { label = "Throws", value = "0", valueSize = 13, accent = P.Silver })
+		local streakTile = Ui.statTile(timingCard, "QbStreakTile", 167, 236, 147, 46, { label = "Best streak", value = "0", valueSize = 13, accent = P.Green })
 		refsQb.acc = accTile.Value
 		refsQb.perfect = perfectTile.Value
 		refsQb.throws = throwsTile.Value
 		refsQb.streak = streakTile.Value
-		local receiverInfo = Theme.label(statsCard, "QbReceiverInfo", "Target receiver: none nearby", 14, 168, 466, 18, 8, P.Subtext, true)
-		receiverInfo.TextTruncate = Enum.TextTruncate.AtEnd
-		refsQb.receiverInfo = receiverInfo
-		local bar = Theme.progressBar(statsCard, "QbAccuracyBar", 14, 192, 466, 6, P.Cobalt, 0)
+		local lastLine = Theme.label(timingCard, "QbLastLine", "Last: Ready  |  0 ms off centre", 14, 290, 302, 16, 8, P.Muted)
+		refsQb.lastLine = lastLine
+		local bar = Theme.progressBar(timingCard, "QbAccuracyBar", 14, 312, 302, 5, P.Cobalt, 0)
 		refsQb.bar = bar
-		Theme.label(statsCard, "QbStatsHint", "Accuracy counts Perfect and Good releases. Reset Stats keeps your settings.", 14, 204, 466, 18, 8, P.Faint, false)
+		Theme.wrapLabel(timingCard, "QbStatsHint", "Accuracy counts Perfect and Good releases. Reset Stats keeps your settings.", 14, 326, 302, 36, 8, P.Faint, false)
+	end
+
+	local function buildCatchTab(frame, refs)
+		local refsCatch = {}
+		refs.catch = refsCatch
+		local magnetCard = card(frame, "CatchMagnetCard", 0, 0, 494, 262, "Magnet Catch", nil, "football")
+		Ui.toggleRow(magnetCard, "ufMagEnabled", 12, 44, 470, "Magnet catch", "Pulls your character to the predicted landing point", { height = 40 })
+		Ui.sliderRow(magnetCard, "ufMagRange", 12, 88, 470, "Magnet range", "Only pulls for landings inside this range", nil, { height = 46, controlWidth = 164 })
+		Ui.sliderRow(magnetCard, "ufMagPull", 12, 136, 470, "Pull speed", "Steering speed toward the landing point", nil, { height = 46, controlWidth = 164 })
+		Theme.wrapLabel(magnetCard, "MagnetHint", "Pulls only when the ball is free. Your own throw and balls held by players are ignored.", 14, 186, 466, 26, 8, P.Faint, false)
+		local magnetStatus = Theme.label(magnetCard, "CatchMagnetStatus", "Magnet: off", 14, 222, 466, 18, 8, P.CobaltSoft, true)
+		magnetStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		refsCatch.magnet = magnetStatus
+
+		local catchCard = card(frame, "CatchAutoCard", 0, 274, 494, 224, "Auto Catch & Jump", nil, "target")
+		Ui.toggleRow(catchCard, "ufCatchEnabled", 12, 44, 470, "Auto catch", "Taps the catch input when the ball is in reach", { height = 40 })
+		Ui.toggleRow(catchCard, "ufCatchJump", 12, 86, 470, "Auto jump", "Jumps for balls above your head", { height = 40 })
+		Ui.sliderRow(catchCard, "ufCatchRadius", 12, 130, 470, "Catch radius", "Distance around your character to trigger", nil, { height = 46, controlWidth = 164 })
+		local catchStatus = Theme.label(catchCard, "CatchAutoStatus", "Auto catch: off", 14, 184, 466, 18, 8, P.CobaltSoft, true)
+		catchStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		refsCatch.catch = catchStatus
+		Theme.label(catchCard, "CatchNote", "Uses a quick left click press and release. Stays quiet when the window is open.", 14, 204, 466, 16, 7, P.Faint, false)
+
+		local trajCard = card(frame, "CatchTrajCard", 510, 0, 494, 146, "Ball Trajectory", nil, "visuals")
+		Ui.toggleRow(trajCard, "ufTrajectoryEnabled", 12, 44, 470, "Ball trajectory", "Draws the predicted flight path of a thrown ball", { height = 40 })
+		local flightStatus = Theme.label(trajCard, "CatchFlightStatus", "Trajectory: off", 14, 92, 466, 18, 8, P.CobaltSoft, true)
+		flightStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		refsCatch.flight = flightStatus
+		Theme.label(trajCard, "TrajNote", "Dots follow gravity until the ball reaches your catch height.", 14, 114, 466, 16, 7, P.Faint, false)
+
+		local info = card(frame, "CatchInfoCard", 510, 158, 494, 340, "Ball Read", nil, "stats")
+		local _, statusValue = infoRow(info, "CatchBallStatus", 12, 34, 470, "Ball state", "Waiting")
+		local _, landingValue = infoRow(info, "CatchLanding", 12, 60, 470, "Landing", "--")
+		local _, relValue = infoRow(info, "CatchRelSpeed", 12, 86, 470, "Ball vs you", "--")
+		local _, carrierValue = infoRow(info, "CatchCarrier", 12, 112, 470, "Held by", "--")
+		local _, inputValue = infoRow(info, "CatchInput", 12, 138, 470, "Auto inputs", "--")
+		local _, backendValue = infoRow(info, "CatchBackend", 12, 164, 470, "Input backend", "None")
+		refsCatch.status = statusValue
+		refsCatch.landing = landingValue
+		refsCatch.relSpeed = relValue
+		refsCatch.carrier = carrierValue
+		refsCatch.input = inputValue
+		refsCatch.backend = backendValue
+		Theme.wrapLabel(info, "CatchNoteA", "Ball state comes from the ball position and speed, plus the nearest player who touches it. A ball moving 12 st/s or faster counts as in flight.", 14, 194, 466, 24, 8, P.Faint, false)
+		Theme.wrapLabel(info, "CatchNoteB", "Held by shows You, a player name, or Free ball. Auto inputs counts catch clicks and auto jumps sent.", 14, 222, 466, 26, 8, P.Faint, false)
+		Theme.label(info, "CatchGuideTitle", "TIPS", 14, 256, 466, 14, 7, P.Muted, true)
+		local tips = { "Magnet catch works best with auto catch on.", "Auto jump triggers for balls 3 studs above you.", "Turn on Ball trajectory to see where a throw lands." }
+		for index, tip in ipairs(tips) do
+			Theme.frame(info, "TipDot" .. index, 18, 278 + (index - 1) * 18, 5, 5, P.CobaltBright, 2.5, 0, 3)
+			local tipLabel = Theme.label(info, "Tip" .. index, tip, 32, 271 + (index - 1) * 18, 446, 18, 8, P.Subtext, true)
+			tipLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		end
+	end
+
+	local function buildDefenseTab(frame, refs)
+		local refsDefense = {}
+		refs.defense = refsDefense
+		local defenseCard = card(frame, "DefenseAutoCard", 0, 0, 494, 330, "Auto Tackle", nil, "shield")
+		Ui.toggleRow(defenseCard, "ufTackleEnabled", 12, 44, 470, "Auto tackle", "Chases the ball carrier and presses E in range", { height = 40 })
+		Ui.sliderRow(defenseCard, "ufTackleSpeed", 12, 88, 470, "Chase speed", "Run speed toward the ball carrier", nil, { height = 46, controlWidth = 164 })
+		Ui.sliderRow(defenseCard, "ufTackleRange", 12, 136, 470, "Tackle range", "Distance to press E", nil, { height = 46, controlWidth = 164 })
+		Theme.wrapLabel(defenseCard, "DefenseHint", "Pressing E also triggers the game dive or tackle. Turn on Dive boost in Move to push forward at the carrier.", 14, 186, 466, 28, 8, P.Faint, false)
+		local defenseStatus = Theme.label(defenseCard, "DefenseStatus", "Auto tackle: off", 14, 222, 466, 18, 8, P.CobaltSoft, true)
+		defenseStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		refsDefense.status = defenseStatus
+		Theme.button(defenseCard, "Button_resetDefense", 14, 252, 196, 30, "Reset Defense Settings", "secondary", function()
+			if not Core.destroyed and Football then
+				Football.resetSection("defense")
+			end
+		end, { textSize = 8, radius = 8 })
+		Theme.label(defenseCard, "DefenseResetHint", "Resets only the Defense tab settings.", 222, 254, 258, 26, 7, P.Faint, false).TextWrapped = true
+
+		local help = card(frame, "DefenseHelpCard", 0, 342, 494, 156, "How Auto Tackle Works", nil, "info")
+		local helpLines = {
+			"Follows the player nearest to the ball at chase speed.",
+			"Presses E when the carrier is inside tackle range.",
+			"Skips teammates when team data is on the player.",
+			"Stops when you hold the ball or the window is open.",
+		}
+		for index, line in ipairs(helpLines) do
+			Theme.frame(help, "HelpDot" .. index, 18, 56 + (index - 1) * 21, 5, 5, P.CobaltBright, 2.5, 0, 3)
+			local item = Theme.label(help, "HelpLine" .. index, line, 32, 49 + (index - 1) * 21, 446, 18, 8, P.Subtext, true)
+			item.TextTruncate = Enum.TextTruncate.AtEnd
+		end
+
+		local info = card(frame, "DefenseInfoCard", 510, 0, 494, 498, "Defense Read", nil, "stats")
+		local _, carrierValue = infoRow(info, "DefCarrier", 12, 40, 470, "Ball carrier", "--")
+		local _, distanceValue = infoRow(info, "DefDistance", 12, 66, 470, "Carrier distance", "--")
+		local _, teamValue = infoRow(info, "DefTeam", 12, 92, 470, "Team read", "--")
+		local _, stateValue = infoRow(info, "DefState", 12, 118, 470, "Action", "Idle")
+		local _, tacklesValue = infoRow(info, "DefTackles", 12, 144, 470, "Tackles", "0")
+		local _, inputValue = infoRow(info, "DefInput", 12, 170, 470, "Last input", "Waiting")
+		refsDefense.carrier = carrierValue
+		refsDefense.distance = distanceValue
+		refsDefense.team = teamValue
+		refsDefense.state = stateValue
+		refsDefense.tackles = tacklesValue
+		refsDefense.input = inputValue
+		local liveState = Theme.label(info, "DefenseLiveState", "Waiting for a ball carrier", 14, 204, 466, 20, 9, P.CobaltSoft, true)
+		liveState.TextTruncate = Enum.TextTruncate.AtEnd
+		refsDefense.liveState = liveState
+		Theme.wrapLabel(info, "DefenseNoteA", "Team read: teammate means the carrier is on your team and auto tackle stays off. Opponent means it chases. Unknown means team data was not found, so it chases any carrier.", 14, 232, 466, 34, 8, P.Faint, false)
+		Theme.wrapLabel(info, "DefenseNoteB", "Auto tackle only sends E and moves your own character. Other players are never changed or frozen.", 14, 272, 466, 26, 8, P.Faint, false)
+		Theme.label(info, "DefenseGuideTitle", "READOUT", 14, 310, 466, 14, 7, P.Muted, true)
+		local guide = { "Carrier distance is flat distance on the field.", "Action shows Idle, Chasing, In range, Tackling or Diving.", "Tackles counts E presses sent by auto tackle." }
+		for index, line in ipairs(guide) do
+			Theme.frame(info, "DefGuideDot" .. index, 18, 342 + (index - 1) * 30, 5, 5, P.CobaltBright, 2.5, 0, 3)
+			Theme.wrapLabel(info, "DefGuide" .. index, line, 32, 334 + (index - 1) * 30, 446, 28, 8, P.Subtext, false)
+		end
+	end
+
+	local function buildMoveTab(frame, refs)
+		local refsMove = {}
+		refs.move = refsMove
+		local moveCard = card(frame, "MoveMainCard", 0, 0, 494, 300, "Speed & Jump", nil, "performance")
+		Ui.toggleRow(moveCard, "ufSpeedEnabled", 12, 44, 470, "Run speed", "Sets your character WalkSpeed", { height = 40 })
+		Ui.sliderRow(moveCard, "ufSpeedValue", 12, 88, 470, "Walk speed", "Studs per second", nil, { height = 46, controlWidth = 164 })
+		Ui.toggleRow(moveCard, "ufJumpEnabled", 12, 138, 470, "Jump power", "Sets your character jump power", { height = 40 })
+		Ui.sliderRow(moveCard, "ufJumpValue", 12, 182, 470, "Jump power value", "Higher values jump higher", nil, { height = 46, controlWidth = 164 })
+		Theme.label(moveCard, "MoveHint", "Values go back to normal (16 walk, 50 jump) when you turn the cheat off.", 14, 236, 466, 24, 8, P.Faint, false)
+		local moveStatus = Theme.label(moveCard, "MoveStatus", "Movement: off", 14, 264, 466, 18, 8, P.CobaltSoft, true)
+		moveStatus.TextTruncate = Enum.TextTruncate.AtEnd
+		refsMove.status = moveStatus
+
+		local diveCard = card(frame, "MoveDiveCard", 0, 312, 494, 186, "Dive Boost", nil, "target")
+		Ui.toggleRow(diveCard, "ufDiveBoost", 12, 44, 470, "Dive boost on E", "Adds a forward push when you press E or auto tackle", { height = 40 })
+		Ui.sliderRow(diveCard, "ufDivePower", 12, 88, 470, "Dive power", "Forward speed added for a short push", nil, { height = 46, controlWidth = 164 })
+		Theme.wrapLabel(diveCard, "DiveHint", "The push lasts about a quarter of a second and follows your look direction or current run direction.", 14, 138, 466, 36, 8, P.Faint, false)
+
+		local extraCard = card(frame, "MoveExtraCard", 510, 0, 494, 248, "Sprint, Burst & Stamina", nil, "sliders")
+		Ui.toggleRow(extraCard, "ufAutoSprint", 12, 44, 470, "Always sprint", "Holds Left Shift while cheats are on", { height = 38 })
+		Ui.toggleRow(extraCard, "ufCarryBurst", 12, 84, 470, "Ball carrier burst", "Extra speed while you carry the ball with a defender near", { height = 38 })
+		Ui.sliderRow(extraCard, "ufCarryBurstSpeed", 12, 124, 470, "Burst speed", "Walk speed while carrying under pressure", nil, { height = 46, controlWidth = 164 })
+		Ui.toggleRow(extraCard, "ufStaminaLock", 12, 174, 470, "Stamina lock", "Keeps local stamina or energy values at their top seen value", { height = 38 })
+		Theme.label(extraCard, "StaminaHint", "Stamina lock is best effort. It only works when stamina is stored on your client.", 14, 220, 466, 22, 7, P.Faint, false)
+
+		local info = card(frame, "MoveInfoCard", 510, 260, 494, 238, "Movement Read", nil, "stats")
+		local _, speedValue = infoRow(info, "MoveSpeedRow", 12, 34, 470, "Speed", "Off")
+		local _, jumpValue = infoRow(info, "MoveJumpRow", 12, 60, 470, "Jump", "Off")
+		local _, sprintValue = infoRow(info, "MoveSprintRow", 12, 86, 470, "Sprint", "Off")
+		local _, diveValue = infoRow(info, "MoveDiveRow", 12, 112, 470, "Dive", "Ready")
+		local _, staminaValue = infoRow(info, "MoveStaminaRow", 12, 138, 470, "Stamina", "Off")
+		local _, characterValue = infoRow(info, "MoveCharRow", 12, 164, 470, "Character", "--")
+		local _, inputValue = infoRow(info, "MoveInputRow", 12, 190, 470, "Input", "Waiting")
+		refsMove.speed = speedValue
+		refsMove.jump = jumpValue
+		refsMove.sprint = sprintValue
+		refsMove.dive = diveValue
+		refsMove.stamina = staminaValue
+		refsMove.character = characterValue
+		refsMove.input = inputValue
 	end
 
 	local function buildHitboxTab(frame, refs)
@@ -19629,7 +21349,7 @@ do
 		refsBall.previewBox = previewBox
 		refsBall.previewLabel = previewLabel
 		refsBall.previewHint = previewHint
-		Theme.wrapLabel(info, "BallPracticeInfo", "QB Tools has throw timing, accuracy stats and receiver picks. Visuals has ESP football controls. Ball tracking runs in live matches and training places.", 14, 440, 466, 42, 8, P.Faint, false)
+		Theme.wrapLabel(info, "BallPracticeInfo", "QB Aim has throw timing, accuracy stats and receiver picks. Visuals has ESP football controls. Ball tracking runs in live matches and training places.", 14, 440, 466, 42, 8, P.Faint, false)
 	end
 
 	local function buildPlayerTab(frame, refs)
@@ -19728,17 +21448,17 @@ do
 		refsEsp.status = status
 	end
 
-	local function refreshLive(refs, now, force)
+	refreshLive = function(refs, now, force)
 		if refs == nil or refs.page == nil or refs.page.Parent == nil or Core.destroyed then
 			return
 		end
 		if refs.qb ~= nil and refs.qb.marker ~= nil and Football ~= nil then
 			local timing = Football.getTimingInfo()
-			local markerX = 20 + timing.position * 430
-			refs.qb.marker.Position = UDim2.fromOffset(math.floor(markerX + 0.5), 53)
-			local zoneW = math.max(12, timing.zone * 430)
+			local markerX = 16 + timing.position * 278
+			refs.qb.marker.Position = UDim2.fromOffset(math.floor(markerX + 0.5), 46)
+			local zoneW = math.max(10, timing.zone * 278)
 			refs.qb.zone.Size = UDim2.fromOffset(math.floor(zoneW + 0.5), 14)
-			refs.qb.zone.Position = UDim2.fromOffset(math.floor(20 + (430 - zoneW) * 0.5 + 0.5), 46)
+			refs.qb.zone.Position = UDim2.fromOffset(math.floor(16 + (278 - zoneW) * 0.5 + 0.5), 39)
 		end
 		if not force and now - (refs.lastLive or -10) < 0.1 then
 			return
@@ -19775,13 +21495,37 @@ do
 			end
 			m.receiver.Text = rec.active and string.format("%s  |  %d st", rec.active.name, math.floor(rec.active.distance + 0.5)) or "None nearby"
 			m.ball.Text = ball.found and string.format("%s  |  %d st", ball.name, math.floor((ball.distance or 0) + 0.5)) or "Not detected"
-			m.practiceStatus.Text = allowed and (p.active and ("Helpers ON  |  " .. p.feedback) or "Helpers off  |  Turn on Enable Universe Football tools") or "Locked  |  training server needed in this game"
+			if not allowed then
+				m.practiceStatus.Text = "Locked  |  training server needed in this game"
+			elseif p.active then
+				m.practiceStatus.Text = "Cheats ON  |  Aim " .. (s.ufAimEnabled == true and "on" or "off") .. ", Catch " .. (s.ufCatchEnabled == true and "on" or "off") .. ", Tackle " .. (s.ufTackleEnabled == true and "on" or "off") .. ", Move " .. ((s.ufSpeedEnabled == true or s.ufJumpEnabled == true) and "on" or "off")
+			else
+				m.practiceStatus.Text = "Cheats off  |  Turn on Enable cheats to start"
+			end
 			m.practiceStatus.TextColor3 = allowed and (p.active and P.CobaltSoft or P.Muted) or P.Amber
 			m.summary.Text = allowed and (s.ufEnabled and "Tools enabled  |  " .. Settings.currentGameLabel() or "Tools off  |  " .. Settings.currentGameLabel()) or "Session locked  |  server needed"
 			m.summary.TextColor3 = allowed and (s.ufEnabled and P.CobaltSoft or P.Muted) or P.Amber
+			if m.presetStatus ~= nil and Football.getPreset ~= nil then
+				local presetName = Football.getPreset()
+				m.presetStatus.Text = presetName ~= "" and ("Preset: " .. tostring(presetName)) or "Preset: none"
+				m.presetStatus.TextColor3 = presetName ~= "" and P.CobaltSoft or P.Muted
+			end
 			local st = m.actionStatus
-			if st.qb then
-				st.qb.Text = p.timingActive and string.format("Trainer live  |  Accuracy %d%%  |  %d throws", math.floor(p.accuracy + 0.5), p.attempts) or (allowed and "Idle  |  Enable Throw timing in QB Tools" or "Locked  |  training server needed")
+			if st.aim then
+				if not allowed then
+					st.aim.Text = "Locked  |  training server needed"
+				elseif s.ufEnabled ~= true then
+					st.aim.Text = "Cheats off  |  Turn on Enable cheats"
+				else
+					local cs = Football.getCheatState ~= nil and Football.getCheatState() or nil
+					local aim = cs ~= nil and cs.aim or nil
+					local aimLabel = "Aimbot off"
+					if s.ufAimEnabled == true then
+						aimLabel = aim ~= nil and aim.active and (aim.holding and "Auto throw charging" or "Aimbot locked") or (aim ~= nil and tostring(aim.state) or "Aimbot on")
+					end
+					local trainerLabel = p.timingActive and string.format("Trainer live  |  Accuracy %d%%  |  %d throws", math.floor(p.accuracy + 0.5), p.attempts) or "Throw trainer idle"
+					st.aim.Text = aimLabel .. "  |  " .. trainerLabel
+				end
 			end
 			if st.hitbox then
 				st.hitbox.Text = not allowed and "Locked  |  training server needed" or (s.ufHitboxShow and ("Visualisation on  |  Football " .. (s.ufHitboxFootball and "on" or "off") .. "  |  Player " .. (s.ufHitboxPlayers and "on" or "off")) or "Hidden  |  Visual-only preview ready")
@@ -19789,11 +21533,12 @@ do
 			if st.visuals then
 				st.visuals.Text = not allowed and "Locked  |  training server needed" or ((s.ufEspVisible ~= false and s.ufEspEnabled) and string.format("ESP on  |  %d player targets in range", #Runtime.playerEntities) or "ESP off  |  Purple overlay profile ready")
 			end
-		elseif tab == "qb" and refs.qb ~= nil then
+		elseif tab == "aim" and refs.qb ~= nil then
 			local q = refs.qb
 			local p = Football.getPracticeState()
 			local rec = Football.getReceiverState()
-			q.feedback.Text = p.feedback
+			local cs = Football.getCheatState ~= nil and Football.getCheatState() or nil
+			local aim = cs ~= nil and cs.aim or nil
 			q.mainFeedback.Text = p.feedback
 			q.mainFeedback.TextColor3 = p.lastGrade == "Miss" and P.Amber or (p.lastGrade == "Perfect" and P.Green or P.CobaltSoft)
 			q.lastLine.Text = string.format("Last: %s  |  %d ms off centre  |  Streak %d", p.lastGrade, math.floor((p.lastOffsetMs or 0) + 0.5), p.streak)
@@ -19802,6 +21547,39 @@ do
 			q.throws.Text = tostring(p.attempts)
 			q.streak.Text = tostring(p.bestStreak)
 			q.bar:Set(p.accuracy / 100)
+			local aimText = "Off"
+			if not allowed then
+				aimText = "Locked  |  start a live match or authorized session"
+			elseif aim ~= nil then
+				aimText = aim.active and tostring(aim.state or "Active") or tostring(aim.state or "Off")
+			elseif s.ufAimEnabled == true then
+				aimText = "On"
+			end
+			q.aimStatus.Text = aimText
+			q.aimStatus.TextColor3 = not allowed and P.Amber or ((aim ~= nil and aim.active) and P.Green or (s.ufAimEnabled == true and P.CobaltSoft or P.Muted))
+			if cs ~= nil then
+				q.aimTarget.Text = aim ~= nil and aim.target ~= nil and tostring(aim.target) or "--"
+				if aim ~= nil and aim.active then
+					q.aimLock.Text = aim.lockedFor >= 0.05 and "Settled" or "Turning"
+					q.aimLock.TextColor3 = aim.lockedFor >= 0.05 and P.Green or P.CobaltSoft
+				else
+					q.aimLock.Text = "Off"
+					q.aimLock.TextColor3 = P.Muted
+				end
+				q.aimThrows.Text = tostring(aim ~= nil and aim.throws or 0)
+				if aim ~= nil and aim.holdDuration ~= nil and aim.holdDuration > 0 then
+					q.aimHold.Text = string.format("%d ms  |  %s", math.floor(aim.holdDuration * 1000 + 0.5), aim.lastThrowTarget ~= nil and ("to " .. tostring(aim.lastThrowTarget)) or "ready")
+				else
+					q.aimHold.Text = "--"
+				end
+				local backendText = "None"
+				if not allowed then
+					backendText = "--"
+				else
+					backendText = tostring(cs.inputBackend or "None") .. (cs.guiBlocked and "  |  paused: window open" or "")
+				end
+				q.aimInput.Text = backendText
+			end
 			q.receiverInfo.Text = rec.active and string.format("Target receiver: %s  |  %d studs  |  Mode: %s", rec.active.name, math.floor(rec.active.distance + 0.5), rec.mode) or ("Target receiver: none nearby  |  Mode: " .. rec.mode)
 			local partsList = {}
 			for _, option in ipairs(rec.options) do
@@ -19814,6 +21592,219 @@ do
 			end
 			if q.receiverDropdown.Value ~= rec.selected and not q.receiverDropdown.Menu.Visible then
 				q.receiverDropdown:Set(rec.selected, true)
+			end
+		elseif tab == "catch" and refs.catch ~= nil then
+			local c = refs.catch
+			local cs = Football.getCheatState ~= nil and Football.getCheatState() or nil
+			if not allowed then
+				c.magnet.Text = "Locked  |  start a live match or authorized session"
+				c.magnet.TextColor3 = P.Amber
+				c.catch.Text = "Locked  |  start a live match or authorized session"
+				c.catch.TextColor3 = P.Amber
+				c.flight.Text = "Trajectory: locked"
+				c.flight.TextColor3 = P.Amber
+				c.status.Text = "Locked"
+				c.status.TextColor3 = P.Amber
+				c.landing.Text = "--"
+				c.relSpeed.Text = "--"
+				c.carrier.Text = "--"
+				c.input.Text = "--"
+				c.backend.Text = "--"
+			elseif cs ~= nil and cs.ball ~= nil then
+				local binfo = cs.ball
+				if s.ufMagEnabled ~= true then
+					c.magnet.Text = "Magnet: off"
+					c.magnet.TextColor3 = P.Muted
+				elseif cs.magnet.active then
+					c.magnet.Text = string.format("Magnet: ON  |  pulling to landing  %.0f st", cs.magnet.landingDistance or 0)
+					c.magnet.TextColor3 = P.Green
+				else
+					c.magnet.Text = "Magnet: ON  |  waiting for a free ball in range"
+					c.magnet.TextColor3 = P.CobaltSoft
+				end
+				if s.ufCatchEnabled ~= true then
+					c.catch.Text = "Auto catch: off"
+					c.catch.TextColor3 = P.Muted
+				else
+					c.catch.Text = string.format("Auto catch: ON  |  %d clicks  |  radius %d st", cs.catch.clicks or 0, tonumber(s.ufCatchRadius) or 7)
+					c.catch.TextColor3 = P.CobaltSoft
+				end
+				if s.ufTrajectoryEnabled ~= true then
+					c.flight.Text = "Trajectory: off"
+					c.flight.TextColor3 = P.Muted
+				elseif binfo.flight then
+					c.flight.Text = "Trajectory: ON  |  ball in flight"
+					c.flight.TextColor3 = P.Green
+				else
+					c.flight.Text = "Trajectory: ON  |  waiting for a thrown ball"
+					c.flight.TextColor3 = P.CobaltSoft
+				end
+				if binfo.position == nil then
+					c.status.Text = "No ball detected"
+					c.status.TextColor3 = P.Muted
+				elseif binfo.heldByLocal then
+					c.status.Text = "In your hands"
+					c.status.TextColor3 = P.Green
+				elseif binfo.heldBy ~= nil then
+					c.status.Text = "Held by " .. tostring(binfo.heldBy)
+					c.status.TextColor3 = P.CobaltSoft
+				elseif binfo.flight then
+					c.status.Text = "In flight"
+					c.status.TextColor3 = P.CobaltSoft
+				else
+					c.status.Text = "Loose on the field"
+					c.status.TextColor3 = P.CobaltSoft
+				end
+				if binfo.position == nil then
+					c.landing.Text = "--"
+					c.relSpeed.Text = "--"
+				else
+					if binfo.heldByLocal or binfo.heldBy ~= nil or binfo.landing == nil then
+						c.landing.Text = "--"
+					else
+						c.landing.Text = string.format("%.0f studs away", cs.magnet.landingDistance or 0)
+					end
+					c.relSpeed.Text = string.format("%.0f st/s", binfo.relativeSpeed or 0)
+				end
+				c.carrier.Text = binfo.heldByLocal and "You" or (binfo.heldBy ~= nil and tostring(binfo.heldBy) or "Free ball")
+				c.input.Text = string.format("Clicks %d  |  Jumps %d", cs.catch.clicks or 0, cs.catch.jumps or 0)
+				c.backend.Text = tostring(cs.inputBackend or "None") .. (cs.guiBlocked and "  |  paused: window open" or "")
+			end
+		elseif tab == "defense" and refs.defense ~= nil then
+			local d = refs.defense
+			local cs = Football.getCheatState ~= nil and Football.getCheatState() or nil
+			local def = cs ~= nil and cs.defense or nil
+			local on = s.ufTackleEnabled == true
+			if not allowed then
+				d.status.Text = "Locked  |  start a live match or authorized session"
+				d.status.TextColor3 = P.Amber
+				d.liveState.Text = "Locked"
+				d.liveState.TextColor3 = P.Amber
+				d.carrier.Text = "--"
+				d.distance.Text = "--"
+				d.team.Text = "--"
+				d.state.Text = "Idle"
+				d.tackles.Text = "0"
+				d.input.Text = "--"
+			elseif cs ~= nil then
+				local carrier = cs.carrier or {}
+				local stateText = def ~= nil and tostring(def.state or "Idle") or "Idle"
+				local carrierName = carrier.name ~= nil and tostring(carrier.name) or nil
+				local carrierDist = tonumber(carrier.distance) or 0
+				if not on then
+					d.status.Text = "Auto tackle: off"
+					d.status.TextColor3 = P.Muted
+				else
+					local text = stateText
+					if carrierName ~= nil and carrierDist > 0 then
+						text = string.format("%s %s  |  %.0f st", stateText, carrierName, carrierDist)
+					end
+					d.status.Text = "Auto tackle: " .. text
+					d.status.TextColor3 = (def ~= nil and def.active) and P.Green or P.CobaltSoft
+				end
+				d.liveState.Text = not on and "Auto tackle is off" or (carrierName ~= nil and (stateText .. "  |  " .. carrierName) or stateText)
+				d.liveState.TextColor3 = (def ~= nil and def.active) and P.Green or P.CobaltSoft
+				if carrierName == nil then
+					d.carrier.Text = "--"
+					d.distance.Text = "--"
+					d.team.Text = "--"
+				else
+					d.carrier.Text = carrierName
+					d.distance.Text = string.format("%.0f studs", carrierDist)
+					local relation = carrier.team
+					if relation == "teammate" then
+						d.team.Text = "Teammate  |  skipped"
+						d.team.TextColor3 = P.Muted
+					elseif relation == "opponent" then
+						d.team.Text = "Opponent  |  chase"
+						d.team.TextColor3 = P.CobaltSoft
+					else
+						d.team.Text = "Unknown  |  chase"
+						d.team.TextColor3 = P.CobaltSoft
+					end
+				end
+				d.state.Text = stateText
+				d.state.TextColor3 = (def ~= nil and def.active) and P.Green or P.Text
+				d.tackles.Text = tostring(def ~= nil and def.tackles or 0)
+				if def ~= nil and def.diving then
+					d.input.Text = "E  |  dive boost active"
+				elseif def ~= nil and def.tackles > 0 then
+					d.input.Text = "E  |  tap sent"
+				else
+					d.input.Text = on and "Auto  |  no E sent yet" or "Manual"
+				end
+			end
+		elseif tab == "move" and refs.move ~= nil then
+			local mv = refs.move
+			local cs = Football.getCheatState ~= nil and Football.getCheatState() or nil
+			local mov = cs ~= nil and cs.movement or nil
+			if not allowed then
+				mv.status.Text = "Locked  |  start a live match or authorized session"
+				mv.status.TextColor3 = P.Amber
+				mv.speed.Text = "Off"
+				mv.jump.Text = "Off"
+				mv.sprint.Text = "Off"
+				mv.dive.Text = "Off"
+				mv.stamina.Text = "Off"
+				mv.character.Text = "--"
+				mv.input.Text = "--"
+			else
+				mv.speed.Text = s.ufSpeedEnabled == true and string.format("On  |  %d st/s", tonumber(s.ufSpeedValue) or 32) or "Off"
+				mv.speed.TextColor3 = s.ufSpeedEnabled == true and P.Green or P.Muted
+				mv.jump.Text = s.ufJumpEnabled == true and string.format("On  |  %d power", tonumber(s.ufJumpValue) or 95) or "Off"
+				mv.jump.TextColor3 = s.ufJumpEnabled == true and P.Green or P.Muted
+				local sprintOn = s.ufAutoSprint == true
+				mv.sprint.Text = sprintOn and ((mov ~= nil and mov.sprintHeld) and "On  |  holding Left Shift" or "On  |  waiting for input") or "Off"
+				mv.sprint.TextColor3 = sprintOn and P.CobaltSoft or P.Muted
+				local divePower = tonumber(s.ufDivePower) or 50
+				if s.ufDiveBoost ~= true then
+					mv.dive.Text = "Off"
+					mv.dive.TextColor3 = P.Muted
+				elseif mov ~= nil and mov.diving then
+					mv.dive.Text = string.format("Diving  |  power %d", divePower)
+					mv.dive.TextColor3 = P.Green
+				else
+					mv.dive.Text = string.format("Ready on E  |  power %d", divePower)
+					mv.dive.TextColor3 = P.CobaltSoft
+				end
+				if s.ufStaminaLock ~= true then
+					mv.stamina.Text = "Off"
+					mv.stamina.TextColor3 = P.Muted
+				elseif mov == nil or mov.staminaTargets == 0 then
+					mv.stamina.Text = "On  |  no local stamina value found"
+					mv.stamina.TextColor3 = P.Amber
+				else
+					mv.stamina.Text = string.format("On  |  %d values  |  holding %d", mov.staminaTargets, mov.staminaLocked or 0)
+					mv.stamina.TextColor3 = P.CobaltSoft
+				end
+				if not s.ufSpeedEnabled and not s.ufJumpEnabled and not s.ufAutoSprint and not s.ufDiveBoost and not s.ufStaminaLock and not (mov ~= nil and mov.burst) then
+					mv.status.Text = "Movement: off"
+					mv.status.TextColor3 = P.Muted
+				else
+					local labels = {}
+					if s.ufSpeedEnabled == true then table.insert(labels, string.format("Speed %d", tonumber(s.ufSpeedValue) or 32)) end
+					if s.ufJumpEnabled == true then table.insert(labels, string.format("Jump %d", tonumber(s.ufJumpValue) or 95)) end
+					if s.ufAutoSprint == true then table.insert(labels, "Sprint") end
+					if s.ufDiveBoost == true then table.insert(labels, "Dive") end
+					if s.ufStaminaLock == true then table.insert(labels, "Stamina") end
+					if mov ~= nil and mov.burst then table.insert(labels, "Burst") end
+					mv.status.Text = "Movement: ON  |  " .. table.concat(labels, ", ")
+					if mov ~= nil and mov.burst then
+						mv.status.Text ..= string.format("  |  Burst %d st/s", tonumber(s.ufCarryBurstSpeed) or 34)
+					end
+					mv.status.TextColor3 = P.CobaltSoft
+				end
+				local charText = "Default (16 walk, 50 jump)"
+				if mov ~= nil and mov.walkApplied and mov.jumpApplied then
+					charText = "WalkSpeed and JumpPower set by cheats"
+				elseif mov ~= nil and mov.walkApplied then
+					charText = "WalkSpeed set by cheats"
+				elseif mov ~= nil and mov.jumpApplied then
+					charText = "JumpPower set by cheats"
+				end
+				mv.character.Text = charText
+				mv.character.TextColor3 = (mov ~= nil and (mov.walkApplied or mov.jumpApplied)) and P.CobaltSoft or P.Text
+				mv.input.Text = cs == nil and "--" or (tostring(cs.inputBackend or "None") .. (cs.guiBlocked and "  |  paused: window open" or ""))
 			end
 		elseif tab == "hitbox" and refs.hit ~= nil then
 			local h = refs.hit
@@ -19955,10 +21946,13 @@ do
 
 		local bar = Theme.frame(page, "UF_TabBar", 0, TAB_Y, W, 40, P.Black, 0, 1, 3)
 		local gap = 8
-		local tabW = math.floor((W - gap * 5) / 6)
+		local tabW = math.floor((W - gap * (#TAB_DEFS - 1)) / #TAB_DEFS)
 		local builders = {
 			main = buildMainTab,
-			qb = buildQbTab,
+			aim = buildAimTab,
+			catch = buildCatchTab,
+			defense = buildDefenseTab,
+			move = buildMoveTab,
 			hitbox = buildHitboxTab,
 			ball = buildBallTab,
 			player = buildPlayerTab,
@@ -19986,9 +21980,9 @@ do
 			local gradient = Theme.gradient(button, P.Cobalt, Color3.fromRGB(62, 28, 132), 0)
 			gradient.Enabled = false
 			local stroke = Theme.stroke(button, P.Line, 0.45, 1)
-			local icon = Theme.icon(button, def.icon, 16, 12, 16, P.Subtext, "Icon_tab_" .. def.id)
+			local icon = Theme.icon(button, def.icon, 12, 12, 16, P.Subtext, "Icon_tab_" .. def.id)
 			icon.ZIndex = 6
-			local label = Theme.label(button, "Label", def.label, 40, 0, tabW - 50, 40, 10, P.Subtext, true, Theme.LEFT, 6)
+			local label = Theme.label(button, "Label", def.label, 33, 0, tabW - 38, 40, 9, P.Subtext, true, Theme.LEFT, 6)
 			label.TextTruncate = Enum.TextTruncate.AtEnd
 			button.Activated:Connect(function()
 				if not Core.destroyed then
