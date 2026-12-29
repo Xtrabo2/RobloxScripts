@@ -3167,7 +3167,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 03_errors.luau (140 lines)
+-- MODULE: 03_errors.luau (158 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Error Log
@@ -3306,6 +3306,24 @@ V3.Errors = (function()
 	-- Helper used across pages for problems that are not fatal.
 	function errors.report(level, category, title, detail, hint)
 		return errors.add({ level = level, category = category, title = title, detail = detail, hint = hint })
+	end
+
+	-- Runs one guarded step. A failing step is logged once and stays quiet until a
+	-- later call succeeds, so a per-frame error can never flood the Error Log.
+	local guardedKeys = {}
+	function errors.guard(key, category, title, hint, prefix, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if ok then
+			guardedKeys[key] = nil
+		elseif guardedKeys[key] == nil then
+			guardedKeys[key] = true
+			local detail = tostring(err)
+			if prefix ~= nil and prefix ~= "" then
+				detail = tostring(prefix) .. ": " .. detail
+			end
+			errors.report("error", category, title, detail, hint)
+		end
+		return ok
 	end
 
 	return errors
@@ -6143,7 +6161,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 09_runtime.luau (2450 lines)
+-- MODULE: 09_runtime.luau (2593 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Runtime
@@ -6157,6 +6175,7 @@ V3.Runtime = (function()
 	local Theme = V3.Theme
 	local Auth = V3.Auth
 	local Settings = V3.Settings
+	local Errors = V3.Errors
 	local P = Core.P
 	local Services = Core.Services
 	local Players = Services.Players
@@ -6213,6 +6232,12 @@ V3.Runtime = (function()
 			table.insert(tickListeners, fn)
 		end
 	end
+	-- Another overlay can claim the player boxes, labels and tracers it draws, so the
+	-- Runtime entity overlays skip those player layers instead of stacking on them.
+	local playerLayerClaims = nil
+	function Runtime.setPlayerLayerClaims(fn)
+		playerLayerClaims = type(fn) == "function" and fn or nil
+	end
 	local function emitDiag()
 		for _, fn in ipairs(diagListeners) do
 			pcall(fn)
@@ -6247,23 +6272,49 @@ V3.Runtime = (function()
 	perfLayer.Active = false
 
 	-- Geometry helpers -------------------------------------------------------------
+	local function readPosition(part)
+		return part.Position
+	end
+
+	local function readCFrame(part)
+		return part.CFrame
+	end
+
+	local function readCfPosition(cf)
+		return cf.Position or cf.p
+	end
+
+	local function readCurrentCamera()
+		return Workspace.CurrentCamera
+	end
+
+	local function readCameraPosition(cam)
+		return cam.CFrame.Position
+	end
+
+	local function readViewportSize(cam)
+		return cam.ViewportSize
+	end
+
+	local function readAbsoluteSize(gui)
+		return gui.AbsoluteSize
+	end
+
+	local function viewportPoint(cam, pos)
+		return cam:WorldToViewportPoint(pos)
+	end
+
 	local function partPosition(part)
 		if part == nil then
 			return nil
 		end
-		local ok, pos = pcall(function()
-			return part.Position
-		end)
+		local ok, pos = pcall(readPosition, part)
 		if ok and typeof(pos) == "Vector3" then
 			return pos
 		end
-		local okCf, cf = pcall(function()
-			return part.CFrame
-		end)
+		local okCf, cf = pcall(readCFrame, part)
 		if okCf and cf then
-			local okPos, cfPos = pcall(function()
-				return cf.Position or cf.p
-			end)
+			local okPos, cfPos = pcall(readCfPosition, cf)
 			if okPos and typeof(cfPos) == "Vector3" then
 				return cfPos
 			end
@@ -6284,9 +6335,7 @@ V3.Runtime = (function()
 	end
 
 	local function cameraObject()
-		local ok, cam = pcall(function()
-			return Workspace.CurrentCamera
-		end)
+		local ok, cam = pcall(readCurrentCamera)
 		if ok and cam ~= nil then
 			return cam
 		end
@@ -6298,9 +6347,7 @@ V3.Runtime = (function()
 		if not cam then
 			return nil
 		end
-		local ok, pos = pcall(function()
-			return cam.CFrame.Position
-		end)
+		local ok, pos = pcall(readCameraPosition, cam)
 		if ok and typeof(pos) == "Vector3" then
 			return pos
 		end
@@ -6310,16 +6357,12 @@ V3.Runtime = (function()
 	local function viewportSize()
 		local cam = cameraObject()
 		if cam then
-			local ok, size = pcall(function()
-				return cam.ViewportSize
-			end)
+			local ok, size = pcall(readViewportSize, cam)
 			if ok and typeof(size) == "Vector2" and size.X > 0 and size.Y > 0 then
 				return size
 			end
 		end
-		local ok, size = pcall(function()
-			return Core.screenGui.AbsoluteSize
-		end)
+		local ok, size = pcall(readAbsoluteSize, Core.screenGui)
 		if ok and typeof(size) == "Vector2" and size.X > 0 and size.Y > 0 then
 			return size
 		end
@@ -6331,9 +6374,7 @@ V3.Runtime = (function()
 		if not cam or pos == nil then
 			return nil, false
 		end
-		local ok, screen, onScreen = pcall(function()
-			return cam:WorldToViewportPoint(pos)
-		end)
+		local ok, screen, onScreen = pcall(viewportPoint, cam, pos)
 		if not ok or typeof(screen) ~= "Vector3" then
 			return nil, false
 		end
@@ -6406,6 +6447,35 @@ V3.Runtime = (function()
 
 	-- Entity collection -------------------------------------------------------------
 	local lastScan = -10
+	-- The workspace walk for NPCs is the expensive part, so it runs on its own,
+	-- slower cadence; players are still read every scan.
+	local NPC_SCAN_INTERVAL = 0.4
+	local lastNpcScan = -10
+	local cachedNpcs = {}
+
+	local function playersNow()
+		return Players:GetPlayers()
+	end
+
+	local function characterOf(player)
+		return player.Character
+	end
+
+	local function humanoidOf(model)
+		return model:FindFirstChildOfClass("Humanoid")
+	end
+
+	local function ownerOfModel(model)
+		return Players:GetPlayerFromCharacter(model)
+	end
+
+	local function workspaceDescendants()
+		return Workspace:GetDescendants()
+	end
+
+	local function readHealth(humanoid)
+		return humanoid.Health
+	end
 	local function findModelForHumanoid(humanoid)
 		local current = humanoid
 		for _ = 1, 4 do
@@ -6518,19 +6588,13 @@ V3.Runtime = (function()
 		local npcs = {}
 		local players = {}
 
-		local okPlayers, list = pcall(function()
-			return Players:GetPlayers()
-		end)
+		local okPlayers, list = pcall(playersNow)
 		if okPlayers and type(list) == "table" then
 			for _, other in ipairs(list) do
 				if other ~= localPlayer then
-					local okChar, character = pcall(function()
-						return other.Character
-					end)
+					local okChar, character = pcall(characterOf, other)
 					if okChar and character then
-						local okHum, humanoid = pcall(function()
-							return character:FindFirstChildOfClass("Humanoid")
-						end)
+						local okHum, humanoid = pcall(humanoidOf, character)
 						if okHum and humanoid then
 							local entity = buildEntity(character, humanoid, {
 								isNpc = false,
@@ -6550,37 +6614,50 @@ V3.Runtime = (function()
 			end
 		end
 
-		local okDesc, descendants = pcall(function()
-			return Workspace:GetDescendants()
-		end)
-		if okDesc and type(descendants) == "table" then
-			for _, inst in ipairs(descendants) do
-				if #npcs >= 80 then
-					break
-				end
-				local okIs, isHumanoid = pcall(function()
-					return inst:IsA("Humanoid")
-				end)
-				if okIs and isHumanoid then
-					local model = findModelForHumanoid(inst)
-					if model and not seen[model] then
-						seen[model] = true
-						local okPlayer, owner = pcall(function()
-							return Players:GetPlayerFromCharacter(model)
-						end)
-						if not okPlayer or owner == nil then
-							local entity = buildEntity(model, inst, {
-								isNpc = true,
-								name = model.Name,
-								displayName = model:GetAttribute("DisplayName") or model.Name,
-								key = model,
-							})
-							if entity then
-								entity.distance = camPos and distanceBetween(camPos, entity.position) or 0
-								table.insert(npcs, entity)
+		if force or now - lastNpcScan >= NPC_SCAN_INTERVAL then
+			lastNpcScan = now
+			local okDesc, descendants = pcall(workspaceDescendants)
+			if okDesc and type(descendants) == "table" then
+				for _, inst in ipairs(descendants) do
+					if #npcs >= 80 then
+						break
+					end
+					-- ClassName is a plain property read; no pcall per instance.
+					if inst.ClassName == "Humanoid" then
+						local model = findModelForHumanoid(inst)
+						if model and not seen[model] then
+							seen[model] = true
+							local okPlayer, owner = pcall(ownerOfModel, model)
+							if not okPlayer or owner == nil then
+								local entity = buildEntity(model, inst, {
+									isNpc = true,
+									name = model.Name,
+									displayName = model:GetAttribute("DisplayName") or model.Name,
+									key = model,
+								})
+								if entity then
+									entity.distance = camPos and distanceBetween(camPos, entity.position) or 0
+									table.insert(npcs, entity)
+								end
 							end
 						end
 					end
+				end
+			end
+			cachedNpcs = npcs
+		else
+			-- Reuse the last NPC list between walks and keep its live values fresh.
+			for _, entity in ipairs(cachedNpcs) do
+				local okHealth, health = pcall(readHealth, entity.humanoid)
+				local hp = okHealth and tonumber(health) or 0
+				if hp > 0 then
+					entity.health = hp
+					local livePos = partPosition(entity.root) or entity.position
+					if livePos ~= nil then
+						entity.position = livePos
+						entity.distance = camPos and distanceBetween(camPos, livePos) or 0
+					end
+					table.insert(npcs, entity)
 				end
 			end
 		end
@@ -6928,7 +7005,7 @@ V3.Runtime = (function()
 	local hitboxPool = {}
 	local HITBOX_POOL = 32
 	local function makeHitboxItem(index)
-		local item = { edges = {}, original = {} }
+		local item = { edges = {}, original = {}, shown = false }
 		item.fill = Theme.frame(hitboxLayer, "HitboxFill" .. index, 0, 0, 10, 10, P.Cobalt, 3, 0.5, 3)
 		item.fill.Visible = false
 		item.fill:SetAttribute("KeepColor", true)
@@ -6950,6 +7027,32 @@ V3.Runtime = (function()
 	end
 	for index = 1, HITBOX_POOL do
 		makeHitboxItem(index)
+	end
+
+	-- Hides one pooled hitbox item only while something is shown. An idle overlay
+	-- then costs no GUI writes per frame.
+	local function hideHitboxItem(item)
+		if not item.shown then
+			return
+		end
+		if item.fill.Visible then
+			item.fill.Visible = false
+		end
+		for _, edge in ipairs(item.edges) do
+			if edge.Visible then
+				edge.Visible = false
+			end
+		end
+		for _, edge in ipairs(item.original) do
+			if edge.Visible then
+				edge.Visible = false
+			end
+		end
+		if item.label.Visible then
+			item.label.Visible = false
+		end
+		-- Clear the flag last: if a hide write throws, the next pass retries it.
+		item.shown = false
 	end
 
 	local function setBoxEdges(edges, x, y, w, h, thickness, color, visible)
@@ -6992,14 +7095,7 @@ V3.Runtime = (function()
 
 	local function updateHitboxOverlay()
 		for _, item in ipairs(hitboxPool) do
-			item.fill.Visible = false
-			for _, edge in ipairs(item.edges) do
-				edge.Visible = false
-			end
-			for _, edge in ipairs(item.original) do
-				edge.Visible = false
-			end
-			item.label.Visible = false
+			hideHitboxItem(item)
 		end
 		local state = Settings.state
 		if not Auth.authorized or state.hitboxVisual == false then
@@ -7020,6 +7116,7 @@ V3.Runtime = (function()
 				local top = project(offsetPos(rootPos, 0, state.hitboxHeight * 0.5, 0))
 				local bottom = project(offsetPos(rootPos, 0, -state.hitboxHeight * 0.5, 0))
 				if center and top and bottom then
+					item.shown = true
 					local halfPx = math.abs(top.Y - bottom.Y) * 0.5
 					local pixelsPerStud = halfPx / math.max(0.1, state.hitboxHeight * 0.5)
 					local pixelH = math.clamp(pixelsPerStud * state.hitboxHeight, 8, 900)
@@ -7129,10 +7226,16 @@ V3.Runtime = (function()
 		local state = Settings.state
 		if not (Auth.allowed() and state.crosshairEnabled) then
 			for _, bar in ipairs(crosshair.bars) do
-				bar.Visible = false
+				if bar.Visible then
+					bar.Visible = false
+				end
 			end
-			crosshair.dot.Visible = false
-			crosshair.ring.Visible = false
+			if crosshair.dot.Visible then
+				crosshair.dot.Visible = false
+			end
+			if crosshair.ring.Visible then
+				crosshair.ring.Visible = false
+			end
 		else
 			local vp = viewportSize()
 			local cx, cy = vp.X * 0.5, vp.Y * 0.5
@@ -7152,7 +7255,9 @@ V3.Runtime = (function()
 			}
 			for index, bar in ipairs(crosshair.bars) do
 				local d = positions[index]
-				bar.Visible = horizontal
+				if bar.Visible ~= horizontal then
+					bar.Visible = horizontal
+				end
 				bar.BackgroundColor3 = color
 				bar.Position = UDim2.fromOffset(math.floor(d[1]), math.floor(d[2]))
 				bar.Size = UDim2.fromOffset(math.max(1, math.floor(d[3])), math.max(1, math.floor(d[4])))
@@ -7160,13 +7265,17 @@ V3.Runtime = (function()
 				crosshair.strokes[index].Thickness = math.max(1, thick * 0.55)
 			end
 			local dotSize = math.clamp(thick + 2, 3, 8)
-			crosshair.dot.Visible = showDot
+			if crosshair.dot.Visible ~= showDot then
+				crosshair.dot.Visible = showDot
+			end
 			crosshair.dot.BackgroundColor3 = color
 			crosshair.dot.Size = UDim2.fromOffset(dotSize, dotSize)
 			crosshair.dot.Position = UDim2.fromOffset(math.floor(cx - dotSize * 0.5), math.floor(cy - dotSize * 0.5))
 			crosshair.dotStroke.Transparency = outlineTrans
 			local radius = math.max(6, size + gap)
-			crosshair.ring.Visible = showRing
+			if crosshair.ring.Visible ~= showRing then
+				crosshair.ring.Visible = showRing
+			end
 			crosshair.ring.Size = UDim2.fromOffset(radius * 2, radius * 2)
 			crosshair.ring.Position = UDim2.fromOffset(math.floor(cx - radius), math.floor(cy - radius))
 			crosshair.ringStroke.Color = color
@@ -7183,7 +7292,9 @@ V3.Runtime = (function()
 			end
 		else
 			for _, line in ipairs(hitMarker.lines) do
-				line.Visible = false
+				if line.Visible then
+					line.Visible = false
+				end
 			end
 		end
 	end
@@ -7654,6 +7765,16 @@ V3.Runtime = (function()
 	local function updateEntityOverlays(now)
 		local state = Settings.state
 		local vp = viewportSize()
+		local camPos = cameraPosition()
+		local claims = nil
+		if playerLayerClaims ~= nil then
+			local ok, result = pcall(playerLayerClaims)
+			if ok and type(result) == "table" then
+				claims = result
+			end
+		end
+		local coversPlayers = claims ~= nil and (claims.boxes == true or claims.labels == true)
+		local coversTracers = claims ~= nil and claims.tracers == true
 		local activeKeys = {}
 		local highlightActive = false
 		local highlightKeys = {}
@@ -7670,7 +7791,8 @@ V3.Runtime = (function()
 		local tracerIndex = 0
 		if state.tracersEnabled then
 			for _, entity in ipairs(Runtime.entities) do
-				if targetMatches(state.tracerTargets, entity) then
+				local covered = coversTracers and entity.isNpc ~= true
+				if not covered and targetMatches(state.tracerTargets, entity) then
 					if not state.tracerMaxRangeOnly or entity.distance <= 1200 then
 						local screen = project(partPosition(entity.head or entity.root) or entity.position)
 						if screen then
@@ -7685,18 +7807,25 @@ V3.Runtime = (function()
 			end
 		end
 		for index = tracerIndex + 1, TRACER_POOL do
-			tracerPool[index].line.Visible = false
+			local line = tracerPool[index].line
+			if line.Visible then
+				line.Visible = false
+			end
 		end
 
 		-- Per-entity boxes, labels and health bars.
 		for _, entity in ipairs(Runtime.entities) do
-			local showBox = state.boxEnabled and targetMatches(state.boxTargets, entity)
-			local showStatus = state.statusEnabled and targetMatches(state.statusTargets, entity)
+			local covered = coversPlayers and entity.isNpc ~= true
+			local showBox = not covered and state.boxEnabled and targetMatches(state.boxTargets, entity)
+			local showStatus = not covered and state.statusEnabled and targetMatches(state.statusTargets, entity)
 			local isAimTarget = Runtime.aimTargetKey ~= nil and Runtime.aimTargetKey == entity.key
 			local showAim = state.aimEnabled and state.aimHighlight and isAimTarget
 			if showBox or showStatus or showAim then
-				local screenHead = project(offsetPos(entity.position, 0, 2.6, 0))
-				local screenFoot = project(offsetPos(entity.position, 0, -3.0, 0))
+				-- Read the live root position each frame so boxes stay on the character.
+				local livePos = partPosition(entity.root) or entity.position
+				local liveDist = (camPos and livePos and distanceBetween(camPos, livePos)) or entity.distance or 0
+				local screenHead = project(offsetPos(livePos, 0, 2.6, 0))
+				local screenFoot = project(offsetPos(livePos, 0, -3.0, 0))
 				if screenHead and screenFoot then
 					local onScreen = screenHead.X > -220 and screenHead.X < vp.X + 220 and screenHead.Y > -240 and screenHead.Y < vp.Y + 240
 					if onScreen then
@@ -7747,7 +7876,7 @@ V3.Runtime = (function()
 						end
 						if showDist then
 							entry.distLabel.Visible = true
-							entry.distLabel.Text = string.format("%d studs", math.floor((entity.distance or 0) + 0.5))
+							entry.distLabel.Text = string.format("%d studs", math.floor(liveDist + 0.5))
 							entry.distLabel.TextSize = math.max(8, math.floor(9 * statusScale))
 							entry.distLabel.Position = UDim2.fromOffset(math.floor(centerX - 80), math.floor(top + boxH + 2))
 							entry.distLabel.Size = UDim2.fromOffset(160, 14)
@@ -7845,10 +7974,14 @@ V3.Runtime = (function()
 		local cam = cameraObject()
 		if not (Auth.allowed() and (state.diagShowRays or state.diagShowMarkers)) or not cam then
 			for _, item in ipairs(diagRayPool) do
-				item.line.Visible = false
+				if item.line.Visible then
+					item.line.Visible = false
+				end
 			end
 			for _, marker in ipairs(diagMarkerPool) do
-				marker.Visible = false
+				if marker.Visible then
+					marker.Visible = false
+				end
 			end
 			return
 		end
@@ -7877,10 +8010,16 @@ V3.Runtime = (function()
 			end
 		end
 		for index = rayIndex + 1, DIAG_RAY_POOL do
-			diagRayPool[index].line.Visible = false
+			local line = diagRayPool[index].line
+			if line.Visible then
+				line.Visible = false
+			end
 		end
 		for index = markerIndex + 1, DIAG_MARKER_POOL do
-			diagMarkerPool[index].Visible = false
+			local marker = diagMarkerPool[index]
+			if marker.Visible then
+				marker.Visible = false
+			end
 		end
 	end
 
@@ -8457,25 +8596,28 @@ V3.Runtime = (function()
 		perfOverlayPing.Text = "Ping " .. (ping and (tostring(math.floor(ping + 0.5)) .. " ms") or "-- ms") .. "  \u{2022}  " .. tostring(Runtime.metrics.entities) .. " tracked"
 	end
 
-	local function hideAllOverlays()
+	local function hideEntityOverlays()
 		for _, item in ipairs(tracerPool) do
-			item.line.Visible = false
+			if item.line.Visible then
+				item.line.Visible = false
+			end
 		end
 		for _, entry in pairs(entityLayerEntries) do
-			if entry.active then
+			if entry.active or entry.box.Visible or entry.nameLabel.Visible then
 				hideLayerEntry(entry)
 			end
 		end
+	end
+
+	local function hideHitboxOverlay()
 		for _, item in ipairs(hitboxPool) do
-			item.fill.Visible = false
-			for _, edge in ipairs(item.edges) do
-				edge.Visible = false
-			end
-			for _, edge in ipairs(item.original) do
-				edge.Visible = false
-			end
-			item.label.Visible = false
+			hideHitboxItem(item)
 		end
+	end
+
+	local function hideAllOverlays()
+		hideEntityOverlays()
+		hideHitboxOverlay()
 		for _, item in ipairs(diagRayPool) do
 			item.line.Visible = false
 		end
@@ -8502,35 +8644,48 @@ V3.Runtime = (function()
 	end
 
 	-- Step and lifecycle -------------------------------------------------------------------
+	-- Every stage runs in its own guard: one failing stage must never stop the other
+	-- stages, so overlays always redraw and hide.
+	local function runStage(stage, fn, ...)
+		if fn == nil then
+			return false
+		end
+		return Errors.guard("runtime:" .. tostring(stage), "Runtime", "A runtime update step failed", "Other runtime features keep running. Check Error Logs, then rejoin if it repeats.", stage, fn, ...)
+	end
+
 	function Runtime.step(dt)
 		if destroyedRuntime or Core.destroyed then
 			return
 		end
 		local now = os.clock()
 		Runtime.now = now
-		updateMetrics(dt)
-		scanEntities(false)
+		runStage("metrics", updateMetrics, dt)
+		runStage("scan", scanEntities, false)
 
 		if Auth.allowed() then
-			updateMovement()
-			Runtime.updateWatch(dt)
-			updateAim(dt)
-			updateTrigger(now, dt)
-			updateEntityOverlays(now)
-			updateDiagnosticsLayer(now)
-			updateHitboxOverlay()
-			updateCrosshair(now)
+			runStage("movement", updateMovement)
+			runStage("watch", Runtime.updateWatch, dt)
+			runStage("aim", updateAim, dt)
+			runStage("trigger", updateTrigger, now, dt)
+			if not runStage("entity overlays", updateEntityOverlays, now) then
+				runStage("entity overlays hide", hideEntityOverlays)
+			end
+			runStage("diagnostics", updateDiagnosticsLayer, now)
+			if not runStage("hitbox overlay", updateHitboxOverlay) then
+				runStage("hitbox overlay hide", hideHitboxOverlay)
+			end
+			runStage("crosshair", updateCrosshair, now)
 		else
 			if Runtime.aimStatus ~= "LOCKED" or Runtime.triggerStatus ~= "LOCKED" then
-				cleanupForLock()
+				runStage("lock", cleanupForLock)
 			else
-				hideAllOverlays()
-				restoreWorld()
-				restoreMovement()
+				runStage("hide overlays", hideAllOverlays)
+				runStage("world", restoreWorld)
+				runStage("movement", restoreMovement)
 			end
-			updateCrosshair(now)
+			runStage("crosshair", updateCrosshair, now)
 		end
-		updatePerfOverlay(now)
+		runStage("performance", updatePerfOverlay, now)
 		for _, fn in ipairs(tickListeners) do
 			pcall(fn, now, dt)
 		end
@@ -8592,6 +8747,12 @@ V3.Runtime = (function()
 		if overlay and overlay.Parent ~= nil then
 			overlay:Destroy()
 		end
+		cachedNpcs = {}
+		Runtime.entities = {}
+		Runtime.npcEntities = {}
+		Runtime.playerEntities = {}
+		Runtime.metrics.entities = 0
+		Runtime.metrics.npcs = 0
 	end
 
 	return Runtime
@@ -11103,7 +11264,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 14_football.luau (3052 lines)
+-- MODULE: 14_football.luau (3361 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Universe Football Runtime
@@ -11122,6 +11283,7 @@ V3.Football = (function()
 	local Settings = V3.Settings
 	local Auth = V3.Auth
 	local Runtime = V3.Runtime
+	local Errors = V3.Errors
 	local P = Core.P
 	local Services = Core.Services
 	local Players = Services.Players
@@ -11134,7 +11296,6 @@ V3.Football = (function()
 	local startedFootball = false
 	local inputConn = nil
 	local lastHudRefresh = -10
-	local lastBallScan = -10
 	local lastReceiverRefresh = -10
 	local receiverCounter = 0
 	local selectedReceiverValue = "auto"
@@ -11273,13 +11434,28 @@ V3.Football = (function()
 		end
 	end
 
+	-- One failing stage must never stop the other stages, so hitbox visuals always
+	-- redraw and hide even when another football feature hits an error.
+	local function protect(stage, fn, ...)
+		if fn == nil then
+			return false
+		end
+		return Errors.guard("football:" .. tostring(stage), "Universe Football", "A football update step failed", "Other football features keep running. Check Error Logs, then rejoin if it repeats.", stage, fn, ...)
+	end
+
 	local Geo = Runtime.geometry
 	local partPosition, distanceBetween, cameraPosition, viewportSize = Geo.partPosition, Geo.distanceBetween, Geo.cameraPosition, Geo.viewportSize
 
+	local function readCurrentCamera()
+		return Workspace.CurrentCamera
+	end
+
+	local function viewportPoint(cam, pos)
+		return cam:WorldToViewportPoint(pos)
+	end
+
 	local function cameraObject()
-		local ok, cam = pcall(function()
-			return Workspace.CurrentCamera
-		end)
+		local ok, cam = pcall(readCurrentCamera)
 		return ok and cam or nil
 	end
 
@@ -11288,9 +11464,7 @@ V3.Football = (function()
 		if not cam or pos == nil then
 			return nil
 		end
-		local ok, screen = pcall(function()
-			return cam:WorldToViewportPoint(pos)
-		end)
+		local ok, screen = pcall(viewportPoint, cam, pos)
 		if not ok or typeof(screen) ~= "Vector3" then
 			return nil
 		end
@@ -11302,25 +11476,21 @@ V3.Football = (function()
 
 	local isDescendantOf = Geo.isDescendantOf
 
+	local function findHumanoidChild(inst)
+		return inst:FindFirstChildOfClass("Humanoid")
+	end
+
 	local function insideCharacter(inst)
 		local current = inst
 		for _ = 1, 6 do
 			if current == nil then
 				return false
 			end
-			local okHum, hum = pcall(function()
-				return current:FindFirstChildOfClass("Humanoid")
-			end)
+			local okHum, hum = pcall(findHumanoidChild, current)
 			if okHum and hum ~= nil then
 				return true
 			end
-			local okParent, parent = pcall(function()
-				return current.Parent
-			end)
-			if not okParent then
-				return false
-			end
-			current = parent
+			current = current.Parent
 		end
 		return false
 	end
@@ -11413,7 +11583,7 @@ V3.Football = (function()
 			local edge = Theme.frame(box, "Edge" .. edgeIndex, 0, 0, 0, 0, P.CobaltSoft, 0, 0, 2)
 			table.insert(edges, edge)
 		end
-		return { box = box, fill = fill, edges = edges, active = false }
+		return { box = box, fill = fill, edges = edges, active = false, cache = {} }
 	end)
 
 	-- Football indicator (single tracked ball). ----------------------------------------
@@ -11556,10 +11726,8 @@ V3.Football = (function()
 		if not top or not bottom then
 			return nil
 		end
-		local h = math.abs(bottom.Y - top.Y)
-		if h < 8 then
-			h = 8
-		end
+		-- Cap close-up boxes so a nearby character never covers the screen.
+		local h = math.clamp(math.abs(bottom.Y - top.Y), 8, 520)
 		local w = h * ratio
 		local cx = (top.X + bottom.X) * 0.5
 		local cy = (top.Y + bottom.Y) * 0.5
@@ -11600,7 +11768,70 @@ V3.Football = (function()
 		entry.active = false
 	end
 
-	local function clearVisuals()
+	-- Draws one hitbox visual and writes only the values that changed. A box that
+	-- holds its screen position then costs almost no GUI updates per frame.
+	local function drawHitboxBox(entry, x, y, w, h, fillColor, fillTransparency, outlineColor, thickness, showOutline)
+		local cache = entry.cache
+		if not entry.box.Visible then
+			entry.box.Visible = true
+		end
+		local ix, iy = math.floor(x + 0.5), math.floor(y + 0.5)
+		if cache.x ~= ix or cache.y ~= iy then
+			entry.box.Position = UDim2.fromOffset(ix, iy)
+			cache.x, cache.y = ix, iy
+		end
+		local iw, ih = math.max(4, math.floor(w + 0.5)), math.max(4, math.floor(h + 0.5))
+		if cache.w ~= iw or cache.h ~= ih then
+			entry.box.Size = UDim2.fromOffset(iw, ih)
+			cache.w, cache.h = iw, ih
+		end
+		if cache.fillColor ~= fillColor then
+			entry.fill.BackgroundColor3 = fillColor
+			cache.fillColor = fillColor
+		end
+		if cache.fillTransparency ~= fillTransparency then
+			entry.fill.BackgroundTransparency = fillTransparency
+			cache.fillTransparency = fillTransparency
+		end
+		local t = math.max(1, math.floor((tonumber(thickness) or 2) + 0.5))
+		if cache.edgeT ~= t then
+			-- Edge offsets use scale, so the outline follows the box size without
+			-- new writes each frame. Only the outline thickness is in pixels.
+			local e1, e2, e3, e4 = entry.edges[1], entry.edges[2], entry.edges[3], entry.edges[4]
+			if e1 ~= nil then
+				e1.Position = UDim2.fromOffset(0, 0)
+				e1.Size = UDim2.new(1, 0, 0, t)
+			end
+			if e2 ~= nil then
+				e2.Position = UDim2.new(0, 0, 1, -t)
+				e2.Size = UDim2.new(1, 0, 0, t)
+			end
+			if e3 ~= nil then
+				e3.Position = UDim2.fromOffset(0, 0)
+				e3.Size = UDim2.new(0, t, 1, 0)
+			end
+			if e4 ~= nil then
+				e4.Position = UDim2.new(1, -t, 0, 0)
+				e4.Size = UDim2.new(0, t, 1, 0)
+			end
+			cache.edgeT = t
+		end
+		if cache.outlineColor ~= outlineColor then
+			for _, edge in ipairs(entry.edges) do
+				edge.BackgroundColor3 = outlineColor
+			end
+			cache.outlineColor = outlineColor
+		end
+		if cache.showOutline ~= showOutline then
+			for _, edge in ipairs(entry.edges) do
+				edge.Visible = showOutline
+			end
+			cache.showOutline = showOutline
+		end
+		entry.active = true
+	end
+
+	local function hidePlayerVisuals()
 		for _, entry in ipairs(playerPool) do
 			if entry.active or entry.box.Visible then
 				hidePlayerEntry(entry)
@@ -11609,11 +11840,17 @@ V3.Football = (function()
 		for _, entry in ipairs(tracerPool) do
 			hideTracer(entry)
 		end
+	end
+
+	local function hideHitboxVisuals()
 		for _, entry in ipairs(hitboxPool) do
 			if entry.active or entry.box.Visible then
 				hideHitbox(entry)
 			end
 		end
+	end
+
+	local function hideBallVisuals()
 		if ballBox.Visible then
 			ballBox.Visible = false
 		end
@@ -11626,11 +11863,6 @@ V3.Football = (function()
 		if ballTracer.Visible then
 			ballTracer.Visible = false
 		end
-		for _, entry in ipairs(trajectoryPool) do
-			if entry.dot.Visible then
-				entry.dot.Visible = false
-			end
-		end
 		if targetBox.Visible then
 			targetBox.Visible = false
 		end
@@ -11639,6 +11871,17 @@ V3.Football = (function()
 		end
 		if targetLine.Visible then
 			targetLine.Visible = false
+		end
+	end
+
+	local function clearVisuals()
+		hidePlayerVisuals()
+		hideHitboxVisuals()
+		hideBallVisuals()
+		for _, entry in ipairs(trajectoryPool) do
+			if entry.dot.Visible then
+				entry.dot.Visible = false
+			end
 		end
 		if hud.Visible then
 			hud.Visible = false
@@ -11670,97 +11913,184 @@ V3.Football = (function()
 		return false
 	end
 
-	local function scanBall(now)
-		lastBallScan = now
-		local refPos = localRootPosition()
-		local queue = { { Workspace, 0 } }
-		local head = 1
-		local visited = 0
-		local best, bestDistance, bestLabel = nil, math.huge, nil
-		if ballPart ~= nil and (ballPart.Parent == nil or not isDescendantOf(ballPart, Workspace)) then
-			ballPart = nil
-			ballLabel = nil
+	-- Ball search. The workspace walk is sliced across frames, so a large place
+	-- never makes one long frame and a big folder early in the workspace can
+	-- never hide a ball that sits later in the tree.
+	local BALL_SCAN_SLICE = 192
+	local BALL_SCAN_CHUNK = 48
+	local BALL_SCAN_INTERVAL = 0.5
+	local BALL_SCAN_MAX_DEPTH = 6
+	local ballScan = {
+		active = false,
+		queue = {},
+		head = 1,
+		frame = nil,
+		best = nil,
+		bestDist = math.huge,
+		bestLabel = nil,
+		refPos = nil,
+		nextAt = -10,
+	}
+
+	local function getChildrenOf(node)
+		return node:GetChildren()
+	end
+
+	local function readNameOf(inst)
+		return inst.Name
+	end
+
+	-- The part that stands for a ball-like instance: the part itself, a model's
+	-- primary part, or the first part inside the model.
+	local function ballCandidateFor(child)
+		if child:IsA("BasePart") then
+			return child
 		end
-		if ballPart ~= nil then
+		if not child:IsA("Model") or insideCharacter(child) then
+			return nil
+		end
+		local primary = child.PrimaryPart
+		if primary ~= nil and primary:IsA("BasePart") then
+			return primary
+		end
+		return child:FindFirstChildWhichIsA("BasePart", true)
+	end
+
+	local function resetBallScan()
+		local scan = ballScan
+		scan.active = false
+		if #scan.queue > 0 then
+			scan.queue = {}
+		end
+		scan.head = 1
+		scan.frame = nil
+		scan.best = nil
+		scan.bestDist = math.huge
+		scan.bestLabel = nil
+		scan.nextAt = -10
+	end
+
+	local function beginBallScan(now)
+		local scan = ballScan
+		scan.active = true
+		local okKids, kids = pcall(getChildrenOf, Workspace)
+		scan.queue = { { kids = (okKids and type(kids) == "table") and kids or {}, depth = 0, index = 1 } }
+		scan.head = 1
+		scan.frame = nil
+		scan.best = nil
+		scan.bestDist = math.huge
+		scan.bestLabel = nil
+		scan.nextAt = now + BALL_SCAN_INTERVAL
+		local refPos = localRootPosition()
+		scan.refPos = refPos
+		-- Keep the part tracked by the last pass as a candidate.
+		if ballPart ~= nil and ballPart.Parent ~= nil and isDescendantOf(ballPart, Workspace) then
 			local pos = partPosition(ballPart)
 			if pos then
-				best, bestDistance, bestLabel = ballPart, refPos and distanceBetween(refPos, pos) or 0, ballLabel
+				scan.best = ballPart
+				scan.bestDist = refPos and distanceBetween(refPos, pos) or 0
+				scan.bestLabel = ballLabel
 			end
 		end
-		while head <= #queue and visited < 3000 do
-			local item = queue[head]
-			head += 1
-			local node, depth = item[1], item[2]
-			local okKids, kids = pcall(function()
-				return node:GetChildren()
-			end)
-			if okKids and type(kids) == "table" then
-				for _, child in ipairs(kids) do
-					visited += 1
-					local okName, name = pcall(function()
-						return child.Name
-					end)
-					if okName and type(name) == "string" then
-						local lower = string.lower(name)
-						if isBallName(lower) then
-							local candidate = nil
-							local okPart, isPart = pcall(function()
-								return child:IsA("BasePart")
-							end)
-							if okPart and isPart then
-								-- Parts inside characters count too: the ball is often held or parented to a player.
-								candidate = child
-							else
-								-- Some games wrap the ball in a Model.
-								local okModel, isModel = pcall(function()
-									return child:IsA("Model")
-								end)
-								if okModel and isModel and not insideCharacter(child) then
-									local okGet, primary = pcall(function()
-										return child.PrimaryPart
-									end)
-									if okGet and primary ~= nil then
-										local okPrimary, isPrimary = pcall(function()
-											return primary:IsA("BasePart")
-										end)
-										if okPrimary and isPrimary then
-											candidate = primary
-										end
-									end
-									if candidate == nil then
-										local okFind, inner = pcall(function()
-											return child:FindFirstChildWhichIsA("BasePart", true)
-										end)
-										if okFind and inner ~= nil then
-											candidate = inner
-										end
-									end
+	end
+
+	-- One slice of the walk. A container with more children than BALL_SCAN_CHUNK goes
+	-- back to the end of the queue, so one huge folder never holds up the rest of
+	-- the tree. Returns true when the pass is complete.
+	local function stepBallScan()
+		local scan = ballScan
+		local used = 0
+		while used < BALL_SCAN_SLICE do
+			local frame = scan.frame
+			if frame == nil then
+				if scan.head > #scan.queue then
+					scan.active = false
+					scan.queue = {}
+					scan.head = 1
+					if scan.best ~= nil then
+						ballPart = scan.best
+						ballLabel = scan.bestLabel
+					elseif ballPart ~= nil and (ballPart.Parent == nil or not isDescendantOf(ballPart, Workspace)) then
+						ballPart = nil
+						ballLabel = nil
+					end
+					scan.best = nil
+					return true
+				end
+				frame = scan.queue[scan.head]
+				scan.head += 1
+				scan.frame = frame
+			end
+			local kids = frame.kids
+			local depth = frame.depth
+			local stopAt = math.min(#kids, frame.index + BALL_SCAN_CHUNK - 1)
+			while frame.index <= stopAt do
+				local child = kids[frame.index]
+				frame.index += 1
+				used += 1
+				local okName, name = pcall(readNameOf, child)
+				if okName and type(name) == "string" then
+					local lower = string.lower(name)
+					if isBallName(lower) then
+						local okCand, candidate = pcall(ballCandidateFor, child)
+						if okCand and candidate ~= nil then
+							local pos = partPosition(candidate)
+							if pos then
+								local d = scan.refPos and distanceBetween(scan.refPos, pos) or 0
+								if d < scan.bestDist then
+									scan.best, scan.bestDist, scan.bestLabel = candidate, d, name
+								elseif candidate == scan.best and name ~= scan.bestLabel then
+									-- Same part found again (for example now held inside a character
+									-- model): keep the current name.
+									scan.bestLabel = name
 								end
 							end
-							if candidate ~= nil then
-								local pos = partPosition(candidate)
-								if pos then
-									local d = refPos and distanceBetween(refPos, pos) or 0
-									if d < bestDistance then
-										best, bestDistance, bestLabel = candidate, d, name
-									end
+						end
+					elseif depth < BALL_SCAN_MAX_DEPTH then
+						local cls = child.ClassName
+						if cls == "Model" or cls == "Folder" then
+							-- Top-level models (characters too) go one level deep so a held
+							-- ball is found; deeper character parts are skipped.
+							if depth == 0 or not insideCharacter(child) then
+								local okC, ckids = pcall(getChildrenOf, child)
+								if okC and type(ckids) == "table" and #ckids > 0 then
+									table.insert(scan.queue, { kids = ckids, depth = depth + 1, index = 1 })
 								end
-							end
-						elseif depth < 4 then
-							local okContainer, isContainer = pcall(function()
-								return child:IsA("Model") or child:IsA("Folder")
-							end)
-							-- Top-level character models are scanned one level deep so a held ball is found.
-							if okContainer and isContainer and (depth == 0 or not insideCharacter(child)) then
-								table.insert(queue, { child, depth + 1 })
 							end
 						end
 					end
 				end
 			end
+			if frame.index <= #kids then
+				-- More children left: come back to this container after the others.
+				table.insert(scan.queue, frame)
+			end
+			scan.frame = nil
 		end
-		ballPart = best
-		ballLabel = best ~= nil and bestLabel or nil
+		-- Show a better ball as soon as a slice finds it, not only when the pass ends.
+		if scan.best ~= nil and scan.best ~= ballPart then
+			ballPart = scan.best
+			ballLabel = scan.bestLabel
+		end
+		return false
+	end
+
+	local function ballScanTick(now)
+		if not ballScan.active then
+			if now < ballScan.nextAt then
+				return
+			end
+			beginBallScan(now)
+		end
+		stepBallScan()
+	end
+
+	local function readAssemblyVelocity(part)
+		return part.AssemblyLinearVelocity
+	end
+
+	local function readVelocityProperty(part)
+		return part.Velocity
 	end
 
 	local function readBall()
@@ -11782,16 +12112,12 @@ V3.Football = (function()
 		ballState.name = tostring(ballLabel or ballPart.Name or "Football")
 		ballState.distance = refPos and distanceBetween(refPos, pos) or 0
 		ballState.position = pos
-		local okVel, velocity = pcall(function()
-			return ballPart.AssemblyLinearVelocity
-		end)
+		local okVel, velocity = pcall(readAssemblyVelocity, ballPart)
 		if okVel and typeof(velocity) == "Vector3" then
 			ballState.velocity = velocity
 			ballState.speed = math.sqrt(velocity.X * velocity.X + velocity.Y * velocity.Y + velocity.Z * velocity.Z)
 		else
-			local okV2, oldVelocity = pcall(function()
-				return ballPart.Velocity
-			end)
+			local okV2, oldVelocity = pcall(readVelocityProperty, ballPart)
 			if okV2 and typeof(oldVelocity) == "Vector3" then
 				ballState.velocity = oldVelocity
 				ballState.speed = math.sqrt(oldVelocity.X * oldVelocity.X + oldVelocity.Y * oldVelocity.Y + oldVelocity.Z * oldVelocity.Z)
@@ -12583,9 +12909,34 @@ V3.Football = (function()
 		modelCount = 0,
 		partCount = 0,
 		lastScan = -10,
+		models = {},
+		heldWant = nil,
+		heldSince = 0,
+		heldState = nil,
+		stuck = {},
 	}
 	-- Other players farther away than this keep their normal part sizes.
 	local EXPAND_MAX_DISTANCE = 250
+	-- A player model keeps its cached part list this long before a fresh
+	-- GetDescendants pass, so the scan does not rebuild tables every pass.
+	local EXPAND_MODEL_RESCAN = 1.2
+	-- The ball size waits this long before it follows a new held state, so a
+	-- one-frame carrier flicker never resizes the ball.
+	local EXPAND_HOLD_DEBOUNCE = 0.25
+
+	-- Named pcall targets: reuse one function instead of building a closure for
+	-- every property read and write.
+	local function readPartSize(part)
+		return part.Size
+	end
+
+	local function writePartSize(part, size)
+		part.Size = size
+	end
+
+	local function readParent(inst)
+		return inst.Parent
+	end
 
 	local function scaledSize(original, scale)
 		return Vector3.new(original.X * scale, original.Y * scale, original.Z * scale)
@@ -12595,34 +12946,52 @@ V3.Football = (function()
 		return math.abs(a.X - b.X) > 0.02 or math.abs(a.Y - b.Y) > 0.02 or math.abs(a.Z - b.Z) > 0.02
 	end
 
+	-- Returns true when the part is back at its original size (or already was).
+	-- A failed restore keeps the caller's tracking entry so the next pass can retry.
 	local function restorePartSize(part, original)
-		local ok, current = pcall(function()
-			return part.Size
-		end)
-		if ok and typeof(current) == "Vector3" and sizeDiffers(current, original) then
-			pcall(function()
-				part.Size = original
-			end)
+		local ok, current = pcall(readPartSize, part)
+		if not ok or typeof(current) ~= "Vector3" then
+			return false
 		end
+		if not sizeDiffers(current, original) then
+			return true
+		end
+		pcall(writePartSize, part, original)
+		local okBack, after = pcall(readPartSize, part)
+		return okBack and typeof(after) == "Vector3" and not sizeDiffers(after, original)
 	end
 
+	-- A part without a parent is gone from the world; its old size needs no restore.
+	local function partIsGone(part)
+		local ok, parent = pcall(readParent, part)
+		return ok and parent == nil
+	end
+
+	-- Returns true when the ball is no longer tracked. If the size cannot be put
+	-- back yet, the original size stays stored so a retry cannot scale twice.
 	local function restoreExpandBall()
 		if expand.ballPart ~= nil and expand.ballOriginal ~= nil then
-			restorePartSize(expand.ballPart, expand.ballOriginal)
+			if not restorePartSize(expand.ballPart, expand.ballOriginal) and not partIsGone(expand.ballPart) then
+				return false
+			end
 		end
 		expand.ballPart = nil
 		expand.ballOriginal = nil
 		expand.ballChanged = false
 		expand.ballPercent = 100
+		return true
 	end
 
 	-- Gives a part tracked by the player scan back its original size and drops it.
+	-- Returns false while the size is still enlarged (the entry is kept for a retry).
 	local function releaseExpandPart(part)
 		local entry = expand.byPart[part]
 		if entry == nil then
-			return
+			return true
 		end
-		restorePartSize(part, entry.original)
+		if not restorePartSize(part, entry.original) and not partIsGone(part) then
+			return false
+		end
 		expand.byPart[part] = nil
 		for index = #expand.parts, 1, -1 do
 			if expand.parts[index] == entry then
@@ -12631,24 +13000,51 @@ V3.Football = (function()
 			end
 		end
 		expand.partCount = #expand.parts
+		return true
 	end
 
+	-- Returns true when no enlarged player part is left tracked.
 	local function restoreExpandParts()
 		for index = #expand.parts, 1, -1 do
 			local entry = expand.parts[index]
-			restorePartSize(entry.part, entry.original)
-			expand.byPart[entry.part] = nil
-			expand.parts[index] = nil
+			if restorePartSize(entry.part, entry.original) or partIsGone(entry.part) then
+				expand.byPart[entry.part] = nil
+				table.remove(expand.parts, index)
+			end
 		end
-		expand.playerCount = 0
-		expand.modelCount = 0
-		expand.partCount = 0
+		expand.partCount = #expand.parts
+		if #expand.parts == 0 then
+			expand.playerCount = 0
+			expand.modelCount = 0
+		end
+		return #expand.parts == 0
 	end
 
+	-- Ball parts that could not be put back when the game swapped in a new ball.
+	-- They stay on record and get another restore try when expansion turns off.
+	local function retryStuckParts()
+		for index = #expand.stuck, 1, -1 do
+			local entry = expand.stuck[index]
+			if restorePartSize(entry.part, entry.original) or partIsGone(entry.part) then
+				table.remove(expand.stuck, index)
+			end
+		end
+	end
+
+	-- One reset path for every off, lock and destroy case. The held-state memory
+	-- clears too, so a ball that is already in hand when tools return is not
+	-- enlarged first and shrunk 0.25 s later.
 	local function restoreExpand()
 		restoreExpandParts()
 		restoreExpandBall()
+		retryStuckParts()
 		expand.lastScan = -10
+		if next(expand.models) ~= nil then
+			expand.models = {}
+		end
+		expand.heldState = nil
+		expand.heldWant = nil
+		expand.heldSince = cheat.time
 	end
 
 	local function updateExpandBall(want, scale)
@@ -12659,12 +13055,20 @@ V3.Football = (function()
 			return
 		end
 		if expand.ballPart ~= ballPart then
-			restoreExpandBall()
+			-- Restore the old ball first. If that cannot be done yet, keep its
+			-- original size on record and let the new ball expand meanwhile.
+			if expand.ballPart ~= nil and not restoreExpandBall() then
+				table.insert(expand.stuck, { part = expand.ballPart, original = expand.ballOriginal })
+				expand.ballPart = nil
+				expand.ballOriginal = nil
+				expand.ballChanged = false
+				expand.ballPercent = 100
+			end
 			-- If the player scan tracked this part first, restore it and hand it over.
-			releaseExpandPart(ballPart)
-			local ok, original = pcall(function()
-				return ballPart.Size
-			end)
+			if not releaseExpandPart(ballPart) then
+				return
+			end
+			local ok, original = pcall(readPartSize, ballPart)
 			if ok and typeof(original) == "Vector3" then
 				expand.ballPart = ballPart
 				expand.ballOriginal = original
@@ -12678,15 +13082,11 @@ V3.Football = (function()
 			restoreExpandBall()
 			return
 		end
-		local okSize, current = pcall(function()
-			return ballPart.Size
-		end)
+		local okSize, current = pcall(readPartSize, ballPart)
 		if okSize and typeof(current) == "Vector3" then
 			local wantSize = scaledSize(expand.ballOriginal, scale)
 			if sizeDiffers(current, wantSize) then
-				pcall(function()
-					ballPart.Size = wantSize
-				end)
+				pcall(writePartSize, ballPart, wantSize)
 			end
 			expand.ballChanged = true
 			expand.ballPercent = math.floor(scale * 100 + 0.5)
@@ -12695,35 +13095,52 @@ V3.Football = (function()
 
 	-- Body parts to enlarge for one player: colliding non-root parts first, then
 	-- any colliding part, then direct non-root parts (rigs with mesh bodies).
-	local function collectPlayerParts(model)
-		local ok, result = pcall(function()
-			local body, colliding, direct = {}, {}, {}
-			for _, inst in ipairs(model:GetDescendants()) do
-				if inst:IsA("BasePart") then
-					local collide = inst.CanCollide ~= false
-					if inst.Name == "HumanoidRootPart" then
-						if collide then
-							table.insert(colliding, inst)
-						end
-					elseif collide then
-						table.insert(body, inst)
-					elseif inst.Parent == model then
-						table.insert(direct, inst)
+	local function playerBodyParts(model)
+		local body, colliding, direct = {}, {}, {}
+		for _, inst in ipairs(model:GetDescendants()) do
+			if inst:IsA("BasePart") then
+				local collide = inst.CanCollide ~= false
+				if inst.Name == "HumanoidRootPart" then
+					if collide then
+						table.insert(colliding, inst)
 					end
+				elseif collide then
+					table.insert(body, inst)
+				elseif inst.Parent == model then
+					table.insert(direct, inst)
 				end
 			end
-			if #body > 0 then
-				return body
-			end
-			if #colliding > 0 then
-				return colliding
-			end
-			return direct
-		end)
+		end
+		if #body > 0 then
+			return body
+		end
+		if #colliding > 0 then
+			return colliding
+		end
+		return direct
+	end
+
+	local function collectPlayerParts(model)
+		local ok, result = pcall(playerBodyParts, model)
 		if ok and type(result) == "table" then
 			return result
 		end
 		return {}
+	end
+
+	-- Cached part list for one player model. GetDescendants runs only when the
+	-- cache is missing or old, not on every scan pass.
+	local function cachedPlayerParts(now, model)
+		local cached = expand.models[model]
+		if cached ~= nil then
+			local interval = #cached.parts > 0 and EXPAND_MODEL_RESCAN or 0.4
+			if now - cached.scanAt < interval then
+				return cached.parts
+			end
+		end
+		local parts = collectPlayerParts(model)
+		expand.models[model] = { parts = parts, scanAt = now }
+		return parts
 	end
 
 	local function updateExpandPlayers(scale)
@@ -12733,6 +13150,7 @@ V3.Football = (function()
 		end
 		expand.lastScan = cheat.time
 		local seen = {}
+		local usedModels = {}
 		local players, models = 0, 0
 		local refPos = localRootPosition()
 		for _, entity in ipairs(Runtime.playerEntities) do
@@ -12740,20 +13158,17 @@ V3.Football = (function()
 			if model ~= nil and entity.player ~= localPlayer then
 				local pos = entity.position or partPosition(entity.root)
 				local inRange = refPos == nil or pos == nil or distanceBetween(refPos, pos) <= EXPAND_MAX_DISTANCE
-				local okParent, parent = pcall(function()
-					return model.Parent
-				end)
+				local okParent, parent = pcall(readParent, model)
 				if inRange and okParent and parent ~= nil then
 					models += 1
+					usedModels[model] = true
 					local count = 0
-					for _, inst in ipairs(collectPlayerParts(model)) do
+					for _, inst in ipairs(cachedPlayerParts(cheat.time, model)) do
 						-- The ball never belongs to the player scan, even when carried.
 						if inst ~= ballPart and inst ~= expand.ballPart then
 							local entry = expand.byPart[inst]
 							if entry == nil then
-								local okSize, original = pcall(function()
-									return inst.Size
-								end)
+								local okSize, original = pcall(readPartSize, inst)
 								if okSize and typeof(original) == "Vector3" then
 									entry = { part = inst, original = original }
 									expand.byPart[inst] = entry
@@ -12763,13 +13178,9 @@ V3.Football = (function()
 							if entry ~= nil then
 								seen[inst] = true
 								local wantSize = scaledSize(entry.original, scale)
-								local okCur, current = pcall(function()
-									return inst.Size
-								end)
+								local okCur, current = pcall(readPartSize, inst)
 								if okCur and typeof(current) == "Vector3" and sizeDiffers(current, wantSize) then
-									pcall(function()
-										inst.Size = wantSize
-									end)
+									pcall(writePartSize, inst, wantSize)
 								end
 								count += 1
 							end
@@ -12778,15 +13189,25 @@ V3.Football = (function()
 					if count > 0 then
 						players += 1
 					end
+					local record = expand.models[model]
+					if record ~= nil then
+						record.expanded = count > 0
+					end
 				end
+			end
+		end
+		for model in pairs(expand.models) do
+			if not usedModels[model] then
+				expand.models[model] = nil
 			end
 		end
 		for index = #expand.parts, 1, -1 do
 			local entry = expand.parts[index]
 			if not seen[entry.part] then
-				restorePartSize(entry.part, entry.original)
-				expand.byPart[entry.part] = nil
-				table.remove(expand.parts, index)
+				if restorePartSize(entry.part, entry.original) or partIsGone(entry.part) then
+					expand.byPart[entry.part] = nil
+					table.remove(expand.parts, index)
+				end
 			end
 		end
 		expand.playerCount = players
@@ -12794,20 +13215,50 @@ V3.Football = (function()
 		expand.partCount = #expand.parts
 	end
 
+	-- Held state with a short settle time on the way in only. A free ball expands
+	-- at once. A held reading must last EXPAND_HOLD_DEBOUNCE before the ball
+	-- shrinks, so a thrown ball that passes near a player for a frame or two
+	-- never pulses between normal and enlarged size.
+	local function stableHeldState(held)
+		if not held then
+			expand.heldState = false
+			expand.heldWant = false
+			expand.heldSince = cheat.time
+			return false
+		end
+		if expand.heldState == nil then
+			expand.heldState = true
+			expand.heldWant = true
+			expand.heldSince = cheat.time
+			return true
+		end
+		if expand.heldWant ~= true then
+			expand.heldWant = true
+			expand.heldSince = cheat.time
+		end
+		if expand.heldState ~= true and cheat.time - expand.heldSince >= EXPAND_HOLD_DEBOUNCE then
+			expand.heldState = true
+		end
+		return expand.heldState == true
+	end
+
 	local function updateHitExpand(s)
 		if s.ufExpandEnabled ~= true then
-			if expand.ballPart ~= nil or #expand.parts > 0 then
+			if expand.ballPart ~= nil or #expand.parts > 0 or expand.heldState ~= nil or #expand.stuck > 0 or next(expand.models) ~= nil then
 				restoreExpand()
 			end
 			return
 		end
-		local held = cheat.ballHeldByLocal == true or cheat.ballHeldBy ~= nil
+		local held = stableHeldState(cheat.ballHeldByLocal == true or cheat.ballHeldBy ~= nil)
 		local ballScale = clamp((tonumber(s.ufExpandBallScale) or 160) / 100, 1, 5)
 		updateExpandBall(s.ufExpandBall == true and not held, ballScale)
 		local playerScale = clamp((tonumber(s.ufExpandPlayerScale) or 140) / 100, 1, 4)
 		if s.ufExpandPlayers ~= true or playerScale <= 1.001 then
 			if #expand.parts > 0 then
 				restoreExpandParts()
+			end
+			if #expand.parts == 0 then
+				expand.models = {}
 			end
 			expand.lastScan = -10
 		else
@@ -12816,10 +13267,12 @@ V3.Football = (function()
 	end
 
 	local function shutdownCheats()
-		releaseInputs()
-		restoreMovement()
-		restoreExpand()
-		resetCheatRuntime()
+		-- Each restore step is protected so an error in one step never skips the others
+		-- (expanded hitboxes must always return to their normal size).
+		protect("release", releaseInputs)
+		protect("restore movement", restoreMovement)
+		protect("restore expand", restoreExpand)
+		protect("reset cheat", resetCheatRuntime)
 		cheat.character = nil
 	end
 
@@ -13557,12 +14010,34 @@ V3.Football = (function()
 	end
 
 	-- Live overlay update. -------------------------------------------------------------
+	-- What the overlay draws for other players in the current state. One source for the
+	-- draw code, the QB target lift and the player layer claims shared with Runtime.
+	local function playerOverlayState(s)
+		local on = Auth.allowed() and s.ufEnabled == true
+		local espPlayers = on and s.ufEspVisible ~= false and s.ufEspEnabled == true and s.ufEspPlayers == true
+		local playerTab = on and s.ufPlayerTrack == true and s.ufPlayerIndicators == true
+		return {
+			active = playerTab or espPlayers,
+			tab = playerTab,
+			esp = espPlayers,
+			boxes = (playerTab and s.ufPlayerOutlines == true) or (espPlayers and s.ufEspBoxes == true),
+			labels = (playerTab and s.ufPlayerNames == true) or (espPlayers and s.ufEspNames == true),
+			team = espPlayers and s.ufEspTeam == true,
+			distance = (playerTab and s.ufPlayerDistance == true) or (espPlayers and s.ufEspDistance == true),
+			tracers = espPlayers and s.ufEspTracers == true,
+		}
+	end
+	if Runtime.setPlayerLayerClaims ~= nil then
+		Runtime.setPlayerLayerClaims(function()
+			return playerOverlayState(Settings.state)
+		end)
+	end
+
 	local function updatePlayers(s, vp)
-		local espOn = s.ufEspVisible ~= false and s.ufEspEnabled == true
-		local playerTab = s.ufPlayerTrack == true and s.ufPlayerIndicators == true
-		local espPlayers = espOn and s.ufEspPlayers == true
+		local ov = playerOverlayState(s)
+		local playerTab, espPlayers = ov.tab, ov.esp
 		local count, tracerCount = 0, 0
-		if playerTab or espPlayers then
+		if ov.active then
 			local maxDist = espPlayers and (tonumber(s.ufEspMaxDistance) or 800) or (tonumber(s.ufPlayerMaxDistance) or 600)
 			if playerTab and espPlayers then
 				maxDist = math.max(maxDist, tonumber(s.ufPlayerMaxDistance) or 600)
@@ -13571,18 +14046,18 @@ V3.Football = (function()
 			local outlineColor = espPlayers and Core.hex(s.ufEspOutlineColor) or Core.mix(baseColor, P.SoftWhite, 0.3)
 			local style = espPlayers and tostring(s.ufEspBoxStyle or "Corners") or "Corners"
 			local thickness = espPlayers and (tonumber(s.ufEspThickness) or 2) or (tonumber(s.ufPlayerOutlineWidth) or 2)
-			local showOutline = (playerTab and s.ufPlayerOutlines == true) or (espPlayers and s.ufEspBoxes == true)
-			local showNames = (playerTab and s.ufPlayerNames == true) or (espPlayers and s.ufEspNames == true)
-			local showDist = (playerTab and s.ufPlayerDistance == true) or (espPlayers and s.ufEspDistance == true)
-			local showTeam = espPlayers and s.ufEspTeam == true
-			local showTracer = espPlayers and s.ufEspTracers == true
+			local showOutline, showNames, showDist = ov.boxes, ov.labels, ov.distance
+			local showTeam, showTracer = ov.team, ov.tracers
+			local camPos = cameraPosition()
 			for _, entity in ipairs(Runtime.playerEntities) do
 				if count >= #playerPool then
 					break
 				end
-				if (entity.distance or 0) <= maxDist then
-					local pos = entity.position or partPosition(entity.root)
-					local rect = pos and boxRect(pos, 3.0, 0.56, nil) or nil
+				-- Read the live character root each frame so labels stay on the player.
+				local pos = partPosition(entity.root) or entity.position
+				local dist = (camPos and pos and distanceBetween(camPos, pos)) or entity.distance or 0
+				if pos ~= nil and dist <= maxDist then
+					local rect = boxRect(pos, 3.0, 0.56, nil)
 					if rect then
 						count += 1
 						local entry = playerPool[count]
@@ -13623,7 +14098,7 @@ V3.Football = (function()
 							entry.teamLabel.Visible = false
 						end
 						if showDist then
-							setText(entry.distLabel, string.format("%d studs", math.floor((entity.distance or 0) + 0.5)))
+							setText(entry.distLabel, string.format("%d studs", math.floor(dist + 0.5)))
 							entry.distLabel.Position = UDim2.fromOffset(math.floor(x + w * 0.5 - 75), math.floor(y + h + 3))
 							entry.distLabel.TextColor3 = baseColor
 							entry.distLabel.Visible = true
@@ -13672,23 +14147,7 @@ V3.Football = (function()
 			local rect = ballRect(ballPos, scale * ballExpandFactor, 950)
 			if rect then
 				count += 1
-				local entry = hitboxPool[count]
-				entry.box.Visible = true
-				entry.box.Position = UDim2.fromOffset(math.floor(rect[1] + 0.5), math.floor(rect[2] + 0.5))
-				entry.box.Size = UDim2.fromOffset(math.max(4, math.floor(rect[3] + 0.5)), math.max(4, math.floor(rect[4] + 0.5)))
-				entry.fill.BackgroundColor3 = fillColor
-				entry.fill.BackgroundTransparency = fillTransparency
-				local w, h = rect[3], rect[4]
-				local t = math.max(1, math.floor((tonumber(outlineWidth) or 2) + 0.5))
-				local defs = { { 0, 0, w, t }, { 0, h - t, w, t }, { 0, 0, t, h }, { w - t, 0, t, h } }
-				for index, edge in ipairs(entry.edges) do
-					local d = defs[index]
-					edge.Position = UDim2.fromOffset(math.floor(d[1] + 0.5), math.floor(d[2] + 0.5))
-					edge.Size = UDim2.fromOffset(math.max(1, math.floor(d[3] + 0.5)), math.max(1, math.floor(d[4] + 0.5)))
-					edge.BackgroundColor3 = outlineColor
-					edge.Visible = showOutline
-				end
-				entry.active = true
+				drawHitboxBox(hitboxPool[count], rect[1], rect[2], rect[3], rect[4], fillColor, fillTransparency, outlineColor, outlineWidth, showOutline)
 			end
 		end
 		if s.ufHitboxShow == true and s.ufHitboxPlayers == true then
@@ -13696,27 +14155,22 @@ V3.Football = (function()
 				if count >= #hitboxPool then
 					break
 				end
-				local pos = entity.position or partPosition(entity.root)
-				local rect = pos and boxRect(pos, 3.0, 0.56, scale * playerExpandFactor) or nil
-				if rect then
-					count += 1
-					local entry = hitboxPool[count]
-					local x, y, w, h = rect[1], rect[2], rect[3], rect[4]
-					entry.box.Visible = true
-					entry.box.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
-					entry.box.Size = UDim2.fromOffset(math.max(4, math.floor(w + 0.5)), math.max(4, math.floor(h + 0.5)))
-					entry.fill.BackgroundColor3 = fillColor
-					entry.fill.BackgroundTransparency = fillTransparency
-					local t = math.max(1, math.floor((tonumber(outlineWidth) or 2) + 0.5))
-					local defs = { { 0, 0, w, t }, { 0, h - t, w, t }, { 0, 0, t, h }, { w - t, 0, t, h } }
-					for index, edge in ipairs(entry.edges) do
-						local d = defs[index]
-						edge.Position = UDim2.fromOffset(math.floor(d[1] + 0.5), math.floor(d[2] + 0.5))
-						edge.Size = UDim2.fromOffset(math.max(1, math.floor(d[3] + 0.5)), math.max(1, math.floor(d[4] + 0.5)))
-						edge.BackgroundColor3 = outlineColor
-						edge.Visible = showOutline
+				local pos = partPosition(entity.root) or entity.position
+				if pos ~= nil then
+					-- Only follow the expansion for players whose parts are really
+					-- enlarged, so the visual box never outgrows the hitbox.
+					local factor = playerExpandFactor
+					if factor > 1.001 then
+						local record = entity.model ~= nil and expand.models[entity.model] or nil
+						if record == nil or record.expanded ~= true then
+							factor = 1
+						end
 					end
-					entry.active = true
+					local rect = boxRect(pos, 3.0, 0.56, scale * factor)
+					if rect then
+						count += 1
+						drawHitboxBox(hitboxPool[count], rect[1], rect[2], rect[3], rect[4], fillColor, fillTransparency, outlineColor, outlineWidth, showOutline)
+					end
 				end
 			end
 		end
@@ -13787,14 +14241,19 @@ V3.Football = (function()
 
 		local receiver = receiverActive
 		if Auth.allowed() and s.ufQbTargetIndicators == true and receiver ~= nil then
-			local pos = receiver.position or partPosition(receiver.root)
+			local pos = partPosition(receiver.root) or receiver.position
 			local rect = pos and boxRect(pos, 3.0, 0.6, nil) or nil
 			if rect then
 				local x, y, w, h = rect[1], rect[2], rect[3], rect[4]
+				local camPos = cameraPosition()
+				local receiverDist = (camPos and pos and distanceBetween(camPos, pos)) or receiver.distance or 0
 				targetBox.Visible = true
 				layoutOutline({ box = targetBox, fill = targetBox:FindFirstChild("Fill"), edges = targetEdges, corners = targetCorners, stroke = targetStroke }, x, y, w, h, P.CobaltBright, P.CobaltBright, 2, "Corners", false)
-				setText(targetLabel, string.format("TARGET  \u{2022}  %s  \u{2022}  %d st", tostring(receiver.displayName or receiver.name or "Receiver"), math.floor((receiver.distance or 0) + 0.5)))
-				targetLabel.Position = UDim2.fromOffset(math.floor(x + w * 0.5 - 110), math.floor(y - 18))
+				setText(targetLabel, string.format("TARGET  \u{2022}  %s  \u{2022}  %d st", tostring(receiver.displayName or receiver.name or "Receiver"), math.floor(receiverDist + 0.5)))
+				-- Lift the target label above the player name and team labels when they are shown.
+				local ov = playerOverlayState(s)
+				local lift = ov.labels and 50 or (ov.team and 38 or 18)
+				targetLabel.Position = UDim2.fromOffset(math.floor(x + w * 0.5 - 110), math.floor(y - lift))
 				targetLabel.TextColor3 = P.CobaltSoft
 				targetLabel.Visible = true
 				local myPos = localRootPosition()
@@ -13982,21 +14441,29 @@ V3.Football = (function()
 	local function updateLive(now, dt)
 		local s = Settings.state
 		if not Auth.allowed() or s.ufEnabled ~= true then
-			if cheat.character ~= nil or cheat.appliedWalk or cheat.appliedJump or inputState.mouseDown or inputState.sprintHeld or #inputState.pendingKeys > 0 or Runtime.footballMoveHold or #expand.parts > 0 or expand.ballPart ~= nil then
-				shutdownCheats()
+			if cheat.character ~= nil or cheat.appliedWalk or cheat.appliedJump or inputState.mouseDown or inputState.sprintHeld or #inputState.pendingKeys > 0 or Runtime.footballMoveHold or #expand.parts > 0 or expand.ballPart ~= nil or expand.heldState ~= nil or #expand.stuck > 0 then
+				protect("shutdown", shutdownCheats)
 			end
-			clearVisuals()
+			protect("clear", clearVisuals)
 			return
 		end
 		local vp = viewportSize()
 		local ballPos = readBall()
-		updateCheats(now, dt)
-		updateHitExpand(s)
-		updateTrajectory(s)
-		updateHud(now, s)
-		updatePlayers(s, vp)
-		updateHitboxes(s, ballPos)
-		updateBallAndTarget(s, vp, ballPos)
+		-- Every stage is protected: one failing feature must never stop the overlay
+		-- passes that draw and hide the hitbox, ESP, ball and target visuals.
+		protect("cheats", updateCheats, now, dt)
+		protect("expand", updateHitExpand, s)
+		protect("trajectory", updateTrajectory, s)
+		protect("hud", updateHud, now, s)
+		if not protect("players", updatePlayers, s, vp) then
+			protect("players hide", hidePlayerVisuals)
+		end
+		if not protect("hitboxes", updateHitboxes, s, ballPos) then
+			protect("hitboxes hide", hideHitboxVisuals)
+		end
+		if not protect("target", updateBallAndTarget, s, vp, ballPos) then
+			protect("target hide", hideBallVisuals)
+		end
 	end
 
 	function Football.step(dt)
@@ -14006,27 +14473,29 @@ V3.Football = (function()
 		local now = os.clock()
 		local safeDt = clamp(tonumber(dt) or (1 / 60), 0, 0.25)
 		cheat.time += safeDt
-		processInputQueue()
+		protect("input", processInputQueue)
 		local s = Settings.state
 		practice.cycle = 1.6 * 100 / clamp(tonumber(s.ufQbTimingSpeed) or 100, 60, 140)
 		if Auth.allowed() then
-			if now - lastBallScan >= 0.35 then
-				scanBall(now)
-			end
-			refreshReceivers(now)
+			protect("scan", ballScanTick, now)
+			protect("receivers", refreshReceivers, now)
 			if timingActive(s) then
 				practice.phase = (practice.phase + safeDt / practice.cycle) % 1
 			else
 				practice.phase = 0
 			end
 		else
+			if ballScan.active then
+				resetBallScan()
+			end
 			ballPart = nil
+			ballLabel = nil
 			ballState.found = false
 			ballState.speed = 0
 			ballState.position = nil
 			receiverActive = nil
 			practice.phase = 0
-			shutdownCheats()
+			protect("shutdown", shutdownCheats)
 		end
 		updateLive(now, safeDt)
 	end
@@ -14104,7 +14573,7 @@ V3.Football = (function()
 	end
 
 	Auth.subscribe(function()
-		lastBallScan = -10
+		resetBallScan()
 		lastReceiverRefresh = -10
 		if not destroyedFootball and not Auth.allowed() then
 			shutdownCheats()
@@ -14122,7 +14591,7 @@ V3.Football = (function()
 			end
 		end
 		if key == "ufBallTracking" or key == "ufBallInfo" or key == "ufEspFootball" or key == "ufHitboxFootball" or key == "ufBallIndicators" then
-			lastBallScan = -10
+			resetBallScan()
 		end
 		if key == "ufQbReceiverMode" or key == "ufQbReceiverPick" or key == "ufQbPracticeDistance" or key == "ufQbTargetIndicators" then
 			lastReceiverRefresh = -10
@@ -14150,6 +14619,7 @@ V3.Football = (function()
 			end)
 			inputConn = nil
 		end
+		resetBallScan()
 		ballPart = nil
 		if overlay and overlay.Parent ~= nil then
 			overlay:Destroy()
@@ -22486,7 +22956,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 40_boot.luau (250 lines)
+-- MODULE: 40_boot.luau (251 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Boot
@@ -22675,30 +23145,31 @@ if not Core.destroyed then
 	Core.startedAt = os.clock()
 	Shell.applyPreferences(false)
 
-	-- One loop drives live metrics, overlays, loading ticks and auto save.
-	local lastLoopError = nil
+	-- One loop drives live metrics, overlays, loading ticks and auto save. Each
+	-- subsystem is guarded on its own, so one failing subsystem never stops the
+	-- others: overlays, hitbox hiding and the shell keep updating.
 	local function onFrame(dt)
 		if Core.destroyed then
 			return
 		end
 		local safeDt = math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
-		local ok, err = pcall(function()
+		local function run(part, fn)
+			Errors.guard("frame:" .. part, "Runtime", "The render loop hit a problem", "Open Error Logs, then rejoin if the interface stops updating.", part, fn)
+		end
+		run("Runtime", function()
 			Runtime.step(safeDt)
-			if V3.Football and V3.Football.step then
+		end)
+		if V3.Football and V3.Football.step then
+			run("Universe Football", function()
 				V3.Football.step(safeDt)
-			end
+			end)
+		end
+		run("Shell", function()
 			Shell.tick(safeDt)
+		end)
+		run("Settings", function()
 			Settings.flush()
 		end)
-		if not ok then
-			local message = tostring(err)
-			if message ~= lastLoopError then
-				lastLoopError = message
-				pcall(function()
-					Errors.report("error", "Runtime", "The render loop hit a problem", message, "Open Error Logs, then rejoin if the interface stops updating.")
-				end)
-			end
-		end
 	end
 	-- Bind after the Roblox default camera (priority Camera + 2) so aim assist and
 	-- player camera watch are not overwritten by the default camera update.
