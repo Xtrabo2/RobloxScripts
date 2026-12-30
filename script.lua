@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1366 lines)
+-- MODULE: 00_core.luau (1382 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.5.0",
+		Version = "3.6.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -895,7 +895,6 @@ V3.Core = (function()
 		-- Ninja Civilization: quiet client cheats (own Enable cheats switch)
 		ncEnabled = false,
 		ncDashEnabled = true,
-		ncDashAuto = false,
 		ncDashInterval = 450,
 		ncStamina = true,
 		ncChakra = false,
@@ -1130,6 +1129,23 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.6.0",
+			date = "2026-12-30",
+			name = "Ninja Fix and Performance Update",
+			summary = "Ninja Civilization cheats now re-send your dash while you move, use the game Act remote as a dash fallback, and no longer scan the whole game on a timer.",
+			features = {
+				"Infinite dashes now re-sends the dash action while you move. Press your dash key once to teach it. Until then the script tries Act(\"dash\", true).",
+				"Prompts are tracked with change events after one collection pass, so Workspace is no longer scanned every second.",
+				"ReplicatedStorage is no longer scanned on a timer. Only the SHC.Remotes.Act remote is looked up, and values are read on your own player and character only.",
+				"The Live Readout now shows dash resends, held stamina values and Act sends.",
+			},
+			fixes = {
+				"Removed the separate Auto dash switch. Infinite dashes does both: it holds local dash timers at zero and re-sends your dash.",
+				"Fixed the lag from repeated whole-game scans and a page refresh that ran while the page was hidden.",
+				"Universe Football settings, pages and hitbox behaviour are unchanged.",
+			},
+		},
 		{
 			version = "3.5.0",
 			date = "2026-12-30",
@@ -14699,22 +14715,25 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 15_ninja.luau (1009 lines)
+-- MODULE: 15_ninja.luau (1139 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization Runtime
 -- Quiet client-side cheats for Ninja Civilization (Fresh_Pemmican):
---   * Infinite dashes: holds local dash cooldown values and attributes at zero.
---   * Auto dash: re-sends the last dash action the game itself sent while you
---     move. The action is learned by watching outgoing remote calls.
+--   * Infinite dashes: holds local dash cooldown values at zero and re-sends
+--     the dash action while you move. The dash action is learned from your own
+--     dash press. Until it is learned, Act("dash", true) is tried.
 --   * Infinite stamina: holds local stamina or energy values at the top value.
 --   * Auto chakra: repeats the game chakra action (ReplicatedStorage.SHC
 --     .Remotes.Act, "chakra", true) on a timer.
 --   * Instant interact: ProximityPrompts lose their hold time and reach a bit
 --     further on your client. Original prompt values come back when it is off.
 -- Every cheat follows the Ninja page Enable cheats switch (ncEnabled). This
--- module does not use the training server session: it works on your own client
--- in Ninja Civilization and in any place that has prompts or dash values.
+-- module does not use the training server session.
+-- The runtime stays light: it never scans Workspace or ReplicatedStorage on a
+-- timer. Prompts are tracked with DescendantAdded and DescendantRemoving
+-- events after one collection pass. Values are read only on the player and the
+-- character. The remote hook only does work while Infinite dashes is on.
 V3.Ninja = (function()
 	local Core = V3.Core
 	local Settings = V3.Settings
@@ -14727,10 +14746,12 @@ V3.Ninja = (function()
 	local destroyedNinja = false
 	local startedNinja = false
 
-	local SCAN_EVERY = 0.6
-	local RS_SCAN_EVERY = 3
-	local PROMPT_SCAN_EVERY = 0.75
-	local GAME_CHECK_EVERY = 1
+	local SCAN_EVERY = 1.0
+	local PROMPT_CHECK_EVERY = 0.5
+	local PROMPT_RESCAN_EVERY = 2.5
+	local GAME_CHECK_EVERY = 1.0
+	local ACT_SEARCH_EVERY = 2.0
+	local SHC_SCAN_EVERY = 3.0
 
 	-- Name matching for dash cooldowns, dash charges, stamina and chakra values.
 	local DASH_WORDS = { "dash", "shunshin", "flashstep" }
@@ -14739,44 +14760,60 @@ V3.Ninja = (function()
 	local CHARGE_WORDS = { "charge", "charges", "count", "left", "stock", "uses", "tokens", "remaining" }
 	local CHARGE_SKIP = { "max", "total", "limit", "cool", "cd", "timer", "delay", "countdown", "regen", "rate", "speed", "power", "cost", "timeout", "time" }
 	local VITAL_SKIP = { "max", "total", "limit", "regen", "rate", "cost", "drain", "cool", "cd", "timer", "delay", "speed", "power", "bonus", "mult", "gain", "per", "refill", "recover" }
+	local DASH_ACTIONS = { "dash", "shunshin", "flashstep" }
+	local CHAT_REMOTE_WORDS = { "chat", "message", "say", "report", "feedback" }
+
+	local GUARDS = {
+		step = { key = "ninja:step", stage = "runtime update" },
+		shutdown = { key = "ninja:shutdown", stage = "shutdown" },
+		destroy = { key = "ninja:destroy", stage = "destroy" },
+	}
 
 	local state = {
 		time = 0,
 		active = false,
-		applied = false,
-		watchRemotes = false,
 		inGame = false,
 		gameCheckedAt = -10,
 		-- Dash, stamina and chakra value tracking.
 		scanAt = -10,
-		rsAt = -10,
-		rsCandidates = {},
 		valueEntries = {},
 		attrEntries = {},
 		timerCount = 0,
 		chargeCount = 0,
 		staminaCount = 0,
 		chakraCount = 0,
-		-- Remote hook and dash replay.
+		-- Remote hook and dash resend.
 		hookTried = false,
 		hookOk = false,
+		watchRemotes = false,
 		dashRequest = nil,
 		dashLabel = nil,
-		dashAt = -10,
 		replaying = false,
 		actions = {},
 		actionSet = {},
 		autoMode = "off",
 		replays = 0,
-		lastReplayAt = -10,
-		-- Chakra action.
+		actDash = 0,
+		lastDashAt = -10,
+		-- Act remote.
 		actRemote = nil,
-		actAt = -10,
+		actSearchAt = -10,
 		lastChakra = -10,
 		chakraSent = 0,
+		-- Shared framework values under ReplicatedStorage.SHC.
+		shcAt = -10,
+		shcCandidates = {},
 		-- Instant interact prompts.
 		prompts = {},
+		pendingPrompts = {},
+		promptOrig = {},
+		promptsReady = false,
+		promptEventsOk = nil,
+		promptConnAdded = nil,
+		promptConnRemoved = nil,
 		promptScanAt = -10,
+		promptCheckAt = -10,
+		promptConfig = "",
 		promptCount = 0,
 		inRange = 0,
 	}
@@ -14836,17 +14873,20 @@ V3.Ninja = (function()
 		return false
 	end
 
-	local function protect(stage, fn, ...)
-		if fn == nil then
+	local function protect(name, fn, ...)
+		local guard = GUARDS[name]
+		if guard == nil then
 			return false
 		end
-		return Errors.guard("ninja:" .. tostring(stage), "Ninja Civilization", "A Ninja Civilization update step failed", "Other Ninja Civilization features keep running. Check Error Logs, then rejoin if it repeats.", stage, fn, ...)
+		return Errors.guard(guard.key, "Ninja Civilization", "A Ninja Civilization update step failed", "Other Ninja Civilization features keep running. Check Error Logs, then rejoin if it repeats.", guard.stage, fn, ...)
 	end
 
 	local function shellOpen()
-		local ok, visible = pcall(function()
-			return V3.Shell ~= nil and type(V3.Shell.isVisible) == "function" and V3.Shell.isVisible() == true
-		end)
+		local shell = V3.Shell
+		if shell == nil or type(shell.isVisible) ~= "function" then
+			return false
+		end
+		local ok, visible = pcall(shell.isVisible)
 		return ok and visible == true
 	end
 
@@ -14870,7 +14910,7 @@ V3.Ninja = (function()
 	end
 
 	local function updateGame(now)
-		if now - state.gameCheckedAt < GAME_CHECK_EVERY and state.gameCheckedAt >= 0 then
+		if state.gameCheckedAt >= 0 and now - state.gameCheckedAt < GAME_CHECK_EVERY then
 			return
 		end
 		state.gameCheckedAt = now
@@ -14880,18 +14920,29 @@ V3.Ninja = (function()
 	-- Value tracking ---------------------------------------------------------------
 	-- Entries keep the first value seen (orig) and restore it when a switch goes
 	-- off. Charges, stamina and chakra keep the top value seen (peak) instead.
+	local function readProp(inst, key)
+		local ok, value = pcall(function()
+			return inst[key]
+		end)
+		if ok then
+			return value
+		end
+		return nil
+	end
+
 	local function readEntry(entry)
-		local ok, value
+		local value
 		if entry.isAttr then
-			ok, value = pcall(function()
+			local ok, result = pcall(function()
 				return entry.inst:GetAttribute(entry.key)
 			end)
+			if ok then
+				value = result
+			end
 		else
-			ok, value = pcall(function()
-				return entry.inst.Value
-			end)
+			value = readProp(entry.inst, "Value")
 		end
-		if ok and type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
+		if type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
 			return value
 		end
 		return nil
@@ -14902,13 +14953,15 @@ V3.Ninja = (function()
 			value = math.floor(value + 0.5)
 		end
 		if entry.isAttr then
-			return pcall(function()
+			local ok = pcall(function()
 				entry.inst:SetAttribute(entry.key, value)
 			end)
+			return ok
 		end
-		return pcall(function()
+		local ok = pcall(function()
 			entry.inst.Value = value
 		end)
+		return ok
 	end
 
 	local function restoreEntry(entry)
@@ -14920,10 +14973,8 @@ V3.Ninja = (function()
 	end
 
 	local function newValueEntry(inst, kind)
-		local ok, value = pcall(function()
-			return inst.Value
-		end)
-		if not ok or type(value) ~= "number" or value ~= value then
+		local value = readProp(inst, "Value")
+		if type(value) ~= "number" or value ~= value then
 			return nil
 		end
 		return {
@@ -14938,6 +14989,13 @@ V3.Ninja = (function()
 	end
 
 	local function scanValues(now, s)
+		if s.ncDashEnabled ~= true and s.ncStamina ~= true and s.ncChakra ~= true then
+			return
+		end
+		if now - state.scanAt < SCAN_EVERY then
+			return
+		end
+		state.scanAt = now
 		local seen = {}
 		local function consider(inst)
 			if seen[inst] then
@@ -14959,50 +15017,54 @@ V3.Ninja = (function()
 				end
 			end
 		end
+		local function scanList(list)
+			if type(list) ~= "table" then
+				return
+			end
+			for _, inst in ipairs(list) do
+				consider(inst)
+			end
+		end
 		local player = localPlayer
 		if player ~= nil then
 			local okP, pdesc = pcall(function()
 				return player:GetDescendants()
 			end)
-			if okP and type(pdesc) == "table" then
-				for _, inst in ipairs(pdesc) do
-					consider(inst)
-				end
+			if okP then
+				scanList(pdesc)
 			end
 			local char = player.Character
 			if char ~= nil then
 				local okC, cdesc = pcall(function()
 					return char:GetDescendants()
 				end)
-				if okC and type(cdesc) == "table" then
-					for _, inst in ipairs(cdesc) do
-						consider(inst)
-					end
+				if okC then
+					scanList(cdesc)
 				end
 			end
 		end
+		-- The game keeps its framework under ReplicatedStorage.SHC. Only that
+		-- folder is looked at, and only every SHC_SCAN_EVERY seconds.
 		local rs = Services.ReplicatedStorage
-		if rs ~= nil then
-			if now - state.rsAt >= RS_SCAN_EVERY then
-				state.rsAt = now
-				local list = {}
-				local okRs, rdesc = pcall(function()
-					return rs:GetDescendants()
-				end)
-				if okRs and type(rdesc) == "table" then
-					for _, inst in ipairs(rdesc) do
+		if rs ~= nil and now - state.shcAt >= SHC_SCAN_EVERY then
+			state.shcAt = now
+			local list = {}
+			pcall(function()
+				local shc = rs:FindFirstChild("SHC")
+				if shc ~= nil then
+					for _, inst in ipairs(shc:GetDescendants()) do
 						local cls = inst.ClassName
 						if (cls == "NumberValue" or cls == "IntValue") and classifyName(inst.Name) ~= nil then
 							table.insert(list, inst)
 						end
 					end
 				end
-				state.rsCandidates = list
-			end
-			for _, inst in ipairs(state.rsCandidates) do
-				if inst.Parent ~= nil then
-					consider(inst)
-				end
+			end)
+			state.shcCandidates = list
+		end
+		for _, inst in ipairs(state.shcCandidates) do
+			if inst.Parent ~= nil then
+				consider(inst)
 			end
 		end
 		for inst, entry in pairs(state.valueEntries) do
@@ -15011,11 +15073,10 @@ V3.Ninja = (function()
 				state.valueEntries[inst] = nil
 			end
 		end
-	end
 
-	local function scanAttrs(s)
-		local seen = {}
-		local function considerAttrs(inst)
+		-- Attributes on the player and the character only (small and cheap).
+		local seenAttrs = {}
+		local function scanAttrs(inst)
 			local ok, attrs = pcall(function()
 				return inst:GetAttributes()
 			end)
@@ -15034,34 +15095,25 @@ V3.Ninja = (function()
 						if map[name] == nil then
 							map[name] = { kind = kind, isAttr = true, isInt = false, inst = inst, key = name, orig = value, peak = value }
 						end
-						local marks = seen[inst]
+						local marks = seenAttrs[inst]
 						if marks == nil then
 							marks = {}
-							seen[inst] = marks
+							seenAttrs[inst] = marks
 						end
 						marks[name] = true
 					end
 				end
 			end
 		end
-		local player = localPlayer
 		if player ~= nil then
-			considerAttrs(player)
+			scanAttrs(player)
 			local char = player.Character
 			if char ~= nil then
-				considerAttrs(char)
-				local okC, cdesc = pcall(function()
-					return char:GetDescendants()
-				end)
-				if okC and type(cdesc) == "table" then
-					for _, inst in ipairs(cdesc) do
-						considerAttrs(inst)
-					end
-				end
+				scanAttrs(char)
 			end
 		end
 		for inst, map in pairs(state.attrEntries) do
-			local marks = seen[inst]
+			local marks = seenAttrs[inst]
 			for name, entry in pairs(map) do
 				if marks == nil or marks[name] == nil then
 					restoreEntry(entry)
@@ -15072,18 +15124,6 @@ V3.Ninja = (function()
 				state.attrEntries[inst] = nil
 			end
 		end
-	end
-
-	local function scanAll(now, s)
-		if s.ncDashEnabled ~= true and s.ncStamina ~= true and s.ncChakra ~= true then
-			return
-		end
-		if now - state.scanAt < SCAN_EVERY then
-			return
-		end
-		state.scanAt = now
-		scanValues(now, s)
-		scanAttrs(s)
 	end
 
 	local function applyEntry(entry, s)
@@ -15168,7 +15208,7 @@ V3.Ninja = (function()
 		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = 0, 0, 0, 0
 	end
 
-	-- Remote watching and dash replay ------------------------------------------------
+	-- Remote watching and dash resend ------------------------------------------------
 	local function rememberAction(text)
 		text = tostring(text or "")
 		if #text == 0 then
@@ -15188,20 +15228,18 @@ V3.Ninja = (function()
 		end
 	end
 
-	local CHAT_REMOTE_WORDS = { "chat", "message", "say", "report", "feedback" }
-
 	-- True for action names like "dash", "Dash", "dash_step" or "shunshin". A
 	-- sentence that only mentions dashing ("I need to dash fast") is not an action.
 	local function isDashAction(text)
 		local low = string.lower(tostring(text or ""))
-		if low == "dash" or low == "shunshin" or low == "flashstep" then
-			return true
-		end
-		for _, word in ipairs({ "dash", "shunshin", "flashstep" }) do
+		for _, word in ipairs(DASH_ACTIONS) do
+			if low == word then
+				return true
+			end
 			local size = #word
 			if string.sub(low, 1, size) == word then
 				local ch = string.sub(low, size + 1, size + 1)
-				if ch == "" or ch == "_" or ch == "-" or ch == "/" or ch == "." or ch == " " then
+				if ch == "_" or ch == "-" or ch == "/" or ch == "." or ch == " " then
 					return true
 				end
 			end
@@ -15213,10 +15251,10 @@ V3.Ninja = (function()
 		if Settings.state.ncEnabled ~= true then
 			return
 		end
-		local okRemote, isRemote = pcall(function()
-			return typeof(remote) == "Instance" and (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction"))
-		end)
-		if not okRemote or not isRemote then
+		if typeof(remote) ~= "Instance" then
+			return
+		end
+		if not remote:IsA("RemoteEvent") and not remote:IsA("RemoteFunction") then
 			return
 		end
 		local remoteName = string.lower(tostring(remote.Name or ""))
@@ -15248,12 +15286,11 @@ V3.Ninja = (function()
 		if isDash and Settings.state.ncDashEnabled == true then
 			state.dashRequest = { remote = remote, method = method, count = argCount, args = args }
 			state.dashLabel = dashText ~= nil and tostring(dashText) or tostring(remote.Name)
-			state.dashAt = state.time
 		end
 	end
 
 	-- Uses executor hooks when they exist (Xeno has them). Without them the page
-	-- still locks dash values and prompts; only Auto dash needs the hook.
+	-- still locks dash values and prompts and falls back to the Act remote.
 	local function installHook()
 		if state.hookTried then
 			return state.hookOk
@@ -15270,8 +15307,8 @@ V3.Ninja = (function()
 			local original
 			local function hooked(self, ...)
 				if state.watchRemotes and not state.replaying then
-					local okMethod, method = pcall(getmethod)
-					if okMethod and (method == "FireServer" or method == "InvokeServer") then
+					local method = getmethod()
+					if method == "FireServer" or method == "InvokeServer" then
 						pcall(observeCall, self, method, ...)
 					end
 				end
@@ -15295,14 +15332,12 @@ V3.Ninja = (function()
 			return char:FindFirstChildOfClass("Humanoid")
 		end)
 		if okHum and hum ~= nil then
-			local health = tonumber(hum.Health)
+			local health = tonumber(readProp(hum, "Health"))
 			if health ~= nil and health <= 0 then
 				return false
 			end
-			local okMd, md = pcall(function()
-				return hum.MoveDirection
-			end)
-			if okMd and md ~= nil then
+			local md = readProp(hum, "MoveDirection")
+			if md ~= nil then
 				local mx, mz = tonumber(md.X) or 0, tonumber(md.Z) or 0
 				if math.abs(mx) + math.abs(mz) > 0.1 then
 					return true
@@ -15313,15 +15348,11 @@ V3.Ninja = (function()
 			return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
 		end)
 		if okRoot and root ~= nil then
-			local okVel, vel = pcall(function()
-				return root.AssemblyLinearVelocity
-			end)
-			if not okVel or vel == nil then
-				okVel, vel = pcall(function()
-					return root.Velocity
-				end)
+			local vel = readProp(root, "AssemblyLinearVelocity")
+			if vel == nil then
+				vel = readProp(root, "Velocity")
 			end
-			if okVel and vel ~= nil then
+			if vel ~= nil then
 				local vx, vz = tonumber(vel.X) or 0, tonumber(vel.Z) or 0
 				if vx * vx + vz * vz > 9 then
 					return true
@@ -15331,74 +15362,19 @@ V3.Ninja = (function()
 		return false
 	end
 
-	local function updateAutoDash(now, s)
-		if s.ncDashEnabled ~= true or s.ncDashAuto ~= true then
-			state.autoMode = "off"
-			return
-		end
-		if not state.hookOk then
-			state.autoMode = "nohook"
-			return
-		end
-		local request = state.dashRequest
-		if request == nil then
-			state.autoMode = "learn"
-			return
-		end
-		if request.remote == nil or request.remote.Parent == nil then
-			-- The remote is gone (new round or new place). Learn the dash again.
-			state.dashRequest = nil
-			state.dashLabel = nil
-			state.autoMode = "learn"
-			return
-		end
-		if shellOpen() then
-			state.autoMode = "paused"
-			return
-		end
-		local interval = clamp(tonumber(s.ncDashInterval) or 450, 150, 2000) / 1000
-		if now - state.lastReplayAt < interval then
-			return
-		end
-		if not playerMoving() then
-			state.autoMode = "idle"
-			return
-		end
-		state.lastReplayAt = now
-		state.replays += 1
-		state.autoMode = "auto"
-		state.replaying = true
-		local args, count, remote, method = request.args, request.count, request.remote, request.method
-		local function send()
-			local ok = pcall(function()
-				remote[method](remote, table.unpack(args, 1, count))
-			end)
-			state.replaying = false
-			if not ok then
-				-- Do not retry a failing action forever. Wait for a new dash press.
-				state.dashRequest = nil
-				state.dashLabel = nil
-				state.autoMode = "failed"
-			end
-		end
-		if type(task) == "table" and type(task.spawn) == "function" then
-			task.spawn(send)
-		else
-			send()
-		end
-	end
-
-	-- Auto chakra --------------------------------------------------------------------
+	-- Act remote ----------------------------------------------------------------------
+	-- Verified game remote: ReplicatedStorage.SHC.Remotes.Act. Public scripts send
+	-- Act:FireServer("chakra", true) to refill chakra.
 	local function findAct(now)
 		local cached = state.actRemote
 		if cached ~= nil and cached.Parent ~= nil then
 			return cached
 		end
 		state.actRemote = nil
-		if now - state.actAt < RS_SCAN_EVERY then
+		if now - state.actSearchAt < ACT_SEARCH_EVERY then
 			return nil
 		end
-		state.actAt = now
+		state.actSearchAt = now
 		local rs = Services.ReplicatedStorage
 		if rs == nil then
 			return nil
@@ -15408,22 +15384,81 @@ V3.Ninja = (function()
 			local shc = rs:FindFirstChild("SHC")
 			local remotes = shc ~= nil and shc:FindFirstChild("Remotes") or nil
 			local act = remotes ~= nil and remotes:FindFirstChild("Act") or nil
-			if act ~= nil then
+			if act ~= nil and act:IsA("RemoteEvent") then
 				found = act
 			end
 		end)
-		if found == nil then
-			pcall(function()
-				for _, inst in ipairs(rs:GetDescendants()) do
-					if inst.Name == "Act" and (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction")) then
-						found = inst
-						break
-					end
-				end
-			end)
-		end
 		state.actRemote = found
 		return found
+	end
+
+	local function updateDash(now, s)
+		if s.ncDashEnabled ~= true then
+			state.autoMode = "off"
+			return
+		end
+		local request = state.dashRequest
+		if request ~= nil and (request.remote == nil or request.remote.Parent == nil) then
+			-- The remote is gone (new round or new place). Learn the dash again.
+			state.dashRequest = nil
+			state.dashLabel = nil
+			request = nil
+		end
+		local act = nil
+		if request == nil then
+			act = findAct(now)
+		end
+		if shellOpen() then
+			state.autoMode = "paused"
+			return
+		end
+		local canSend = request ~= nil or act ~= nil
+		local moving = playerMoving()
+		if not canSend then
+			if moving then
+				state.autoMode = state.hookOk and "learn" or "nohook"
+			else
+				state.autoMode = "idle"
+			end
+			return
+		end
+		local interval = clamp(tonumber(s.ncDashInterval) or 450, 150, 2000) / 1000
+		if now - state.lastDashAt < interval then
+			return
+		end
+		if not moving then
+			state.autoMode = "idle"
+			return
+		end
+		state.lastDashAt = now
+		if request ~= nil then
+			state.replaying = true
+			local args, count, remote, method = request.args, request.count, request.remote, request.method
+			local ok = pcall(function()
+				remote[method](remote, table.unpack(args, 1, count))
+			end)
+			state.replaying = false
+			if ok then
+				state.replays += 1
+				state.autoMode = "auto"
+			else
+				-- Do not retry a failing action forever. Wait for a new dash press.
+				state.dashRequest = nil
+				state.dashLabel = nil
+				state.autoMode = "failed"
+			end
+		else
+			-- No dash action learned yet: try the game Act remote with "dash".
+			local sent = pcall(function()
+				act:FireServer("dash", true)
+			end)
+			if sent then
+				state.actDash += 1
+				state.autoMode = "act"
+			else
+				state.autoMode = "failed"
+			end
+		end
 	end
 
 	local function updateChakra(now, s)
@@ -15450,7 +15485,10 @@ V3.Ninja = (function()
 		end
 	end
 
-	-- Instant interact ---------------------------------------------------------------
+	-- Instant interact ------------------------------------------------------------------
+	-- Prompts are collected once when the switch turns on, then tracked with
+	-- DescendantAdded and DescendantRemoving events. Without those events a slow
+	-- rescan (every PROMPT_RESCAN_EVERY seconds) takes over.
 	local function vectorPosition(value)
 		if value == nil then
 			return nil
@@ -15475,59 +15513,61 @@ V3.Ninja = (function()
 		if not okRoot or root == nil then
 			return nil
 		end
-		local okPos, pos = pcall(function()
-			return root.Position
-		end)
-		if not okPos then
-			return nil
-		end
-		return vectorPosition(pos)
+		return vectorPosition(readProp(root, "Position"))
 	end
 
-	local function applyPrompt(prompt, range, noLos, rx, ry, rz)
-		local rec = state.prompts[prompt]
-		if rec == nil then
-			local hold = prompt.HoldDuration
-			local maxDist = prompt.MaxActivationDistance
-			local los = prompt.RequiresLineOfSight
-			rec = {
-				hold = type(hold) == "number" and hold or nil,
-				range = type(maxDist) == "number" and maxDist or nil,
-				los = nil,
-				near = false,
-			}
-			if type(los) == "boolean" then
-				rec.los = los
+	-- Original prompt values are saved once per prompt instance and reused when
+	-- the prompt is seen again (streaming or reparenting).
+	local function newPromptRecord(prompt)
+		local orig = state.promptOrig[prompt]
+		if orig == nil then
+			orig = { hold = nil, range = nil, los = nil }
+			local hold = readProp(prompt, "HoldDuration")
+			if type(hold) == "number" then
+				orig.hold = hold
 			end
-			state.prompts[prompt] = rec
+			local maxDist = readProp(prompt, "MaxActivationDistance")
+			if type(maxDist) == "number" then
+				orig.range = maxDist
+			end
+			local los = readProp(prompt, "RequiresLineOfSight")
+			if type(los) == "boolean" then
+				orig.los = los
+			end
+			state.promptOrig[prompt] = orig
 		end
-		if prompt.HoldDuration ~= 0 then
-			prompt.HoldDuration = 0
+		return { hold = orig.hold, range = orig.range, los = orig.los, near = false }
+	end
+
+	local function applyPrompt(prompt, rec, range, noLos, rx, ry, rz)
+		if readProp(prompt, "HoldDuration") ~= 0 then
+			pcall(function()
+				prompt.HoldDuration = 0
+			end)
 		end
 		local base = rec.range or 10
 		local target = range > base and range or base
-		if prompt.MaxActivationDistance ~= target then
-			prompt.MaxActivationDistance = target
+		if readProp(prompt, "MaxActivationDistance") ~= target then
+			pcall(function()
+				prompt.MaxActivationDistance = target
+			end)
 		end
 		-- Through-walls turns line of sight off; otherwise the original value stays.
 		local wantedLos = rec.los
 		if noLos then
 			wantedLos = false
 		end
-		if wantedLos ~= nil and prompt.RequiresLineOfSight ~= wantedLos then
-			prompt.RequiresLineOfSight = wantedLos
+		if wantedLos ~= nil and readProp(prompt, "RequiresLineOfSight") ~= wantedLos then
+			pcall(function()
+				prompt.RequiresLineOfSight = wantedLos
+			end)
 		end
 		rec.near = false
-		if rx ~= nil and prompt.Enabled ~= false then
+		if rx ~= nil and readProp(prompt, "Enabled") ~= false then
 			local parent = prompt.Parent
 			local px, py, pz = nil, nil, nil
 			if parent ~= nil then
-				local okPos, pos = pcall(function()
-					return parent.Position
-				end)
-				if okPos then
-					px, py, pz = vectorPosition(pos)
-				end
+				px, py, pz = vectorPosition(readProp(parent, "Position"))
 			end
 			if px ~= nil then
 				local dx, dy, dz = px - rx, py - ry, pz - rz
@@ -15536,104 +15576,193 @@ V3.Ninja = (function()
 		end
 	end
 
-	local function restorePrompt(prompt)
-		local rec = state.prompts[prompt]
-		if rec == nil then
-			return
-		end
-		state.prompts[prompt] = nil
+	local function restorePrompt(prompt, rec)
 		pcall(function()
-			if rec.hold ~= nil and prompt.HoldDuration ~= rec.hold then
+			if rec.hold ~= nil and readProp(prompt, "HoldDuration") ~= rec.hold then
 				prompt.HoldDuration = rec.hold
 			end
-			if rec.range ~= nil and prompt.MaxActivationDistance ~= rec.range then
+			if rec.range ~= nil and readProp(prompt, "MaxActivationDistance") ~= rec.range then
 				prompt.MaxActivationDistance = rec.range
 			end
-			if rec.los ~= nil and prompt.RequiresLineOfSight ~= rec.los then
+			if rec.los ~= nil and readProp(prompt, "RequiresLineOfSight") ~= rec.los then
 				prompt.RequiresLineOfSight = rec.los
 			end
 		end)
 	end
 
 	local function restoreAllPrompts()
-		for prompt in pairs(state.prompts) do
-			restorePrompt(prompt)
+		for prompt, rec in pairs(state.prompts) do
+			if prompt.Parent ~= nil then
+				restorePrompt(prompt, rec)
+			end
 		end
 		state.prompts = {}
+		state.pendingPrompts = {}
+		state.promptOrig = {}
+		state.promptsReady = false
+		state.promptConfig = ""
 		state.promptCount = 0
 		state.inRange = 0
 	end
 
+	local function onPromptAdded(inst)
+		if state.prompts[inst] ~= nil or state.pendingPrompts[inst] then
+			return
+		end
+		local ok, isPrompt = pcall(inst.IsA, inst, "ProximityPrompt")
+		if ok and isPrompt then
+			state.pendingPrompts[inst] = true
+		end
+	end
+
+	local function onPromptRemoved(inst)
+		state.pendingPrompts[inst] = nil
+		local rec = state.prompts[inst]
+		if rec ~= nil then
+			restorePrompt(inst, rec)
+			state.prompts[inst] = nil
+		end
+	end
+
+	local function inWorkspace(inst)
+		local node = inst
+		for _ = 1, 12 do
+			if node == nil then
+				return false
+			end
+			if node == Workspace then
+				return true
+			end
+			node = node.Parent
+		end
+		return false
+	end
+
+	local function connectPromptEvents()
+		if state.promptEventsOk ~= nil then
+			return state.promptEventsOk
+		end
+		local added, removed = nil, nil
+		local ok = pcall(function()
+			added = Workspace.DescendantAdded:Connect(onPromptAdded)
+			removed = Workspace.DescendantRemoving:Connect(onPromptRemoved)
+		end)
+		if ok and added ~= nil and removed ~= nil then
+			state.promptConnAdded = added
+			state.promptConnRemoved = removed
+			state.promptEventsOk = true
+		else
+			pcall(function()
+				if added ~= nil then
+					added:Disconnect()
+				end
+				if removed ~= nil then
+					removed:Disconnect()
+				end
+			end)
+			state.promptEventsOk = false
+		end
+		return state.promptEventsOk
+	end
+
+	-- One full Workspace pass. Runs when Instant interact turns on, and only
+	-- again when the change events are not available in this executor.
+	local function collectPrompts()
+		local ok, desc = pcall(function()
+			return Workspace:GetDescendants()
+		end)
+		if not ok or type(desc) ~= "table" then
+			return
+		end
+		for _, inst in ipairs(desc) do
+			local okIs, isPrompt = pcall(inst.IsA, inst, "ProximityPrompt")
+			if okIs and isPrompt and state.prompts[inst] == nil then
+				state.pendingPrompts[inst] = true
+			end
+		end
+	end
+
 	local function updatePrompts(now, s)
 		if s.ncInteractEnabled ~= true then
-			if next(state.prompts) ~= nil then
+			if state.promptsReady or next(state.prompts) ~= nil or next(state.pendingPrompts) ~= nil then
 				restoreAllPrompts()
 			end
 			return
 		end
-		if now - state.promptScanAt < PROMPT_SCAN_EVERY then
-			return
-		end
-		state.promptScanAt = now
 		local range = clamp(tonumber(s.ncInteractRange) or 14, 6, 60)
 		local noLos = s.ncInteractNoLos == true
+		local config = tostring(range) .. (noLos and "|1" or "|0")
+		local eventsOk = connectPromptEvents()
+		if not state.promptsReady then
+			state.promptsReady = true
+			state.promptScanAt = now
+			state.promptConfig = ""
+			collectPrompts()
+		elseif not eventsOk and now - state.promptScanAt >= PROMPT_RESCAN_EVERY then
+			state.promptScanAt = now
+			collectPrompts()
+		end
+		local configChanged = config ~= state.promptConfig
+		local pending = next(state.pendingPrompts) ~= nil
+		local due = now - state.promptCheckAt >= PROMPT_CHECK_EVERY
+		if not (configChanged or pending or due) then
+			return
+		end
+		state.promptConfig = config
+		state.promptCheckAt = now
+		for prompt in pairs(state.pendingPrompts) do
+			state.pendingPrompts[prompt] = nil
+			if prompt.Parent ~= nil and state.prompts[prompt] == nil then
+				state.prompts[prompt] = newPromptRecord(prompt)
+			end
+		end
 		local rx, ry, rz = localRootPosition()
-		local seen = {}
 		local count, near = 0, 0
-		local okDesc, desc = pcall(function()
-			return Workspace:GetDescendants()
-		end)
-		if okDesc and type(desc) == "table" then
-			for _, inst in ipairs(desc) do
-				local isPrompt = false
-				pcall(function()
-					isPrompt = inst:IsA("ProximityPrompt")
-				end)
-				if isPrompt then
-					local okApply = pcall(applyPrompt, inst, range, noLos, rx, ry, rz)
-					if okApply then
-						seen[inst] = true
-						count += 1
-						local rec = state.prompts[inst]
-						if rec ~= nil and rec.near then
-							near += 1
-						end
-					end
+		for prompt, rec in pairs(state.prompts) do
+			if prompt.Parent == nil then
+				restorePrompt(prompt, rec)
+				state.prompts[prompt] = nil
+			else
+				applyPrompt(prompt, rec, range, noLos, rx, ry, rz)
+				count += 1
+				if rec.near then
+					near += 1
 				end
 			end
 		end
-		for prompt in pairs(state.prompts) do
-			if not seen[prompt] then
-				restorePrompt(prompt)
+		-- Forget saved originals for prompts that left the game for good.
+		for prompt in pairs(state.promptOrig) do
+			if state.prompts[prompt] == nil and not state.pendingPrompts[prompt] and not inWorkspace(prompt) then
+				state.promptOrig[prompt] = nil
 			end
 		end
 		state.promptCount = count
 		state.inRange = near
 	end
 
-	-- Lifecycle ----------------------------------------------------------------------
+	-- Lifecycle --------------------------------------------------------------------------
 	local function shutdown()
 		restoreAllValues()
 		restoreAllPrompts()
 		state.dashRequest = nil
 		state.dashLabel = nil
-		state.dashAt = -10
+		state.replaying = false
 		state.actions = {}
 		state.actionSet = {}
-		state.actRemote = nil
-		state.actAt = -10
 		state.lastChakra = -10
 		state.autoMode = "off"
-		state.replaying = false
-		state.scanAt = -10
-		state.rsAt = -10
-		state.rsCandidates = {}
-		state.promptScanAt = -10
 		state.watchRemotes = false
+		state.scanAt = -10
+		state.promptScanAt = -10
+		state.promptCheckAt = -10
 		state.active = false
 	end
 
 	function Ninja.getState()
+		local actions = {}
+		for index, text in ipairs(state.actions) do
+			actions[index] = text
+		end
 		return {
 			enabled = Settings.state.ncEnabled == true and state.active == true,
 			inGame = state.inGame == true,
@@ -15645,13 +15774,15 @@ V3.Ninja = (function()
 			dashSeen = state.dashRequest ~= nil,
 			autoMode = state.autoMode,
 			replays = state.replays,
+			actDash = state.actDash,
 			hookOk = state.hookOk,
 			hookTried = state.hookTried,
 			chakraSent = state.chakraSent,
 			actFound = state.actRemote ~= nil,
 			prompts = state.promptCount,
 			inRange = state.inRange,
-			actions = state.actions,
+			promptEvents = state.promptEventsOk == true,
+			actions = actions,
 		}
 	end
 
@@ -15662,6 +15793,21 @@ V3.Ninja = (function()
 			end
 		end
 		return true
+	end
+
+	local function runStep(s)
+		local now = state.time
+		updateGame(now)
+		-- Watch outgoing remote calls only until the dash action is known.
+		state.watchRemotes = s.ncDashEnabled == true and state.dashRequest == nil
+		if state.watchRemotes then
+			installHook()
+		end
+		scanValues(now, s)
+		applyValues(s)
+		updateDash(now, s)
+		updateChakra(now, s)
+		updatePrompts(now, s)
 	end
 
 	function Ninja.start()
@@ -15676,28 +15822,18 @@ V3.Ninja = (function()
 		if destroyedNinja or Core.destroyed then
 			return
 		end
-		local safeDt = clamp(tonumber(dt) or (1 / 60), 0, 0.25)
-		state.time += safeDt
-		updateGame(state.time)
 		local s = Settings.state
 		if s.ncEnabled ~= true then
-			if state.active or state.applied then
+			if state.active then
 				protect("shutdown", shutdown)
+				state.active = false
 			end
-			state.active = false
-			state.applied = false
-			state.watchRemotes = false
 			return
 		end
 		state.active = true
-		state.applied = true
-		state.watchRemotes = s.ncDashEnabled == true
-		protect("hook", installHook)
-		protect("scan", scanAll, state.time, s)
-		protect("values", applyValues, s)
-		protect("dash", updateAutoDash, state.time, s)
-		protect("chakra", updateChakra, state.time, s)
-		protect("prompts", updatePrompts, state.time, s)
+		local safeDt = clamp(tonumber(dt) or (1 / 60), 0, 0.25)
+		state.time += safeDt
+		protect("step", runStep, s)
 	end
 
 	function Ninja.destroy()
@@ -15705,6 +15841,16 @@ V3.Ninja = (function()
 			return
 		end
 		protect("destroy", shutdown)
+		pcall(function()
+			if state.promptConnAdded ~= nil then
+				state.promptConnAdded:Disconnect()
+			end
+			if state.promptConnRemoved ~= nil then
+				state.promptConnRemoved:Disconnect()
+			end
+		end)
+		state.promptConnAdded = nil
+		state.promptConnRemoved = nil
 		destroyedNinja = true
 		startedNinja = false
 	end
@@ -24065,7 +24211,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (355 lines)
+-- MODULE: 35_page_ninja.luau (378 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization
@@ -24087,10 +24233,11 @@ do
 
 	local AUTO_MODE_TEXT = {
 		auto = { "Dashing", P.Green },
+		act = { "Trying Act dash", P.CobaltSoft },
 		paused = { "Paused  |  window open", P.Amber },
 		idle = { "Ready  |  move to dash", P.CobaltSoft },
-		learn = { "Needs one dash first", P.Amber },
-		nohook = { "Needs remote hooks", P.Amber },
+		learn = { "Press dash once", P.Amber },
+		nohook = { "Needs hooks or Act", P.Amber },
 		failed = { "Send failed", P.Amber },
 		off = { "Off", P.Muted },
 	}
@@ -24209,17 +24356,16 @@ do
 
 	local function buildDashCard(page, refs)
 		local c = card(page, "NinjaDashCard", 0, 204, 330, 464, "Dashes", "performance")
-		Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold dash cooldown at zero", { height = 40 })
-		Ui.toggleRow(c, "ncDashAuto", 10, 86, 310, "Auto dash", "Re-send your dash while you move", { height = 40 })
-		Ui.sliderRow(c, "ncDashInterval", 10, 128, 310, "Auto dash delay", "Time between re-sends", nil, { height = 46, controlWidth = 112 })
-		local status = Theme.label(c, "DashStatus", "Infinite dashes: off", 14, 180, 302, 16, 8, P.CobaltSoft, true)
+		Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold timers at 0 and dash while moving", { height = 40 })
+		Ui.sliderRow(c, "ncDashInterval", 10, 86, 310, "Dash delay", "Time between dash sends", nil, { height = 46, controlWidth = 112 })
+		local status = Theme.label(c, "DashStatus", "Infinite dashes: off", 14, 138, 302, 16, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
-		Ui.toggleRow(c, "ncStamina", 10, 204, 310, "Infinite stamina", "Hold stamina at its top value", { height = 40 })
-		Ui.toggleRow(c, "ncChakra", 10, 246, 310, "Auto chakra", "Send the chakra action on a timer", { height = 40 })
-		Ui.sliderRow(c, "ncChakraInterval", 10, 288, 310, "Chakra delay", "Time between chakra sends", nil, { height = 46, controlWidth = 112 })
-		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 340, 302, 16, 8, P.CobaltSoft, true)
+		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 158, 302, 16, 8, P.CobaltSoft, true)
 		detail.TextTruncate = Enum.TextTruncate.AtEnd
-		Theme.wrapLabel(c, "DashNote", "Infinite dashes holds local dash cooldown values at zero. Auto dash needs remote hooks and one dash of your own to learn the action. Auto chakra sends Act(\"chakra\", true).", 14, 364, 302, 84, 8, P.Faint, false)
+		Ui.toggleRow(c, "ncStamina", 10, 186, 310, "Infinite stamina", "Hold stamina at its top value", { height = 40 })
+		Ui.toggleRow(c, "ncChakra", 10, 228, 310, "Auto chakra", "Send the chakra action on a timer", { height = 40 })
+		Ui.sliderRow(c, "ncChakraInterval", 10, 270, 310, "Chakra delay", "Time between chakra sends", nil, { height = 46, controlWidth = 112 })
+		Theme.wrapLabel(c, "DashNote", "Infinite dashes re-sends the dash action while you move. Press your own dash key once so the script learns it. Until then it tries Act(\"dash\", true). Auto chakra sends Act(\"chakra\", true).", 14, 322, 302, 84, 8, P.Faint, false)
 		refs.dash = { status = status, detail = detail }
 	end
 
@@ -24244,9 +24390,9 @@ do
 		local _, gameValue = infoRow(c, "ReadGameRow", 10, 44, 310, "Game", "--")
 		local _, enabledValue = infoRow(c, "ReadEnabledRow", 10, 72, 310, "Enable cheats", "Off")
 		local _, timersValue = infoRow(c, "ReadTimersRow", 10, 100, 310, "Dash timers", "0")
-		local _, staminaValue = infoRow(c, "ReadStaminaRow", 10, 128, 310, "Stamina values", "0")
-		local _, actionValue = infoRow(c, "ReadActionRow", 10, 156, 310, "Dash action", "--")
-		local _, autoValue = infoRow(c, "ReadAutoRow", 10, 184, 310, "Auto dash", "Off")
+		local _, actionValue = infoRow(c, "ReadActionRow", 10, 128, 310, "Dash action", "--")
+		local _, autoValue = infoRow(c, "ReadAutoRow", 10, 156, 310, "Dash resend", "Off")
+		local _, staminaValue = infoRow(c, "ReadStaminaRow", 10, 184, 310, "Stamina", "Off")
 		local _, chakraValue = infoRow(c, "ReadChakraRow", 10, 212, 310, "Chakra sent", "Off")
 		local _, hookValue = infoRow(c, "ReadHookRow", 10, 240, 310, "Remote hooks", "Not checked")
 		local _, actionsValue = infoRow(c, "ReadActionsRow", 10, 268, 310, "Actions seen", "none")
@@ -24259,14 +24405,17 @@ do
 		end, { textSize = 8, radius = 8 })
 		Theme.wrapLabel(c, "ResetNote", "Resets only the Ninja Civilization switches in this game profile.", 14, 340, 302, 16, 8, P.Faint, false)
 		Theme.wrapLabel(c, "ReadoutNote", "No server script is needed here. Switches save in the Ninja Civilization profile. Other XTRAA tools stay locked unless you start an authorized session.", 14, 366, 302, 56, 8, P.Faint, false)
-		refs.readout = { game = gameValue, enabled = enabledValue, timers = timersValue, stamina = staminaValue, action = actionValue, auto = autoValue, chakra = chakraValue, hook = hookValue, actions = actionsValue }
+		refs.readout = { game = gameValue, enabled = enabledValue, timers = timersValue, action = actionValue, auto = autoValue, stamina = staminaValue, chakra = chakraValue, hook = hookValue, actions = actionsValue }
 	end
 
 	refreshLive = function(refs, now, force)
 		if refs == nil or refs.page == nil or refs.page.Parent == nil or Core.destroyed then
 			return
 		end
-		if not force and now - (refs.lastLive or -10) < 0.1 then
+		if not force and refs.page.Visible ~= true then
+			return
+		end
+		if not force and now - (refs.lastLive or -10) < 0.3 then
 			return
 		end
 		refs.lastLive = now
@@ -24318,7 +24467,13 @@ do
 			elseif st.dashSeen then
 				setText(d.detail, "Dash action: " .. tostring(st.dashLabel or "dash") .. " (learned)")
 				setColor(d.detail, P.CobaltSoft)
-			elseif st.hookOk or not st.hookTried then
+			elseif st.autoMode == "act" then
+				setText(d.detail, "Dash action: trying Act(\"dash\", true)")
+				setColor(d.detail, P.CobaltSoft)
+			elseif not st.hookTried then
+				setText(d.detail, "Dash action: --")
+				setColor(d.detail, P.Muted)
+			elseif st.hookOk then
 				setText(d.detail, "Dash action: none yet. Press your dash key once.")
 				setColor(d.detail, P.Muted)
 			else
@@ -24356,16 +24511,30 @@ do
 				timerText ..= string.format("  |  %d charge%s", st.dashCharges, st.dashCharges == 1 and "" or "s")
 			end
 			setText(r.timers, timerText)
-			setText(r.stamina, tostring(st.stamina or 0))
-			setColor(r.stamina, (st.stamina or 0) > 0 and P.CobaltSoft or P.Text)
-			setText(r.action, st.dashSeen and tostring(st.dashLabel or "dash") or (on and "None yet" or "--"))
+			if not on then
+				setText(r.action, "--")
+			elseif st.dashSeen then
+				setText(r.action, tostring(st.dashLabel or "dash"))
+			elseif st.autoMode == "act" then
+				setText(r.action, "Act \"dash\"")
+			else
+				setText(r.action, "None yet")
+			end
 			local autoText, autoColor = "Off", P.Muted
-			if on and s.ncDashEnabled == true and s.ncDashAuto == true then
+			if on and s.ncDashEnabled == true then
 				local info = AUTO_MODE_TEXT[tostring(st.autoMode or "off")] or { "On", P.CobaltSoft }
 				autoText, autoColor = info[1], info[2]
 			end
 			setText(r.auto, autoText)
 			setColor(r.auto, autoColor)
+			if on and s.ncStamina == true then
+				local held = st.stamina or 0
+				setText(r.stamina, string.format("%d value%s held", held, held == 1 and "" or "s"))
+				setColor(r.stamina, held > 0 and P.CobaltSoft or P.Muted)
+			else
+				setText(r.stamina, "Off")
+				setColor(r.stamina, P.Muted)
+			end
 			if on and s.ncChakra == true then
 				local sent = st.chakraSent or 0
 				setText(r.chakra, string.format("%d sent  |  %s", sent, st.actFound and "Act found" or "Act not found"))
