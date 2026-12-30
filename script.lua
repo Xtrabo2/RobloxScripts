@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1319 lines)
+-- MODULE: 00_core.luau (1366 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,11 +90,11 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.4.0",
+		Version = "3.5.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
-		BuildDate = "2026-12-28",
+		BuildDate = "2026-12-30",
 		ConfigFile = "XTRAA_V3.cfg",
 		GamesFile = "XTRAA_V3_Games.cfg",
 		ConfigsFile = "XTRAA_V3_Configs.cfg",
@@ -116,6 +116,19 @@ V3.Core = (function()
 		places = { ["2338325648"] = "Universe Football" },
 		universes = { ["184199275"] = "Universe Football" },
 	}
+
+	-- Known companion games: used for profile names and game cards only. They are
+	-- not live-auth games, so the training tools stay locked there; the Ninja
+	-- Civilization page has its own Enable cheats switch.
+	Core.KnownGames = {
+		places = { ["136461034864876"] = "Ninja Civilization" },
+		universes = { ["10779272649"] = "Ninja Civilization" },
+	}
+
+	-- Ninja Civilization switches (keys that start with "nc") get their own Enable
+	-- cheats switch and work without an authorized session. Core.NinjaKeys is
+	-- filled from Core.GAME_KEYS further down.
+	Core.NinjaKeys = {}
 
 	-- Layout of the fixed design canvas. The whole window is scaled with a UIScale
 	-- to fit the Roblox viewport.
@@ -879,6 +892,17 @@ V3.Core = (function()
 		ufEspOutlineColor = "F4F7FC",
 		ufEspThickness = 2,
 		ufEspMaxDistance = 800,
+		-- Ninja Civilization: quiet client cheats (own Enable cheats switch)
+		ncEnabled = false,
+		ncDashEnabled = true,
+		ncDashAuto = false,
+		ncDashInterval = 450,
+		ncStamina = true,
+		ncChakra = false,
+		ncChakraInterval = 200,
+		ncInteractEnabled = true,
+		ncInteractRange = 14,
+		ncInteractNoLos = false,
 	}
 
 	Core.GLOBAL_KEYS = {}
@@ -894,6 +918,9 @@ V3.Core = (function()
 	Core.isGameKey = {}
 	for _, key in ipairs(Core.GAME_KEYS) do
 		Core.isGameKey[key] = true
+		if string.sub(key, 1, 2) == "nc" then
+			Core.NinjaKeys[key] = true
+		end
 	end
 
 	Core.Ranges = {
@@ -955,6 +982,9 @@ V3.Core = (function()
 		ufPlayerOutlineWidth = { 1, 4, 1 },
 		ufEspThickness = { 1, 4, 1 },
 		ufEspMaxDistance = { 50, 1500, 10 },
+		ncDashInterval = { 150, 2000, 50 },
+		ncChakraInterval = { 100, 1000, 50 },
+		ncInteractRange = { 6, 60, 1 },
 	}
 
 	Core.ColorKeys = {
@@ -1063,7 +1093,7 @@ V3.Core = (function()
 			return tostring(value) .. (key == "aimLeadMs" and " ms" or "%")
 		elseif key == "aimMaxDistance" or key == "triggerRange" or key == "diagRange" or key == "moveWalkSpeed" then
 			return tostring(value) .. " st"
-		elseif key == "triggerDelay" or key == "triggerCooldown" or key == "triggerBurstPause" or key == "ufAimLeadMs" then
+		elseif key == "triggerDelay" or key == "triggerCooldown" or key == "triggerBurstPause" or key == "ufAimLeadMs" or key == "ncDashInterval" or key == "ncChakraInterval" then
 			return tostring(value) .. " ms"
 		elseif key == "triggerBurst" then
 			return tostring(value) .. (value == 1 and " shot" or " shots")
@@ -1088,7 +1118,7 @@ V3.Core = (function()
 			return tostring(value) .. " px"
 		elseif key == "ufQbTimingWindow" then
 			return tostring(value) .. " ms"
-		elseif key == "ufQbPracticeDistance" or key == "ufBallMaxDistance" or key == "ufPlayerMaxDistance" or key == "ufEspMaxDistance" or key == "ufMagRange" or key == "ufCatchRadius" or key == "ufTackleRange" then
+		elseif key == "ufQbPracticeDistance" or key == "ufBallMaxDistance" or key == "ufPlayerMaxDistance" or key == "ufEspMaxDistance" or key == "ufMagRange" or key == "ufCatchRadius" or key == "ufTackleRange" or key == "ncInteractRange" then
 			return tostring(value) .. " st"
 		elseif key == "ufMagPull" or key == "ufCarryBurstSpeed" or key == "ufTackleSpeed" or key == "ufSpeedValue" or key == "ufDivePower" then
 			return tostring(value) .. " st/s"
@@ -1100,6 +1130,23 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.5.0",
+			date = "2026-12-30",
+			name = "Ninja Civilization Update",
+			summary = "New Ninja Civilization page with quiet client cheats: infinite dashes, instant interact, infinite stamina and auto chakra.",
+			features = {
+				"New Ninja Civilization page under Games, with its own Enable cheats switch and a live readout.",
+				"Infinite dashes: holds local dash cooldown values at zero so your own dash key keeps working. Auto dash can re-send the last dash action the game used while you move.",
+				"Instant interact: ProximityPrompts use no hold time and reach a little further. Interact through walls is optional.",
+				"Infinite stamina: keeps local stamina or energy values at the top value seen. Auto chakra sends the game chakra action on a timer.",
+				"Ninja Civilization is listed in the Games library with its own profile, so these switches save for that game only.",
+				"Dash values, dash actions seen and prompt counts show live on the page.",
+			},
+			fixes = {
+				"Universe Football settings, pages and hitbox behaviour are unchanged.",
+			},
+		},
 		{
 			version = "3.4.0",
 			date = "2026-12-28",
@@ -1404,7 +1451,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 01_branding.luau (1621 lines)
+-- MODULE: 01_branding.luau (1633 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Branding and Interface Components
@@ -1616,7 +1663,19 @@ V3.Theme = (function()
 		end
 
 		kind = kind or "dot"
-		if kind == "overview" or kind == "grid" then
+		if kind == "ninja" or kind == "shuriken" then
+			-- Four-point shuriken: two crossed blades with a dark centre hole.
+			local bar = math.floor(s * 0.6 + 0.5)
+			local thick = math.max(2, math.floor(s * 0.2 + 0.5))
+			local off = math.floor((s - bar) / 2 + 0.5)
+			local mid = math.floor((s - thick) / 2 + 0.5)
+			box(off, mid, bar, thick, math.max(1, thick / 2), 45)
+			box(off, mid, bar, thick, math.max(1, thick / 2), -45)
+			local hole = math.max(3, math.floor(s * 0.2 + 0.5))
+			local holeOff = math.floor((s - hole) / 2 + 0.5)
+			box(holeOff, holeOff, hole, hole, math.floor(hole / 2), 0, P.MidnightDeep, 0, 3)
+			return root
+		elseif kind == "overview" or kind == "grid" then
 			local g = math.max(1, math.floor(s * 0.12 + 0.5))
 			local tile = math.floor((s - g) / 2 + 0.5)
 			box(0, 0, tile, tile, math.max(1, math.floor(s * 0.12)), 0)
@@ -3690,7 +3749,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 05_settings.luau (845 lines)
+-- MODULE: 05_settings.luau (848 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Settings and Game Profiles
@@ -3718,6 +3777,7 @@ V3.Settings = (function()
 
 	local SEED = {
 		{ id = "2338325648", name = "Universe Football", favorite = true },
+		{ id = "136461034864876", name = "Ninja Civilization", favorite = true },
 		{ id = "16732694052", name = "Fisch", favorite = true },
 		{ id = "2753915549", name = "Blox Fruits", favorite = false },
 		{ id = "920587237", name = "Adopt Me!", favorite = false },
@@ -4176,7 +4236,8 @@ V3.Settings = (function()
 			return false
 		end
 		-- Turning on a protected tool needs an allowed session (live game or training server).
-		if coerced == true and Core.BoolKeys[key] and V3.Auth and not V3.Auth.allowed() then
+		-- Ninja Civilization has its own Enable cheats switch (Core.NinjaKeys).
+		if coerced == true and Core.BoolKeys[key] and V3.Auth and not V3.Auth.allowed() and not (Core.NinjaKeys and Core.NinjaKeys[key] == true) then
 			if V3.Auth.requireNotice then
 				V3.Auth.requireNotice()
 			elseif V3.Notifications then
@@ -4503,7 +4564,8 @@ V3.Settings = (function()
 
 	-- Current game profile: create it when missing and move it to the front of recents.
 	local liveGames = Core.LiveGames or {}
-	local liveName = liveGames.places and liveGames.places[Settings.currentGameId] or nil
+	local knownGames = Core.KnownGames or {}
+	local liveName = (liveGames.places and liveGames.places[Settings.currentGameId]) or (knownGames.places and knownGames.places[Settings.currentGameId]) or nil
 	local current = findProfile(Settings.currentGameId)
 	if not current then
 		local name = liveName or ("Place " .. Settings.currentGameId)
@@ -8759,7 +8821,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 10_navigation.luau (628 lines)
+-- MODULE: 10_navigation.luau (631 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Navigation and Page Router
@@ -8797,6 +8859,9 @@ V3.Nav = (function()
 		},
 		{
 			id = "universe", label = "Universe Football", icon = "football", group = "main",
+		},
+		{
+			id = "ninja", label = "Ninja Civilization", icon = "ninja", group = "main",
 		},
 		{
 			id = "combat", label = "Combat & Training", icon = "combat", group = "features",
@@ -11089,7 +11154,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 13_game_art.luau (168 lines)
+-- MODULE: 13_game_art.luau (169 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Game Artwork
@@ -11119,6 +11184,7 @@ V3.GameArt = (function()
 		["Murder Mystery 2"] = { palette = 4, motif = 4, glyph = "M", icon = "combat", tagline = "MYSTERY" },
 		["DOORS"] = { palette = 5, motif = 1, glyph = "D", icon = "lock", tagline = "HOTEL" },
 		["Universe Football"] = { palette = 7, motif = 2, glyph = "U", icon = "football", tagline = "LIVE GAME HUB" },
+		["Ninja Civilization"] = { palette = 7, motif = 4, glyph = "N", icon = "ninja", tagline = "LOW-KEY CHEATS" },
 		["Roblox"] = { palette = 5, motif = 2, glyph = "R", icon = "gamepad", tagline = "PLATFORM" },
 	}
 
@@ -14633,6 +14699,1021 @@ end)()
 end
 
 -- ============================================================================
+-- MODULE: 15_ninja.luau (1009 lines)
+-- ============================================================================
+do
+-- XTRAA V3 / Ninja Civilization Runtime
+-- Quiet client-side cheats for Ninja Civilization (Fresh_Pemmican):
+--   * Infinite dashes: holds local dash cooldown values and attributes at zero.
+--   * Auto dash: re-sends the last dash action the game itself sent while you
+--     move. The action is learned by watching outgoing remote calls.
+--   * Infinite stamina: holds local stamina or energy values at the top value.
+--   * Auto chakra: repeats the game chakra action (ReplicatedStorage.SHC
+--     .Remotes.Act, "chakra", true) on a timer.
+--   * Instant interact: ProximityPrompts lose their hold time and reach a bit
+--     further on your client. Original prompt values come back when it is off.
+-- Every cheat follows the Ninja page Enable cheats switch (ncEnabled). This
+-- module does not use the training server session: it works on your own client
+-- in Ninja Civilization and in any place that has prompts or dash values.
+V3.Ninja = (function()
+	local Core = V3.Core
+	local Settings = V3.Settings
+	local Errors = V3.Errors
+	local Services = Core.Services
+	local Workspace = Services.Workspace
+	local localPlayer = Core.player
+
+	local Ninja = {}
+	local destroyedNinja = false
+	local startedNinja = false
+
+	local SCAN_EVERY = 0.6
+	local RS_SCAN_EVERY = 3
+	local PROMPT_SCAN_EVERY = 0.75
+	local GAME_CHECK_EVERY = 1
+
+	-- Name matching for dash cooldowns, dash charges, stamina and chakra values.
+	local DASH_WORDS = { "dash", "shunshin", "flashstep" }
+	local COOL_WORDS = { "cool", "cd", "timer", "delay", "countdown", "wait", "until", "next", "last", "spent", "used", "expire", "time" }
+	local COOL_SKIP = { "max", "total", "length", "duration", "speed", "power", "damage", "range", "cost", "distance", "regen", "rate" }
+	local CHARGE_WORDS = { "charge", "charges", "count", "left", "stock", "uses", "tokens", "remaining" }
+	local CHARGE_SKIP = { "max", "total", "limit", "cool", "cd", "timer", "delay", "countdown", "regen", "rate", "speed", "power", "cost", "timeout", "time" }
+	local VITAL_SKIP = { "max", "total", "limit", "regen", "rate", "cost", "drain", "cool", "cd", "timer", "delay", "speed", "power", "bonus", "mult", "gain", "per", "refill", "recover" }
+
+	local state = {
+		time = 0,
+		active = false,
+		applied = false,
+		watchRemotes = false,
+		inGame = false,
+		gameCheckedAt = -10,
+		-- Dash, stamina and chakra value tracking.
+		scanAt = -10,
+		rsAt = -10,
+		rsCandidates = {},
+		valueEntries = {},
+		attrEntries = {},
+		timerCount = 0,
+		chargeCount = 0,
+		staminaCount = 0,
+		chakraCount = 0,
+		-- Remote hook and dash replay.
+		hookTried = false,
+		hookOk = false,
+		dashRequest = nil,
+		dashLabel = nil,
+		dashAt = -10,
+		replaying = false,
+		actions = {},
+		actionSet = {},
+		autoMode = "off",
+		replays = 0,
+		lastReplayAt = -10,
+		-- Chakra action.
+		actRemote = nil,
+		actAt = -10,
+		lastChakra = -10,
+		chakraSent = 0,
+		-- Instant interact prompts.
+		prompts = {},
+		promptScanAt = -10,
+		promptCount = 0,
+		inRange = 0,
+	}
+
+	local function clamp(value, lo, hi)
+		if hi < lo then
+			return lo
+		end
+		return math.clamp(value, lo, hi)
+	end
+
+	local function normName(name)
+		return (string.gsub(string.lower(tostring(name or "")), "[^a-z0-9]", ""))
+	end
+
+	local function hasAny(text, words)
+		for _, word in ipairs(words) do
+			if string.find(text, word, 1, true) ~= nil then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- Returns "cooldown", "charge", "stamina", "chakra" or nil for a value name.
+	local function classifyName(name)
+		local n = normName(name)
+		if n == "" then
+			return nil
+		end
+		if hasAny(n, DASH_WORDS) then
+			if hasAny(n, COOL_WORDS) and not hasAny(n, COOL_SKIP) then
+				return "cooldown"
+			end
+			if hasAny(n, CHARGE_WORDS) and not hasAny(n, CHARGE_SKIP) then
+				return "charge"
+			end
+			return nil
+		end
+		if hasAny(n, { "stamina", "energy" }) and not hasAny(n, VITAL_SKIP) then
+			return "stamina"
+		end
+		if hasAny(n, { "chakra" }) and not hasAny(n, VITAL_SKIP) then
+			return "chakra"
+		end
+		return nil
+	end
+
+	local function kindWanted(kind, s)
+		if kind == "cooldown" or kind == "charge" then
+			return s.ncDashEnabled == true
+		elseif kind == "stamina" then
+			return s.ncStamina == true
+		elseif kind == "chakra" then
+			return s.ncChakra == true
+		end
+		return false
+	end
+
+	local function protect(stage, fn, ...)
+		if fn == nil then
+			return false
+		end
+		return Errors.guard("ninja:" .. tostring(stage), "Ninja Civilization", "A Ninja Civilization update step failed", "Other Ninja Civilization features keep running. Check Error Logs, then rejoin if it repeats.", stage, fn, ...)
+	end
+
+	local function shellOpen()
+		local ok, visible = pcall(function()
+			return V3.Shell ~= nil and type(V3.Shell.isVisible) == "function" and V3.Shell.isVisible() == true
+		end)
+		return ok and visible == true
+	end
+
+	-- Game detection ---------------------------------------------------------------
+	local function detectGame()
+		local ok, result = pcall(function()
+			local known = Core.KnownGames or {}
+			local placeId = tostring(game.PlaceId or "")
+			local gameId = tostring(game.GameId or "")
+			if (known.places and known.places[placeId] ~= nil) or (known.universes and known.universes[gameId] ~= nil) then
+				return true
+			end
+			local name = string.lower(tostring(game.Name or ""))
+			return string.find(name, "ninja civilization", 1, true) ~= nil
+		end)
+		return ok and result == true
+	end
+
+	function Ninja.isGame()
+		return detectGame()
+	end
+
+	local function updateGame(now)
+		if now - state.gameCheckedAt < GAME_CHECK_EVERY and state.gameCheckedAt >= 0 then
+			return
+		end
+		state.gameCheckedAt = now
+		state.inGame = detectGame()
+	end
+
+	-- Value tracking ---------------------------------------------------------------
+	-- Entries keep the first value seen (orig) and restore it when a switch goes
+	-- off. Charges, stamina and chakra keep the top value seen (peak) instead.
+	local function readEntry(entry)
+		local ok, value
+		if entry.isAttr then
+			ok, value = pcall(function()
+				return entry.inst:GetAttribute(entry.key)
+			end)
+		else
+			ok, value = pcall(function()
+				return entry.inst.Value
+			end)
+		end
+		if ok and type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
+			return value
+		end
+		return nil
+	end
+
+	local function writeEntry(entry, value)
+		if entry.isInt and not entry.isAttr then
+			value = math.floor(value + 0.5)
+		end
+		if entry.isAttr then
+			return pcall(function()
+				entry.inst:SetAttribute(entry.key, value)
+			end)
+		end
+		return pcall(function()
+			entry.inst.Value = value
+		end)
+	end
+
+	local function restoreEntry(entry)
+		local cur = readEntry(entry)
+		if cur == nil or cur == entry.orig then
+			return
+		end
+		writeEntry(entry, entry.orig)
+	end
+
+	local function newValueEntry(inst, kind)
+		local ok, value = pcall(function()
+			return inst.Value
+		end)
+		if not ok or type(value) ~= "number" or value ~= value then
+			return nil
+		end
+		return {
+			kind = kind,
+			isAttr = false,
+			isInt = inst.ClassName == "IntValue",
+			inst = inst,
+			key = "Value",
+			orig = value,
+			peak = value,
+		}
+	end
+
+	local function scanValues(now, s)
+		local seen = {}
+		local function consider(inst)
+			if seen[inst] then
+				return
+			end
+			local cls = inst.ClassName
+			if cls ~= "NumberValue" and cls ~= "IntValue" then
+				return
+			end
+			local kind = classifyName(inst.Name)
+			if kind == nil or not kindWanted(kind, s) then
+				return
+			end
+			seen[inst] = true
+			if state.valueEntries[inst] == nil then
+				local entry = newValueEntry(inst, kind)
+				if entry ~= nil then
+					state.valueEntries[inst] = entry
+				end
+			end
+		end
+		local player = localPlayer
+		if player ~= nil then
+			local okP, pdesc = pcall(function()
+				return player:GetDescendants()
+			end)
+			if okP and type(pdesc) == "table" then
+				for _, inst in ipairs(pdesc) do
+					consider(inst)
+				end
+			end
+			local char = player.Character
+			if char ~= nil then
+				local okC, cdesc = pcall(function()
+					return char:GetDescendants()
+				end)
+				if okC and type(cdesc) == "table" then
+					for _, inst in ipairs(cdesc) do
+						consider(inst)
+					end
+				end
+			end
+		end
+		local rs = Services.ReplicatedStorage
+		if rs ~= nil then
+			if now - state.rsAt >= RS_SCAN_EVERY then
+				state.rsAt = now
+				local list = {}
+				local okRs, rdesc = pcall(function()
+					return rs:GetDescendants()
+				end)
+				if okRs and type(rdesc) == "table" then
+					for _, inst in ipairs(rdesc) do
+						local cls = inst.ClassName
+						if (cls == "NumberValue" or cls == "IntValue") and classifyName(inst.Name) ~= nil then
+							table.insert(list, inst)
+						end
+					end
+				end
+				state.rsCandidates = list
+			end
+			for _, inst in ipairs(state.rsCandidates) do
+				if inst.Parent ~= nil then
+					consider(inst)
+				end
+			end
+		end
+		for inst, entry in pairs(state.valueEntries) do
+			if not seen[inst] then
+				restoreEntry(entry)
+				state.valueEntries[inst] = nil
+			end
+		end
+	end
+
+	local function scanAttrs(s)
+		local seen = {}
+		local function considerAttrs(inst)
+			local ok, attrs = pcall(function()
+				return inst:GetAttributes()
+			end)
+			if not ok or type(attrs) ~= "table" then
+				return
+			end
+			for name, value in pairs(attrs) do
+				if type(value) == "number" and value == value then
+					local kind = classifyName(name)
+					if kind ~= nil and kindWanted(kind, s) then
+						local map = state.attrEntries[inst]
+						if map == nil then
+							map = {}
+							state.attrEntries[inst] = map
+						end
+						if map[name] == nil then
+							map[name] = { kind = kind, isAttr = true, isInt = false, inst = inst, key = name, orig = value, peak = value }
+						end
+						local marks = seen[inst]
+						if marks == nil then
+							marks = {}
+							seen[inst] = marks
+						end
+						marks[name] = true
+					end
+				end
+			end
+		end
+		local player = localPlayer
+		if player ~= nil then
+			considerAttrs(player)
+			local char = player.Character
+			if char ~= nil then
+				considerAttrs(char)
+				local okC, cdesc = pcall(function()
+					return char:GetDescendants()
+				end)
+				if okC and type(cdesc) == "table" then
+					for _, inst in ipairs(cdesc) do
+						considerAttrs(inst)
+					end
+				end
+			end
+		end
+		for inst, map in pairs(state.attrEntries) do
+			local marks = seen[inst]
+			for name, entry in pairs(map) do
+				if marks == nil or marks[name] == nil then
+					restoreEntry(entry)
+					map[name] = nil
+				end
+			end
+			if next(map) == nil then
+				state.attrEntries[inst] = nil
+			end
+		end
+	end
+
+	local function scanAll(now, s)
+		if s.ncDashEnabled ~= true and s.ncStamina ~= true and s.ncChakra ~= true then
+			return
+		end
+		if now - state.scanAt < SCAN_EVERY then
+			return
+		end
+		state.scanAt = now
+		scanValues(now, s)
+		scanAttrs(s)
+	end
+
+	local function applyEntry(entry, s)
+		if not kindWanted(entry.kind, s) then
+			return false
+		end
+		local cur = readEntry(entry)
+		if cur == nil then
+			return false
+		end
+		if entry.kind == "cooldown" then
+			if cur ~= 0 then
+				writeEntry(entry, 0)
+			end
+			return true
+		end
+		-- Charges, stamina and chakra stay at the top value seen.
+		if cur > entry.peak then
+			entry.peak = cur
+		elseif cur < entry.peak then
+			writeEntry(entry, entry.peak)
+		end
+		return true
+	end
+
+	local function applyValues(s)
+		local timers, charges, stamina, chakra = 0, 0, 0, 0
+		local function count(kind)
+			if kind == "cooldown" then
+				timers += 1
+			elseif kind == "charge" then
+				charges += 1
+			elseif kind == "stamina" then
+				stamina += 1
+			elseif kind == "chakra" then
+				chakra += 1
+			end
+		end
+		for inst, entry in pairs(state.valueEntries) do
+			if not kindWanted(entry.kind, s) then
+				restoreEntry(entry)
+				state.valueEntries[inst] = nil
+			elseif applyEntry(entry, s) then
+				count(entry.kind)
+			else
+				state.valueEntries[inst] = nil
+			end
+		end
+		for inst, map in pairs(state.attrEntries) do
+			for name, entry in pairs(map) do
+				if not kindWanted(entry.kind, s) then
+					restoreEntry(entry)
+					map[name] = nil
+				elseif applyEntry(entry, s) then
+					count(entry.kind)
+				elseif entry.inst.Parent ~= nil then
+					restoreEntry(entry)
+					map[name] = nil
+				else
+					map[name] = nil
+				end
+			end
+			if next(map) == nil then
+				state.attrEntries[inst] = nil
+			end
+		end
+		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = timers, charges, stamina, chakra
+	end
+
+	local function restoreAllValues()
+		for inst, entry in pairs(state.valueEntries) do
+			restoreEntry(entry)
+			state.valueEntries[inst] = nil
+		end
+		for inst, map in pairs(state.attrEntries) do
+			for name, entry in pairs(map) do
+				restoreEntry(entry)
+				map[name] = nil
+			end
+			state.attrEntries[inst] = nil
+		end
+		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = 0, 0, 0, 0
+	end
+
+	-- Remote watching and dash replay ------------------------------------------------
+	local function rememberAction(text)
+		text = tostring(text or "")
+		if #text == 0 then
+			return
+		end
+		if #text > 24 then
+			text = string.sub(text, 1, 24)
+		end
+		if state.actionSet[text] then
+			return
+		end
+		state.actionSet[text] = true
+		table.insert(state.actions, text)
+		while #state.actions > 6 do
+			local first = table.remove(state.actions, 1)
+			state.actionSet[first] = nil
+		end
+	end
+
+	local CHAT_REMOTE_WORDS = { "chat", "message", "say", "report", "feedback" }
+
+	-- True for action names like "dash", "Dash", "dash_step" or "shunshin". A
+	-- sentence that only mentions dashing ("I need to dash fast") is not an action.
+	local function isDashAction(text)
+		local low = string.lower(tostring(text or ""))
+		if low == "dash" or low == "shunshin" or low == "flashstep" then
+			return true
+		end
+		for _, word in ipairs({ "dash", "shunshin", "flashstep" }) do
+			local size = #word
+			if string.sub(low, 1, size) == word then
+				local ch = string.sub(low, size + 1, size + 1)
+				if ch == "" or ch == "_" or ch == "-" or ch == "/" or ch == "." or ch == " " then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function observeCall(remote, method, ...)
+		if Settings.state.ncEnabled ~= true then
+			return
+		end
+		local okRemote, isRemote = pcall(function()
+			return typeof(remote) == "Instance" and (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction"))
+		end)
+		if not okRemote or not isRemote then
+			return
+		end
+		local remoteName = string.lower(tostring(remote.Name or ""))
+		-- Chat, reports and feedback are never dash actions.
+		if hasAny(remoteName, CHAT_REMOTE_WORDS) then
+			return
+		end
+		local argCount = select("#", ...)
+		local args = { ... }
+		local isDash = string.find(remoteName, "dash", 1, true) ~= nil or string.find(remoteName, "shunshin", 1, true) ~= nil
+		local firstText, dashText = nil, nil
+		for index = 1, argCount do
+			local value = args[index]
+			if type(value) == "string" then
+				if firstText == nil then
+					firstText = value
+				end
+				if isDashAction(value) then
+					isDash = true
+					if dashText == nil then
+						dashText = value
+					end
+				end
+			end
+		end
+		if firstText ~= nil then
+			rememberAction(firstText)
+		end
+		if isDash and Settings.state.ncDashEnabled == true then
+			state.dashRequest = { remote = remote, method = method, count = argCount, args = args }
+			state.dashLabel = dashText ~= nil and tostring(dashText) or tostring(remote.Name)
+			state.dashAt = state.time
+		end
+	end
+
+	-- Uses executor hooks when they exist (Xeno has them). Without them the page
+	-- still locks dash values and prompts; only Auto dash needs the hook.
+	local function installHook()
+		if state.hookTried then
+			return state.hookOk
+		end
+		state.hookTried = true
+		local hookmm = hookmetamethod
+		local getmethod = getnamecallmethod
+		local makeClosure = newcclosure
+		if type(hookmm) ~= "function" or type(getmethod) ~= "function" or type(makeClosure) ~= "function" then
+			state.hookOk = false
+			return false
+		end
+		local ok = pcall(function()
+			local original
+			local function hooked(self, ...)
+				if state.watchRemotes and not state.replaying then
+					local okMethod, method = pcall(getmethod)
+					if okMethod and (method == "FireServer" or method == "InvokeServer") then
+						pcall(observeCall, self, method, ...)
+					end
+				end
+				return original(self, ...)
+			end
+			original = hookmm(game, "__namecall", makeClosure(hooked))
+			state.hookOk = type(original) == "function"
+		end)
+		if not ok then
+			state.hookOk = false
+		end
+		return state.hookOk
+	end
+
+	local function playerMoving()
+		local char = localPlayer and localPlayer.Character
+		if char == nil then
+			return false
+		end
+		local okHum, hum = pcall(function()
+			return char:FindFirstChildOfClass("Humanoid")
+		end)
+		if okHum and hum ~= nil then
+			local health = tonumber(hum.Health)
+			if health ~= nil and health <= 0 then
+				return false
+			end
+			local okMd, md = pcall(function()
+				return hum.MoveDirection
+			end)
+			if okMd and md ~= nil then
+				local mx, mz = tonumber(md.X) or 0, tonumber(md.Z) or 0
+				if math.abs(mx) + math.abs(mz) > 0.1 then
+					return true
+				end
+			end
+		end
+		local okRoot, root = pcall(function()
+			return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+		end)
+		if okRoot and root ~= nil then
+			local okVel, vel = pcall(function()
+				return root.AssemblyLinearVelocity
+			end)
+			if not okVel or vel == nil then
+				okVel, vel = pcall(function()
+					return root.Velocity
+				end)
+			end
+			if okVel and vel ~= nil then
+				local vx, vz = tonumber(vel.X) or 0, tonumber(vel.Z) or 0
+				if vx * vx + vz * vz > 9 then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function updateAutoDash(now, s)
+		if s.ncDashEnabled ~= true or s.ncDashAuto ~= true then
+			state.autoMode = "off"
+			return
+		end
+		if not state.hookOk then
+			state.autoMode = "nohook"
+			return
+		end
+		local request = state.dashRequest
+		if request == nil then
+			state.autoMode = "learn"
+			return
+		end
+		if request.remote == nil or request.remote.Parent == nil then
+			-- The remote is gone (new round or new place). Learn the dash again.
+			state.dashRequest = nil
+			state.dashLabel = nil
+			state.autoMode = "learn"
+			return
+		end
+		if shellOpen() then
+			state.autoMode = "paused"
+			return
+		end
+		local interval = clamp(tonumber(s.ncDashInterval) or 450, 150, 2000) / 1000
+		if now - state.lastReplayAt < interval then
+			return
+		end
+		if not playerMoving() then
+			state.autoMode = "idle"
+			return
+		end
+		state.lastReplayAt = now
+		state.replays += 1
+		state.autoMode = "auto"
+		state.replaying = true
+		local args, count, remote, method = request.args, request.count, request.remote, request.method
+		local function send()
+			local ok = pcall(function()
+				remote[method](remote, table.unpack(args, 1, count))
+			end)
+			state.replaying = false
+			if not ok then
+				-- Do not retry a failing action forever. Wait for a new dash press.
+				state.dashRequest = nil
+				state.dashLabel = nil
+				state.autoMode = "failed"
+			end
+		end
+		if type(task) == "table" and type(task.spawn) == "function" then
+			task.spawn(send)
+		else
+			send()
+		end
+	end
+
+	-- Auto chakra --------------------------------------------------------------------
+	local function findAct(now)
+		local cached = state.actRemote
+		if cached ~= nil and cached.Parent ~= nil then
+			return cached
+		end
+		state.actRemote = nil
+		if now - state.actAt < RS_SCAN_EVERY then
+			return nil
+		end
+		state.actAt = now
+		local rs = Services.ReplicatedStorage
+		if rs == nil then
+			return nil
+		end
+		local found = nil
+		pcall(function()
+			local shc = rs:FindFirstChild("SHC")
+			local remotes = shc ~= nil and shc:FindFirstChild("Remotes") or nil
+			local act = remotes ~= nil and remotes:FindFirstChild("Act") or nil
+			if act ~= nil then
+				found = act
+			end
+		end)
+		if found == nil then
+			pcall(function()
+				for _, inst in ipairs(rs:GetDescendants()) do
+					if inst.Name == "Act" and (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction")) then
+						found = inst
+						break
+					end
+				end
+			end)
+		end
+		state.actRemote = found
+		return found
+	end
+
+	local function updateChakra(now, s)
+		if s.ncChakra ~= true then
+			return
+		end
+		local interval = clamp(tonumber(s.ncChakraInterval) or 200, 100, 1000) / 1000
+		if now - state.lastChakra < interval then
+			return
+		end
+		if shellOpen() then
+			return
+		end
+		local act = findAct(now)
+		if act == nil then
+			return
+		end
+		state.lastChakra = now
+		local ok = pcall(function()
+			act:FireServer("chakra", true)
+		end)
+		if ok then
+			state.chakraSent += 1
+		end
+	end
+
+	-- Instant interact ---------------------------------------------------------------
+	local function vectorPosition(value)
+		if value == nil then
+			return nil
+		end
+		local ok, x, y, z = pcall(function()
+			return tonumber(value.X), tonumber(value.Y), tonumber(value.Z)
+		end)
+		if not ok or x == nil or y == nil or z == nil then
+			return nil
+		end
+		return x, y, z
+	end
+
+	local function localRootPosition()
+		local char = localPlayer and localPlayer.Character
+		if char == nil then
+			return nil
+		end
+		local okRoot, root = pcall(function()
+			return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+		end)
+		if not okRoot or root == nil then
+			return nil
+		end
+		local okPos, pos = pcall(function()
+			return root.Position
+		end)
+		if not okPos then
+			return nil
+		end
+		return vectorPosition(pos)
+	end
+
+	local function applyPrompt(prompt, range, noLos, rx, ry, rz)
+		local rec = state.prompts[prompt]
+		if rec == nil then
+			local hold = prompt.HoldDuration
+			local maxDist = prompt.MaxActivationDistance
+			local los = prompt.RequiresLineOfSight
+			rec = {
+				hold = type(hold) == "number" and hold or nil,
+				range = type(maxDist) == "number" and maxDist or nil,
+				los = nil,
+				near = false,
+			}
+			if type(los) == "boolean" then
+				rec.los = los
+			end
+			state.prompts[prompt] = rec
+		end
+		if prompt.HoldDuration ~= 0 then
+			prompt.HoldDuration = 0
+		end
+		local base = rec.range or 10
+		local target = range > base and range or base
+		if prompt.MaxActivationDistance ~= target then
+			prompt.MaxActivationDistance = target
+		end
+		-- Through-walls turns line of sight off; otherwise the original value stays.
+		local wantedLos = rec.los
+		if noLos then
+			wantedLos = false
+		end
+		if wantedLos ~= nil and prompt.RequiresLineOfSight ~= wantedLos then
+			prompt.RequiresLineOfSight = wantedLos
+		end
+		rec.near = false
+		if rx ~= nil and prompt.Enabled ~= false then
+			local parent = prompt.Parent
+			local px, py, pz = nil, nil, nil
+			if parent ~= nil then
+				local okPos, pos = pcall(function()
+					return parent.Position
+				end)
+				if okPos then
+					px, py, pz = vectorPosition(pos)
+				end
+			end
+			if px ~= nil then
+				local dx, dy, dz = px - rx, py - ry, pz - rz
+				rec.near = (dx * dx + dy * dy + dz * dz) <= target * target
+			end
+		end
+	end
+
+	local function restorePrompt(prompt)
+		local rec = state.prompts[prompt]
+		if rec == nil then
+			return
+		end
+		state.prompts[prompt] = nil
+		pcall(function()
+			if rec.hold ~= nil and prompt.HoldDuration ~= rec.hold then
+				prompt.HoldDuration = rec.hold
+			end
+			if rec.range ~= nil and prompt.MaxActivationDistance ~= rec.range then
+				prompt.MaxActivationDistance = rec.range
+			end
+			if rec.los ~= nil and prompt.RequiresLineOfSight ~= rec.los then
+				prompt.RequiresLineOfSight = rec.los
+			end
+		end)
+	end
+
+	local function restoreAllPrompts()
+		for prompt in pairs(state.prompts) do
+			restorePrompt(prompt)
+		end
+		state.prompts = {}
+		state.promptCount = 0
+		state.inRange = 0
+	end
+
+	local function updatePrompts(now, s)
+		if s.ncInteractEnabled ~= true then
+			if next(state.prompts) ~= nil then
+				restoreAllPrompts()
+			end
+			return
+		end
+		if now - state.promptScanAt < PROMPT_SCAN_EVERY then
+			return
+		end
+		state.promptScanAt = now
+		local range = clamp(tonumber(s.ncInteractRange) or 14, 6, 60)
+		local noLos = s.ncInteractNoLos == true
+		local rx, ry, rz = localRootPosition()
+		local seen = {}
+		local count, near = 0, 0
+		local okDesc, desc = pcall(function()
+			return Workspace:GetDescendants()
+		end)
+		if okDesc and type(desc) == "table" then
+			for _, inst in ipairs(desc) do
+				local isPrompt = false
+				pcall(function()
+					isPrompt = inst:IsA("ProximityPrompt")
+				end)
+				if isPrompt then
+					local okApply = pcall(applyPrompt, inst, range, noLos, rx, ry, rz)
+					if okApply then
+						seen[inst] = true
+						count += 1
+						local rec = state.prompts[inst]
+						if rec ~= nil and rec.near then
+							near += 1
+						end
+					end
+				end
+			end
+		end
+		for prompt in pairs(state.prompts) do
+			if not seen[prompt] then
+				restorePrompt(prompt)
+			end
+		end
+		state.promptCount = count
+		state.inRange = near
+	end
+
+	-- Lifecycle ----------------------------------------------------------------------
+	local function shutdown()
+		restoreAllValues()
+		restoreAllPrompts()
+		state.dashRequest = nil
+		state.dashLabel = nil
+		state.dashAt = -10
+		state.actions = {}
+		state.actionSet = {}
+		state.actRemote = nil
+		state.actAt = -10
+		state.lastChakra = -10
+		state.autoMode = "off"
+		state.replaying = false
+		state.scanAt = -10
+		state.rsAt = -10
+		state.rsCandidates = {}
+		state.promptScanAt = -10
+		state.watchRemotes = false
+		state.active = false
+	end
+
+	function Ninja.getState()
+		return {
+			enabled = Settings.state.ncEnabled == true and state.active == true,
+			inGame = state.inGame == true,
+			dashTimers = state.timerCount,
+			dashCharges = state.chargeCount,
+			stamina = state.staminaCount,
+			chakra = state.chakraCount,
+			dashLabel = state.dashLabel,
+			dashSeen = state.dashRequest ~= nil,
+			autoMode = state.autoMode,
+			replays = state.replays,
+			hookOk = state.hookOk,
+			hookTried = state.hookTried,
+			chakraSent = state.chakraSent,
+			actFound = state.actRemote ~= nil,
+			prompts = state.promptCount,
+			inRange = state.inRange,
+			actions = state.actions,
+		}
+	end
+
+	function Ninja.resetAll()
+		for _, key in ipairs(Core.GAME_KEYS or {}) do
+			if string.sub(key, 1, 2) == "nc" and Core.GAME_DEFAULTS[key] ~= nil then
+				Settings.set(key, Core.GAME_DEFAULTS[key], { source = "user", sound = false })
+			end
+		end
+		return true
+	end
+
+	function Ninja.start()
+		if startedNinja or destroyedNinja then
+			return
+		end
+		startedNinja = true
+		updateGame(0)
+	end
+
+	function Ninja.step(dt)
+		if destroyedNinja or Core.destroyed then
+			return
+		end
+		local safeDt = clamp(tonumber(dt) or (1 / 60), 0, 0.25)
+		state.time += safeDt
+		updateGame(state.time)
+		local s = Settings.state
+		if s.ncEnabled ~= true then
+			if state.active or state.applied then
+				protect("shutdown", shutdown)
+			end
+			state.active = false
+			state.applied = false
+			state.watchRemotes = false
+			return
+		end
+		state.active = true
+		state.applied = true
+		state.watchRemotes = s.ncDashEnabled == true
+		protect("hook", installHook)
+		protect("scan", scanAll, state.time, s)
+		protect("values", applyValues, s)
+		protect("dash", updateAutoDash, state.time, s)
+		protect("chakra", updateChakra, state.time, s)
+		protect("prompts", updatePrompts, state.time, s)
+	end
+
+	function Ninja.destroy()
+		if destroyedNinja then
+			return
+		end
+		protect("destroy", shutdown)
+		destroyedNinja = true
+		startedNinja = false
+	end
+
+	return Ninja
+end)()
+end
+
+-- ============================================================================
 -- MODULE: 20_page_overview.luau (595 lines)
 -- ============================================================================
 do
@@ -15234,7 +16315,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 21_page_games.luau (653 lines)
+-- MODULE: 21_page_games.luau (670 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Games Hub
@@ -15269,9 +16350,22 @@ do
 		return count
 	end
 
-	-- Featured Universe Football entry at the top of the Games library.
-	local function addUniverseEntry(scroll, y)
-		local entry = Theme.panel(scroll, "UniverseFootballCard", 0, y, 566, 74, {
+	-- Featured game entries at the top of the Games library.
+	local FEATURED = {
+		{
+			id = "universe", card = "UniverseFootballCard", button = "OpenUniverseFootball", badge = "UfBadge", iconName = "Icon_football",
+			icon = "football", title = "Universe Football", match = "universe football",
+			sub = "Live game dashboard  \u{2022}  9 tabs  \u{2022}  Purple edition",
+		},
+		{
+			id = "ninja", card = "NinjaCivilizationCard", button = "OpenNinjaCivilization", badge = "NcBadge", iconName = "Icon_ncEntry",
+			icon = "ninja", title = "Ninja Civilization", match = "ninja civilization",
+			sub = "Quiet client cheats  \u{2022}  Dashes, instant interact & more",
+		},
+	}
+
+	local function addFeaturedEntry(scroll, y, def)
+		local entry = Theme.panel(scroll, def.card, 0, y, 566, 74, {
 			radius = 12,
 			top = Color3.fromRGB(38, 22, 78),
 			bottom = Color3.fromRGB(12, 9, 24),
@@ -15279,19 +16373,19 @@ do
 			strokeTransparency = 0.25,
 			strokeThickness = 1.2,
 		})
-		local badge = Theme.frame(entry, "UfBadge", 12, 17, 40, 40, P.MidnightDeep, 10, 0, 3)
+		local badge = Theme.frame(entry, def.badge, 12, 17, 40, 40, P.MidnightDeep, 10, 0, 3)
 		Theme.stroke(badge, P.CobaltBright, 0.3, 1.2)
-		Theme.icon(badge, "football", 9, 9, 22, P.CobaltSoft, "Icon_football")
-		Theme.label(entry, "Title", "Universe Football", 62, 11, 300, 20, 13, P.SoftWhite, true, Theme.LEFT, 4)
-		local sub = Theme.label(entry, "Sub", "Live game dashboard  \u{2022}  9 tabs  \u{2022}  Purple edition", 62, 32, 360, 16, 8, P.Subtext, false, Theme.LEFT, 4)
+		Theme.icon(badge, def.icon, 9, 9, 22, P.CobaltSoft, def.iconName)
+		Theme.label(entry, "Title", def.title, 62, 11, 300, 20, 13, P.SoftWhite, true, Theme.LEFT, 4)
+		local sub = Theme.label(entry, "Sub", def.sub, 62, 32, 360, 16, 8, P.Subtext, false, Theme.LEFT, 4)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		local pill, pillText = Theme.pill(entry, "OpenPill", 452, 22, 100, 28, "OPEN  \u{2192}", P.SoftWhite, {
-			background = P.Cobalt, backgroundTransparency = 0, strokeColor = P.CobaltSoft, strokeTransparency = 0.2, textSize = 8,
+			background = P.Cobalt, backgroundTransparency = 0, strokeTransparency = 0.2, textSize = 8,
 		})
 		pill.ZIndex = 6
 		pillText.ZIndex = 7
 		local hit = new("TextButton", entry, {
-			Name = "OpenUniverseFootball", Text = "", AutoButtonColor = false, Selectable = false, Active = true,
+			Name = def.button, Text = "", AutoButtonColor = false, Selectable = false, Active = true,
 			BorderSizePixel = 0, BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 0), Size = UDim2.fromOffset(566, 74), ZIndex = 10,
 		})
 		hit.Activated:Connect(function()
@@ -15301,7 +16395,7 @@ do
 			if V3.Sound then
 				V3.Sound.play("click")
 			end
-			Nav.select("universe")
+			Nav.select(def.id)
 		end)
 		local stroke = entry:FindFirstChildOfClass("UIStroke")
 		entry.MouseEnter:Connect(function()
@@ -15408,9 +16502,13 @@ do
 					#Settings.library, favorites, recents, Settings.currentGameLabel())
 
 				local listTop = 0
-				if filterState.mode == "all" and (query == "" or string.find("universe football", query, 1, true) ~= nil) then
-					addUniverseEntry(scroll, 0)
-					listTop = 84
+				if filterState.mode == "all" then
+					for _, def in ipairs(FEATURED) do
+						if query == "" or string.find(def.match, query, 1, true) ~= nil then
+							addFeaturedEntry(scroll, listTop, def)
+							listTop += 84
+						end
+					end
 				end
 				if #list == 0 then
 					local title = filterState.mode == "favorites" and "No favorite games yet" or (filterState.mode == "recents" and "No recent games yet" or "No games match that search")
@@ -21399,7 +22497,7 @@ do
 				label.ZIndex = 7
 				pillX += def.width + 10
 			end
-			Theme.wrapLabel(hero, "AboutSummary", "A premium modular Roblox interface with a cinematic loading sequence, independent game profiles, live helpers for NFL Universe Football, an NPC-only training studio and a full visual customization suite.", 220, 198, 500, 40, 9, P.Subtext, false, Theme.LEFT)
+			Theme.wrapLabel(hero, "AboutSummary", "A premium modular Roblox interface with a cinematic loading sequence, independent game profiles, live helpers for NFL Universe Football, quiet client cheats for Ninja Civilization, an NPC-only training studio and a full visual customization suite.", 220, 198, 500, 40, 9, P.Subtext, false, Theme.LEFT)
 			Theme.label(hero, "HeroRightTop", "MIDNIGHT ELITE  //  V3", 744, 26, 236, 18, 8.5, P.Muted, true, Theme.RIGHT)
 			Theme.label(hero, "HeroRightFoot", "MORE THAN A CLIENT  //", 744, 210, 236, 18, 9, P.CobaltSoft, true, Theme.RIGHT)
 			Theme.frame(hero, "HeroRightLine", 840, 46, 140, 1, P.Line, 0, 0.4, 4)
@@ -22967,7 +24065,368 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 40_boot.luau (251 lines)
+-- MODULE: 35_page_ninja.luau (355 lines)
+-- ============================================================================
+do
+-- XTRAA V3 / Page: Ninja Civilization
+-- Quiet client cheats for Ninja Civilization under Games. One screen with three
+-- columns: Dashes, Instant Interact and a Live Readout. The page has its own
+-- Enable cheats switch (ncEnabled), so it needs no training server or live
+-- session. Every switch saves to the current game profile.
+(function()
+	local Core = V3.Core
+	local Theme = V3.Theme
+	local Ui = V3.Ui
+	local Settings = V3.Settings
+	local Runtime = V3.Runtime
+	local Ninja = V3.Ninja
+	local P = Core.P
+
+	local W, H = Ui.W, Ui.H
+	local refreshLive
+
+	local AUTO_MODE_TEXT = {
+		auto = { "Dashing", P.Green },
+		paused = { "Paused  |  window open", P.Amber },
+		idle = { "Ready  |  move to dash", P.CobaltSoft },
+		learn = { "Needs one dash first", P.Amber },
+		nohook = { "Needs remote hooks", P.Amber },
+		failed = { "Send failed", P.Amber },
+		off = { "Off", P.Muted },
+	}
+
+	local function card(parent, name, x, y, width, height, title, iconKind)
+		return Theme.card(parent, name, x, y, width, height, title, nil, {
+			radius = 14,
+			top = Color3.fromRGB(26, 19, 48),
+			bottom = Color3.fromRGB(10, 8, 19),
+			strokeColor = P.Line,
+			strokeTransparency = 0.15,
+			strokeThickness = 1,
+			icon = iconKind or "dot",
+			iconColor = P.CobaltSoft,
+			titleSize = 12,
+			badgeSize = 24,
+		})
+	end
+
+	local function infoRow(parent, name, x, y, width, label, initial)
+		local row = Ui.rowShell(parent, name, x, y, width, 26, { radius = 7, transparency = 0.6, strokeTransparency = 0.7 })
+		Theme.label(row, "Label", string.upper(label), 10, 0, 104, 26, 7, P.Muted, true)
+		local value = Theme.label(row, "Value", initial or "--", 110, 0, width - 120, 26, 9, P.Text, true, Theme.RIGHT)
+		value.TextTruncate = Enum.TextTruncate.AtEnd
+		return row, value
+	end
+
+	local function setText(label, text)
+		if label ~= nil and label.Text ~= text then
+			label.Text = text
+		end
+	end
+
+	local function setColor(label, color)
+		if label ~= nil and label.TextColor3 ~= color then
+			label.TextColor3 = color
+		end
+	end
+
+	local function buildBanner(page, refs)
+		local banner = Theme.panel(page, "NC_Banner", 0, 0, W, 110, {
+			radius = 16,
+			top = Color3.fromRGB(38, 22, 78),
+			bottom = Color3.fromRGB(11, 8, 22),
+			strokeColor = P.CobaltBright,
+			strokeTransparency = 0.25,
+			strokeThickness = 1.2,
+			clip = true,
+		})
+		banner.ClipsDescendants = true
+		Theme.frame(banner, "BannerGlow", -70, -130, 340, 340, P.Cobalt, 170, 0.86, 1)
+		Theme.frame(banner, "BannerStripeA", 640, -80, 46, 300, P.Cobalt, 0, 0.9, 2).Rotation = -28
+		Theme.frame(banner, "BannerStripeB", 706, -90, 10, 300, P.CobaltBright, 0, 0.82, 2).Rotation = -28
+		Theme.frame(banner, "BannerStripeC", 860, -80, 70, 300, P.Cobalt, 0, 0.93, 2).Rotation = -28
+
+		local badge = Theme.frame(banner, "BannerBadge", 18, 28, 56, 54, P.MidnightDeep, 14, 0.15, 4)
+		Theme.stroke(badge, P.CobaltBright, 0.2, 1.4)
+		Theme.icon(badge, "ninja", 11, 10, 34, P.CobaltSoft, "Icon_bannerNinja")
+
+		Theme.label(banner, "BannerTitle", "Ninja Civilization", 88, 12, 560, 38, 26, P.SoftWhite, true, Theme.LEFT, 6)
+		local sub = Theme.label(banner, "BannerSub", "Ninja Civilization [SAGE MODE] (Fresh_Pemmican)  \u{2022}  quiet client cheats", 90, 48, 540, 18, 10, P.Subtext, false, Theme.LEFT, 6)
+		sub.TextTruncate = Enum.TextTruncate.AtEnd
+		local pillElite, pillEliteText = Theme.pill(banner, "BannerElite", 90, 76, 122, 20, "MIDNIGHT ELITE", P.CobaltSoft, {
+			background = P.Tile, backgroundTransparency = 0.25, strokeTransparency = 0.35, textSize = 7,
+		})
+		pillElite.ZIndex = 7
+		pillEliteText.ZIndex = 8
+		local pillMode, pillModeText = Theme.pill(banner, "BannerMode", 220, 76, 136, 20, "LOW-KEY CHEATS", P.Silver, {
+			background = P.Tile, backgroundTransparency = 0.3, strokeTransparency = 0.45, textSize = 7,
+		})
+		pillMode.ZIndex = 7
+		pillModeText.ZIndex = 8
+
+		Ui.figure(banner, 772, 0, 140, { transparency = 0.06, color = Color3.fromRGB(222, 214, 238), accent = P.CobaltBright, zindex = 5, name = "BannerPlayer" })
+		local ncBadge = Theme.panel(banner, "BannerNcBadge", 906, 18, 72, 50, {
+			radius = 12,
+			top = P.Cobalt,
+			bottom = Color3.fromRGB(46, 18, 100),
+			strokeColor = P.CobaltSoft,
+			strokeTransparency = 0.15,
+			strokeThickness = 1.5,
+			zindex = 8,
+		})
+		Theme.icon(ncBadge, "ninja", 21, 10, 30, P.SoftWhite, "Icon_ncBadge")
+
+		local gamePill, gamePillText = Theme.pill(banner, "BannerGamePill", 852, 78, 134, 20, "ANY PLACE", P.CobaltSoft, {
+			background = P.MidnightDeep, backgroundTransparency = 0.2, strokeTransparency = 0.35, textSize = 7,
+		})
+		gamePill.ZIndex = 9
+		gamePillText.ZIndex = 10
+		refs.gamePill = gamePill
+		refs.gamePillText = gamePillText
+		return banner
+	end
+
+	local function buildControl(page, refs)
+		local control = Theme.panel(page, "NC_Control", 0, 118, W, 76, {
+			radius = 14,
+			top = Color3.fromRGB(26, 19, 48),
+			bottom = Color3.fromRGB(12, 9, 24),
+			strokeColor = P.Line,
+			strokeTransparency = 0.15,
+		})
+		local badge = Theme.frame(control, "IconBadge", 14, 19, 38, 38, P.Tile, 10, 0, 3)
+		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
+		Theme.icon(badge, "ninja", 8, 8, 22, P.CobaltSoft, "Icon_controlNinja")
+		Theme.label(control, "Title", "Ninja Civilization Control Center", 62, 12, 460, 22, 14, P.Text, true)
+		local sub = Theme.label(control, "Sub", "Infinite dashes, instant interact and quiet helpers. Only your own client changes.", 62, 34, 640, 16, 9, P.Muted, false)
+		sub.TextTruncate = Enum.TextTruncate.AtEnd
+		Theme.label(control, "EnableLabel", "ENABLE CHEATS", 760, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
+		Ui.bindToggle(control, "ncEnabled", W - 12 - 54, 14, nil, {})
+		local summary = Theme.label(control, "ControlSummary", "", 680, 46, 310, 20, 8, P.Muted, false, Theme.RIGHT)
+		summary.TextTruncate = Enum.TextTruncate.AtEnd
+		refs.summary = summary
+	end
+
+	local function buildDashCard(page, refs)
+		local c = card(page, "NinjaDashCard", 0, 204, 330, 464, "Dashes", "performance")
+		Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold dash cooldown at zero", { height = 40 })
+		Ui.toggleRow(c, "ncDashAuto", 10, 86, 310, "Auto dash", "Re-send your dash while you move", { height = 40 })
+		Ui.sliderRow(c, "ncDashInterval", 10, 128, 310, "Auto dash delay", "Time between re-sends", nil, { height = 46, controlWidth = 112 })
+		local status = Theme.label(c, "DashStatus", "Infinite dashes: off", 14, 180, 302, 16, 8, P.CobaltSoft, true)
+		status.TextTruncate = Enum.TextTruncate.AtEnd
+		Ui.toggleRow(c, "ncStamina", 10, 204, 310, "Infinite stamina", "Hold stamina at its top value", { height = 40 })
+		Ui.toggleRow(c, "ncChakra", 10, 246, 310, "Auto chakra", "Send the chakra action on a timer", { height = 40 })
+		Ui.sliderRow(c, "ncChakraInterval", 10, 288, 310, "Chakra delay", "Time between chakra sends", nil, { height = 46, controlWidth = 112 })
+		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 340, 302, 16, 8, P.CobaltSoft, true)
+		detail.TextTruncate = Enum.TextTruncate.AtEnd
+		Theme.wrapLabel(c, "DashNote", "Infinite dashes holds local dash cooldown values at zero. Auto dash needs remote hooks and one dash of your own to learn the action. Auto chakra sends Act(\"chakra\", true).", 14, 364, 302, 84, 8, P.Faint, false)
+		refs.dash = { status = status, detail = detail }
+	end
+
+	local function buildInteractCard(page, refs)
+		local c = card(page, "NinjaInteractCard", 337, 204, 330, 464, "Instant Interact", "cube")
+		Ui.toggleRow(c, "ncInteractEnabled", 10, 44, 310, "Instant interact", "Remove prompt hold time", { height = 40 })
+		Ui.sliderRow(c, "ncInteractRange", 10, 86, 310, "Interact range", "Studs to reach a prompt", nil, { height = 46, controlWidth = 112 })
+		Ui.toggleRow(c, "ncInteractNoLos", 10, 136, 310, "Interact through walls", "Ignore prompt line of sight", { height = 40 })
+		local status = Theme.label(c, "InteractStatus", "Instant interact: off", 14, 186, 302, 16, 8, P.CobaltSoft, true)
+		status.TextTruncate = Enum.TextTruncate.AtEnd
+		Theme.label(c, "InteractSection", "PROMPT READOUT", 14, 214, 200, 14, 7, P.Muted, true)
+		local _, promptsValue = infoRow(c, "InteractPromptsRow", 10, 232, 310, "Prompts changed", "--")
+		local _, rangeValue = infoRow(c, "InteractRangeRow", 10, 261, 310, "Prompts in range", "--")
+		local _, holdValue = infoRow(c, "InteractHoldRow", 10, 290, 310, "Hold time", "--")
+		Theme.wrapLabel(c, "InteractNoteA", "ProximityPrompts within range lose their hold time, so one press is enough. Range never goes below the prompt's own reach.", 14, 330, 302, 44, 8, P.Faint, false)
+		Theme.wrapLabel(c, "InteractNoteB", "Chests, scrolls, doors, shops and other prompt objects count. Original prompt values come back when the switch is off.", 14, 382, 302, 44, 8, P.Faint, false)
+		refs.interact = { status = status, prompts = promptsValue, inRange = rangeValue, hold = holdValue }
+	end
+
+	local function buildReadoutCard(page, refs)
+		local c = card(page, "NinjaReadoutCard", 674, 204, 330, 464, "Live Readout", "stats")
+		local _, gameValue = infoRow(c, "ReadGameRow", 10, 44, 310, "Game", "--")
+		local _, enabledValue = infoRow(c, "ReadEnabledRow", 10, 72, 310, "Enable cheats", "Off")
+		local _, timersValue = infoRow(c, "ReadTimersRow", 10, 100, 310, "Dash timers", "0")
+		local _, staminaValue = infoRow(c, "ReadStaminaRow", 10, 128, 310, "Stamina values", "0")
+		local _, actionValue = infoRow(c, "ReadActionRow", 10, 156, 310, "Dash action", "--")
+		local _, autoValue = infoRow(c, "ReadAutoRow", 10, 184, 310, "Auto dash", "Off")
+		local _, chakraValue = infoRow(c, "ReadChakraRow", 10, 212, 310, "Chakra sent", "Off")
+		local _, hookValue = infoRow(c, "ReadHookRow", 10, 240, 310, "Remote hooks", "Not checked")
+		local _, actionsValue = infoRow(c, "ReadActionsRow", 10, 268, 310, "Actions seen", "none")
+		Theme.button(c, "Button_resetNinja", 10, 304, 190, 30, "Reset Ninja Settings", "secondary", function()
+			if not Core.destroyed and V3.Ninja and V3.Ninja.resetAll then
+				V3.Ninja.resetAll()
+				refs.lastLive = -10
+				refreshLive(refs, os.clock(), true)
+			end
+		end, { textSize = 8, radius = 8 })
+		Theme.wrapLabel(c, "ResetNote", "Resets only the Ninja Civilization switches in this game profile.", 14, 340, 302, 16, 8, P.Faint, false)
+		Theme.wrapLabel(c, "ReadoutNote", "No server script is needed here. Switches save in the Ninja Civilization profile. Other XTRAA tools stay locked unless you start an authorized session.", 14, 366, 302, 56, 8, P.Faint, false)
+		refs.readout = { game = gameValue, enabled = enabledValue, timers = timersValue, stamina = staminaValue, action = actionValue, auto = autoValue, chakra = chakraValue, hook = hookValue, actions = actionsValue }
+	end
+
+	refreshLive = function(refs, now, force)
+		if refs == nil or refs.page == nil or refs.page.Parent == nil or Core.destroyed then
+			return
+		end
+		if not force and now - (refs.lastLive or -10) < 0.1 then
+			return
+		end
+		refs.lastLive = now
+		local s = Settings.state
+		local st = (Ninja ~= nil and Ninja.getState ~= nil) and Ninja.getState() or {}
+		local on = s.ncEnabled == true
+		local inGame = st.inGame == true
+
+		local pillColor = inGame and P.Green or P.CobaltSoft
+		setText(refs.gamePillText, inGame and "IN GAME" or "ANY PLACE")
+		setColor(refs.gamePillText, pillColor)
+		if refs.gamePill ~= nil then
+			local stroke = refs.gamePill:FindFirstChildOfClass("UIStroke")
+			if stroke ~= nil and stroke.Color ~= pillColor then
+				stroke.Color = pillColor
+			end
+		end
+
+		if not on then
+			setText(refs.summary, "Cheats off  |  Turn on Enable cheats")
+			setColor(refs.summary, P.Muted)
+		else
+			local bits = { "Dashes " .. (s.ncDashEnabled == true and "on" or "off"), "Interact " .. (s.ncInteractEnabled == true and "on" or "off") }
+			if s.ncStamina == true then
+				table.insert(bits, "Stamina")
+			end
+			if s.ncChakra == true then
+				table.insert(bits, "Chakra")
+			end
+			setText(refs.summary, "Cheats ON  |  " .. table.concat(bits, "  |  "))
+			setColor(refs.summary, P.CobaltSoft)
+		end
+
+		local d = refs.dash
+		if d ~= nil then
+			if not on or s.ncDashEnabled ~= true then
+				setText(d.status, "Infinite dashes: off")
+				setColor(d.status, P.Muted)
+			elseif (st.dashTimers or 0) > 0 then
+				setText(d.status, string.format("Infinite dashes: ON  |  %d dash timer%s held at 0", st.dashTimers, st.dashTimers == 1 and "" or "s"))
+				setColor(d.status, P.Green)
+			else
+				setText(d.status, "Infinite dashes: ON  |  no local dash timer found")
+				setColor(d.status, P.CobaltSoft)
+			end
+			if not on then
+				setText(d.detail, "Dash action: --")
+				setColor(d.detail, P.Muted)
+			elseif st.dashSeen then
+				setText(d.detail, "Dash action: " .. tostring(st.dashLabel or "dash") .. " (learned)")
+				setColor(d.detail, P.CobaltSoft)
+			elseif st.hookOk or not st.hookTried then
+				setText(d.detail, "Dash action: none yet. Press your dash key once.")
+				setColor(d.detail, P.Muted)
+			else
+				setText(d.detail, "Dash action: remote hooks not available here")
+				setColor(d.detail, P.Amber)
+			end
+		end
+
+		local it = refs.interact
+		if it ~= nil then
+			if not on or s.ncInteractEnabled ~= true then
+				setText(it.status, "Instant interact: off")
+				setColor(it.status, P.Muted)
+				setText(it.prompts, "--")
+				setText(it.inRange, "--")
+				setText(it.hold, "--")
+			else
+				local range = math.floor((tonumber(s.ncInteractRange) or 14) + 0.5)
+				setText(it.status, string.format("Instant interact: ON  |  hold 0 ms  |  range %d st", range))
+				setColor(it.status, P.Green)
+				setText(it.prompts, tostring(st.prompts or 0))
+				setText(it.inRange, tostring(st.inRange or 0))
+				setText(it.hold, "0 ms  |  no hold")
+			end
+		end
+
+		local r = refs.readout
+		if r ~= nil then
+			setText(r.game, inGame and "Ninja Civilization" or "Other place")
+			setColor(r.game, inGame and P.Green or P.Text)
+			setText(r.enabled, on and "On" or "Off")
+			setColor(r.enabled, on and P.Green or P.Muted)
+			local timerText = tostring(st.dashTimers or 0)
+			if (st.dashCharges or 0) > 0 then
+				timerText ..= string.format("  |  %d charge%s", st.dashCharges, st.dashCharges == 1 and "" or "s")
+			end
+			setText(r.timers, timerText)
+			setText(r.stamina, tostring(st.stamina or 0))
+			setColor(r.stamina, (st.stamina or 0) > 0 and P.CobaltSoft or P.Text)
+			setText(r.action, st.dashSeen and tostring(st.dashLabel or "dash") or (on and "None yet" or "--"))
+			local autoText, autoColor = "Off", P.Muted
+			if on and s.ncDashEnabled == true and s.ncDashAuto == true then
+				local info = AUTO_MODE_TEXT[tostring(st.autoMode or "off")] or { "On", P.CobaltSoft }
+				autoText, autoColor = info[1], info[2]
+			end
+			setText(r.auto, autoText)
+			setColor(r.auto, autoColor)
+			if on and s.ncChakra == true then
+				local sent = st.chakraSent or 0
+				setText(r.chakra, string.format("%d sent  |  %s", sent, st.actFound and "Act found" or "Act not found"))
+				setColor(r.chakra, sent > 0 and P.Green or (st.actFound and P.CobaltSoft or P.Amber))
+			else
+				setText(r.chakra, "Off")
+				setColor(r.chakra, P.Muted)
+			end
+			if st.hookOk then
+				setText(r.hook, "Ready")
+				setColor(r.hook, P.Green)
+			elseif st.hookTried then
+				setText(r.hook, "Not available")
+				setColor(r.hook, P.Amber)
+			else
+				setText(r.hook, "Not checked")
+				setColor(r.hook, P.Muted)
+			end
+			local actionsText = "none"
+			if type(st.actions) == "table" and #st.actions > 0 then
+				actionsText = table.concat(st.actions, ", ")
+			end
+			setText(r.actions, actionsText)
+		end
+	end
+
+	local function build(host)
+		local page = Theme.frame(host, "Page_ninja", 0, 0, W, H, P.Black, 0, 1)
+		local refs = { page = page }
+		buildBanner(page, refs)
+		buildControl(page, refs)
+		buildDashCard(page, refs)
+		buildInteractCard(page, refs)
+		buildReadoutCard(page, refs)
+		refreshLive(refs, os.clock(), true)
+		Runtime.onTick(function(now)
+			if page.Parent == nil then
+				return
+			end
+			refreshLive(refs, now, false)
+		end)
+		Theme.setMeta(page, "refs", refs)
+		return page
+	end
+
+	V3.Nav.registerPage("ninja", {
+		build = build,
+		show = function()
+			local page = V3.Nav.frames.ninja
+			local refs = page and Theme.getMeta(page, "refs")
+			if refs then
+				refs.lastLive = -10
+				refreshLive(refs, os.clock(), true)
+			end
+		end,
+	})
+end)()
+end
+
+-- ============================================================================
+-- MODULE: 40_boot.luau (264 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Boot
@@ -23018,6 +24477,11 @@ local function destroyClient()
 	pcall(function()
 		if V3.Football and V3.Football.destroy then
 			V3.Football.destroy()
+		end
+	end)
+	pcall(function()
+		if V3.Ninja and V3.Ninja.destroy then
+			V3.Ninja.destroy()
 		end
 	end)
 	pcall(function()
@@ -23151,6 +24615,9 @@ if not Core.destroyed then
 	if V3.Football and V3.Football.start then
 		V3.Football.start()
 	end
+	if V3.Ninja and V3.Ninja.start then
+		V3.Ninja.start()
+	end
 	Shell.build()
 	Core.building = false
 	Core.startedAt = os.clock()
@@ -23173,6 +24640,11 @@ if not Core.destroyed then
 		if V3.Football and V3.Football.step then
 			run("Universe Football", function()
 				V3.Football.step(safeDt)
+			end)
+		end
+		if V3.Ninja and V3.Ninja.step then
+			run("Ninja Civilization", function()
+				V3.Ninja.step(safeDt)
 			end)
 		end
 		run("Shell", function()
