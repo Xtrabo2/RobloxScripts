@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1396 lines)
+-- MODULE: 00_core.luau (1412 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.7.0",
+		Version = "3.8.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -895,7 +895,7 @@ V3.Core = (function()
 		-- Ninja Civilization: quiet client cheats (own Enable cheats switch)
 		ncEnabled = false,
 		ncDashEnabled = true,
-		ncDashInterval = 450,
+		ncDashInterval = 500,
 		ncStamina = true,
 		ncChakra = false,
 		ncChakraInterval = 200,
@@ -1129,6 +1129,22 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.8.0",
+			date = "2026-12-30",
+			name = "Ninja Protocol and Lag Fix Update",
+			summary = "Ninja Civilization cheats now use the real game protocol for dash and chakra. While locked, the script cleans up once and stays idle instead of working every frame.",
+			features = {
+				"Auto chakra sends Act(\"chakra\", true) while Chakra is below MaxChakra and ChakraCharging is not set, then sends Act(\"chakra\", false) once at full, when the switch turns off or when the window opens.",
+				"Infinite dashes sends Act(\"dash\", \"F\") as its fallback, the same dash call the game sends. Your own dash press still teaches it the exact call.",
+				"The dash delay now defaults to 500 ms, the gap the game itself uses.",
+			},
+			fixes = {
+				"Fixed the lag from the locked state: it no longer writes about 70 hidden overlay properties every frame or walks Workspace every 0.4 s.",
+				"Removed the Chakra value hold. Chakra and MaxChakra are character attributes, read only to stop the charge at full.",
+				"The Act remote lookup also accepts UnreliableRemoteEvent remotes.",
+			},
+		},
 		{
 			version = "3.7.0",
 			date = "2026-12-30",
@@ -1481,7 +1497,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 01_branding.luau (1633 lines)
+-- MODULE: 01_branding.luau (1636 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Branding and Interface Components
@@ -3096,19 +3112,22 @@ V3.Theme = (function()
 		local gap = 2
 		local bw = math.max(2, math.floor((width - (count - 1) * gap) / count))
 		for index = 1, count do
-			local bar = Theme.frame(root, "Bar" .. index, (index - 1) * (bw + gap), height, bw, 1, color or P.Cobalt, 1, 0.25)
+			local bar = Theme.frame(root, "Bar" .. index, (index - 1) * (bw + gap), height, bw, 1, color or P.Cobalt, 1, 0.15 + 0.45 * (1 - index / count))
 			table.insert(bars, bar)
 		end
-		local handle = { Root = root, Bars = bars, Width = width, Height = height, Max = maxValue }
+		local handle = { Root = root, Bars = bars, Width = width, Height = height, Max = maxValue, Last = {} }
 		function handle:Update(values)
+			local last = self.Last
 			for index = 1, count do
-				local bar = bars[index]
 				local value = values and values[index] or 0
 				local fraction = math.clamp((tonumber(value) or 0) / self.Max, 0.04, 1)
 				local bh = math.max(2, math.floor(self.Height * fraction))
-				bar.Size = UDim2.fromOffset(bw, bh)
-				bar.Position = UDim2.fromOffset((index - 1) * (bw + gap), self.Height - bh)
-				bar.BackgroundTransparency = 0.15 + 0.45 * (1 - index / count)
+				if last[index] ~= bh then
+					last[index] = bh
+					local bar = bars[index]
+					bar.Size = UDim2.fromOffset(bw, bh)
+					bar.Position = UDim2.fromOffset((index - 1) * (bw + gap), self.Height - bh)
+				end
 			end
 		end
 		handle:Update({})
@@ -6252,7 +6271,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 09_runtime.luau (2593 lines)
+-- MODULE: 09_runtime.luau (2614 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Runtime
@@ -6317,7 +6336,7 @@ V3.Runtime = (function()
 			table.insert(diagListeners, fn)
 		end
 	end
-	-- Called once per frame by the render loop; pages use it for live values.
+	-- Called once per frame while the window is shown; pages use it for live values.
 	function Runtime.onTick(fn)
 		if type(fn) == "function" then
 			table.insert(tickListeners, fn)
@@ -8674,8 +8693,11 @@ V3.Runtime = (function()
 
 	local function updatePerfOverlay(now)
 		local state = Settings.state
-		perfOverlay.Visible = state.perfOverlay == true
-		if not perfOverlay.Visible then
+		local wantPerf = state.perfOverlay == true
+		if perfOverlay.Visible ~= wantPerf then
+			perfOverlay.Visible = wantPerf
+		end
+		if not wantPerf then
 			return
 		end
 		if now - lastPerfText < 0.2 then
@@ -8732,6 +8754,15 @@ V3.Runtime = (function()
 		if Runtime.watching ~= nil then
 			Runtime.stopWatching(true)
 		end
+		-- Drop the entity cache so the next authorized session scans fresh.
+		lastScan = -10
+		lastNpcScan = -10
+		cachedNpcs = {}
+		Runtime.npcEntities = {}
+		Runtime.playerEntities = {}
+		Runtime.entities = {}
+		Runtime.metrics.entities = 0
+		Runtime.metrics.npcs = 0
 	end
 
 	-- Step and lifecycle -------------------------------------------------------------------
@@ -8751,9 +8782,9 @@ V3.Runtime = (function()
 		local now = os.clock()
 		Runtime.now = now
 		runStage("metrics", updateMetrics, dt)
-		runStage("scan", scanEntities, false)
 
 		if Auth.allowed() then
+			runStage("scan", scanEntities, false)
 			runStage("movement", updateMovement)
 			runStage("watch", Runtime.updateWatch, dt)
 			runStage("aim", updateAim, dt)
@@ -8767,18 +8798,27 @@ V3.Runtime = (function()
 			end
 			runStage("crosshair", updateCrosshair, now)
 		else
+			-- Locked: clean up once when the lock starts, then stay idle. The old
+			-- path repeated hide and restore every frame (about 70 GUI property
+			-- writes per frame) and kept scanning Workspace, which lowered the
+			-- frame rate for no benefit.
 			if Runtime.aimStatus ~= "LOCKED" or Runtime.triggerStatus ~= "LOCKED" then
 				runStage("lock", cleanupForLock)
-			else
-				runStage("hide overlays", hideAllOverlays)
-				runStage("world", restoreWorld)
-				runStage("movement", restoreMovement)
 			end
 			runStage("crosshair", updateCrosshair, now)
 		end
 		runStage("performance", updatePerfOverlay, now)
-		for _, fn in ipairs(tickListeners) do
-			pcall(fn, now, dt)
+		-- Tick listeners only refresh live UI values, so they run only while the
+		-- window is shown. Without a visible shell check they run as before.
+		local shell = V3.Shell
+		local okVisible, visible = true, true
+		if shell ~= nil and type(shell.isVisible) == "function" then
+			okVisible, visible = pcall(shell.isVisible)
+		end
+		if not okVisible or visible == true then
+			for _, fn in ipairs(tickListeners) do
+				pcall(fn, now, dt)
+			end
 		end
 	end
 
@@ -14729,7 +14769,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 15_ninja.luau (930 lines)
+-- MODULE: 15_ninja.luau (966 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization Runtime
@@ -14738,9 +14778,10 @@ do
 -- state shared with other features.
 --   * Infinite dashes: holds local dash cooldown values at zero and re-sends
 --     the dash action while you move. It learns that action from your own dash
---     press; until then it tries Act("dash", true).
+--     press; until then it sends Act("dash", "F"), the real game dash call.
 --   * Infinite stamina: holds local stamina or energy values at the top value.
---   * Auto chakra: sends Act("chakra", true) on a timer.
+--   * Auto chakra: sends Act("chakra", true) while Chakra is below MaxChakra
+--     and ChakraCharging is not set, then Act("chakra", false) once at full.
 --   * Instant interact: prompts lose their hold time and reach a bit further.
 -- Stay light: prompts use change events (no Workspace timer scan), values are
 -- read only on player, character and ReplicatedStorage.SHC, and per-frame work
@@ -14777,7 +14818,7 @@ V3.Ninja = (function()
 		time = 0, active = false, inGame = false, gameCheckedAt = -10,
 		-- Tracked values and attributes: one entry list, two lookup maps.
 		scanAt = -10, entries = {}, valIndex = {}, attrIndex = {},
-		timerCount = 0, chargeCount = 0, staminaCount = 0, chakraCount = 0,
+		timerCount = 0, chargeCount = 0, staminaCount = 0,
 		-- Remote hook and dash resend.
 		hookTried = false, hookOk = false, watchRemotes = false,
 		dashRequest = nil, dashLabel = nil, replaying = false,
@@ -14785,7 +14826,7 @@ V3.Ninja = (function()
 		replays = 0, actDash = 0, lastDashAt = -10,
 		moveChar = nil, moveHum = nil, moveRoot = nil,
 		-- Act remote.
-		actRemote = nil, actSearchAt = -10, lastChakra = -10, chakraSent = 0,
+		actRemote = nil, actSearchAt = -10, lastChakra = -10, chakraSent = 0, charging = false,
 		-- Shared framework values under ReplicatedStorage.SHC.
 		shcAt = -10, shcCandidates = {},
 		-- Instant interact prompts.
@@ -14808,7 +14849,7 @@ V3.Ninja = (function()
 		return false
 	end
 
-	-- Returns "cooldown", "charge", "stamina", "chakra" or nil for a value name.
+	-- Returns "cooldown", "charge", "stamina" or nil for a value name.
 	local function classifyName(name)
 		local n = normName(name)
 		if n == "" then return nil end
@@ -14818,7 +14859,6 @@ V3.Ninja = (function()
 			return nil
 		end
 		if hasAny(n, { "stamina", "energy" }) and not hasAny(n, VITAL_SKIP) then return "stamina" end
-		if hasAny(n, { "chakra" }) and not hasAny(n, VITAL_SKIP) then return "chakra" end
 		return nil
 	end
 
@@ -14827,7 +14867,7 @@ V3.Ninja = (function()
 			return s.ncDashEnabled == true
 		elseif kind == "stamina" then
 			return s.ncStamina == true
-		elseif kind == "chakra" then return s.ncChakra == true end
+		end
 		return false
 	end
 
@@ -14842,7 +14882,7 @@ V3.Ninja = (function()
 	local function setValue(inst, value) inst.Value = value end
 	local function findRoot(char) return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart end
 	local function vecParts(value) return tonumber(value.X), tonumber(value.Y), tonumber(value.Z) end
-	local function fireAct(act, action) act:FireServer(action, true) end
+	local function fireAct(act, action, value) act:FireServer(action, value) end
 	local function disconnectOne(conn) conn:Disconnect() end
 
 	local function readProp(inst, key)
@@ -14960,7 +15000,7 @@ V3.Ninja = (function()
 	end
 
 	local function scanValues(now, s)
-		if s.ncDashEnabled ~= true and s.ncStamina ~= true and s.ncChakra ~= true then return end
+		if s.ncDashEnabled ~= true and s.ncStamina ~= true then return end
 		if now - state.scanAt < SCAN_EVERY then return end
 		state.scanAt = now
 		local seen = {}
@@ -15078,7 +15118,7 @@ V3.Ninja = (function()
 	end
 
 	local function applyValues(s)
-		local timers, charges, stamina, chakra = 0, 0, 0, 0
+		local timers, charges, stamina = 0, 0, 0
 		local entries = state.entries
 		for index = #entries, 1, -1 do
 			local entry = entries[index]
@@ -15090,10 +15130,8 @@ V3.Ninja = (function()
 						timers += 1
 					elseif entry.kind == "charge" then
 						charges += 1
-					elseif entry.kind == "stamina" then
-						stamina += 1
 					else
-						chakra += 1
+						stamina += 1
 					end
 				end
 			else
@@ -15103,7 +15141,7 @@ V3.Ninja = (function()
 				dropEntry(index)
 			end
 		end
-		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = timers, charges, stamina, chakra
+		state.timerCount, state.chargeCount, state.staminaCount = timers, charges, stamina
 	end
 
 	local function restoreAllValues()
@@ -15114,7 +15152,7 @@ V3.Ninja = (function()
 			untrack(entry)
 			entries[index] = nil
 		end
-		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = 0, 0, 0, 0
+		state.timerCount, state.chargeCount, state.staminaCount = 0, 0, 0
 	end
 
 	-- Remote watching and dash resend ------------------------------------------------
@@ -15243,13 +15281,14 @@ V3.Ninja = (function()
 	end
 
 	-- Act remote ----------------------------------------------------------------------
-	-- Verified game remote: ReplicatedStorage.SHC.Remotes.Act. Public scripts send
-	-- Act:FireServer("chakra", true) to refill chakra.
+	-- Verified game remote: ReplicatedStorage.SHC.Remotes.Act. The game sends
+	-- Act:FireServer("dash", "F") to dash, Act:FireServer("chakra", true) while the
+	-- charge key is held and Act:FireServer("chakra", false) when it is released.
 	local function locateAct(rs)
 		local shc = rs:FindFirstChild("SHC")
 		local remotes = shc ~= nil and shc:FindFirstChild("Remotes") or nil
 		local act = remotes ~= nil and remotes:FindFirstChild("Act") or nil
-		if act ~= nil and act:IsA("RemoteEvent") then return act end
+		if act ~= nil and (act:IsA("RemoteEvent") or act:IsA("UnreliableRemoteEvent")) then return act end
 		return nil
 	end
 
@@ -15289,7 +15328,7 @@ V3.Ninja = (function()
 			return
 		end
 		local canSend = request ~= nil or act ~= nil
-		if canSend and now - state.lastDashAt < math.clamp(tonumber(s.ncDashInterval) or 450, 150, 2000) / 1000 then return end
+		if canSend and now - state.lastDashAt < math.clamp(tonumber(s.ncDashInterval) or 500, 150, 2000) / 1000 then return end
 		if not playerMoving() then
 			state.autoMode = "idle"
 			return
@@ -15312,8 +15351,8 @@ V3.Ninja = (function()
 				state.dashLabel = nil
 				state.autoMode = "failed"
 			end
-		elseif pcall(fireAct, act, "dash") then
-			-- No dash action learned yet: try the game Act remote with "dash".
+		elseif pcall(fireAct, act, "dash", "F") then
+			-- No dash action learned yet: send the known game dash request.
 			state.actDash += 1
 			state.autoMode = "act"
 		else
@@ -15321,13 +15360,49 @@ V3.Ninja = (function()
 		end
 	end
 
+	-- Sends Act("chakra", false) once when the charge must stop.
+	local function stopChakra(act)
+		if state.charging ~= true then return end
+		state.charging = false
+		if act ~= nil and act.Parent ~= nil then
+			pcall(fireAct, act, "chakra", false)
+		end
+	end
+
+	local function charAttr(char, key)
+		if char == nil then return nil end
+		local ok, value = pcall(char.GetAttribute, char, key)
+		if ok then return value end
+		return nil
+	end
+
+	-- Real protocol: Act("chakra", true) starts the charge and the game reports
+	-- it through the ChakraCharging attribute. Chakra and MaxChakra say when the
+	-- charge is full and Act("chakra", false) releases it.
 	local function updateChakra(now, s, open)
-		if s.ncChakra ~= true or open then return end
+		if s.ncChakra ~= true or open then
+			if state.charging == true then stopChakra(findAct(now)) end
+			return
+		end
 		if now - state.lastChakra < math.clamp(tonumber(s.ncChakraInterval) or 200, 100, 1000) / 1000 then return end
 		local act = findAct(now)
 		if act == nil then return end
 		state.lastChakra = now
-		if pcall(fireAct, act, "chakra") then
+		local char = localPlayer and localPlayer.Character
+		local chakra = tonumber(charAttr(char, "Chakra"))
+		local maxChakra = tonumber(charAttr(char, "MaxChakra"))
+		if chakra ~= nil and maxChakra ~= nil and maxChakra > 0 and chakra >= maxChakra - 0.5 then
+			-- Chakra is full: release the charge key once and wait for it to drop.
+			stopChakra(act)
+			return
+		end
+		if charAttr(char, "ChakraCharging") == true then
+			-- The game already reports the charge: keep the state, send nothing.
+			state.charging = true
+			return
+		end
+		if pcall(fireAct, act, "chakra", true) then
+			state.charging = true
 			state.chakraSent += 1
 		end
 	end
@@ -15560,6 +15635,7 @@ V3.Ninja = (function()
 
 	-- Lifecycle --------------------------------------------------------------------------
 	local function shutdown()
+		stopChakra(state.actRemote)
 		restoreAllValues()
 		restoreAllPrompts()
 		state.dashRequest = nil
@@ -15587,7 +15663,7 @@ V3.Ninja = (function()
 			dashTimers = state.timerCount,
 			dashCharges = state.chargeCount,
 			stamina = state.staminaCount,
-			chakra = state.chakraCount,
+			charging = state.charging == true,
 			dashLabel = state.dashLabel,
 			dashSeen = state.dashRequest ~= nil,
 			autoMode = state.autoMode,
@@ -15665,7 +15741,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 20_page_overview.luau (595 lines)
+-- MODULE: 20_page_overview.luau (610 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Overview
@@ -16184,14 +16260,20 @@ do
 				end
 			end
 
+			local function setLabel(label, text)
+				if label.Text ~= text then
+					label.Text = text
+				end
+			end
+
 			refs.refreshSystem = function()
 				local m = Runtime.metrics
-				refs.sysValues.platform.Text = platformText()
-				refs.sysValues.place.Text = (tonumber(game.PlaceId) and tonumber(game.PlaceId) > 0) and tostring(game.PlaceId) or Settings.currentGameId
-				refs.sysValues.ping.Text = m.ping and (tostring(math.floor(m.ping + 0.5)) .. " ms") or "Unavailable"
-				refs.sysValues.memory.Text = m.memoryMb and string.format("%.1f MB", m.memoryMb) or "Unavailable"
-				refs.sysValues.uptime.Text = Core.formatUptime(m.uptime)
-				refs.sparkValue.Text = tostring(m.fps) .. " FPS"
+				setLabel(refs.sysValues.platform, platformText())
+				setLabel(refs.sysValues.place, (tonumber(game.PlaceId) and tonumber(game.PlaceId) > 0) and tostring(game.PlaceId) or Settings.currentGameId)
+				setLabel(refs.sysValues.ping, m.ping and (tostring(math.floor(m.ping + 0.5)) .. " ms") or "Unavailable")
+				setLabel(refs.sysValues.memory, m.memoryMb and string.format("%.1f MB", m.memoryMb) or "Unavailable")
+				setLabel(refs.sysValues.uptime, Core.formatUptime(m.uptime))
+				setLabel(refs.sparkValue, tostring(m.fps) .. " FPS")
 				local samples = {}
 				local list = m.samples
 				local startIndex = math.max(1, #list - 33)
@@ -16215,10 +16297,19 @@ do
 				end
 				liveTimer = 0
 				local m = Runtime.metrics
-				refs.fpsValue.Text = tostring(m.fps)
-				refs.fpsValue.TextColor3 = m.fps >= 50 and P.Text or (m.fps >= 30 and P.Amber or P.Red)
-				refs.pingValue.Text = m.ping and (tostring(math.floor(m.ping + 0.5)) .. " ms") or "-- ms"
-				refs.pingValue.TextColor3 = (m.ping and m.ping <= 90) and P.Text or (m.ping and P.Amber or P.Muted)
+				local fpsText = tostring(m.fps)
+				if refs.fpsValue.Text ~= fpsText then
+					refs.fpsValue.Text = fpsText
+					local fpsColor = m.fps >= 50 and P.Text or (m.fps >= 30 and P.Amber or P.Red)
+					if refs.fpsValue.TextColor3 ~= fpsColor then
+						refs.fpsValue.TextColor3 = fpsColor
+					end
+				end
+				local pingText = m.ping and (tostring(math.floor(m.ping + 0.5)) .. " ms") or "-- ms"
+				if refs.pingValue.Text ~= pingText then
+					refs.pingValue.Text = pingText
+					refs.pingValue.TextColor3 = (m.ping and m.ping <= 90) and P.Text or (m.ping and P.Amber or P.Muted)
+				end
 				refs.refreshSystem()
 			end)
 
@@ -24016,7 +24107,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (379 lines)
+-- MODULE: 35_page_ninja.luau (383 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization
@@ -24168,10 +24259,10 @@ do
 		status.TextTruncate = Enum.TextTruncate.AtEnd
 		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 158, 302, 16, 8, P.CobaltSoft, true)
 		detail.TextTruncate = Enum.TextTruncate.AtEnd
-		Ui.toggleRow(c, "ncStamina", 10, 186, 310, "Infinite stamina", "Hold stamina at its top value", { height = 40 })
-		Ui.toggleRow(c, "ncChakra", 10, 228, 310, "Auto chakra", "Send the chakra action on a timer", { height = 40 })
-		Ui.sliderRow(c, "ncChakraInterval", 10, 270, 310, "Chakra delay", "Time between chakra sends", nil, { height = 46, controlWidth = 112 })
-		Theme.wrapLabel(c, "DashNote", "Infinite dashes re-sends the dash action while you move. Press your own dash key once so the script learns it. Until then it tries Act(\"dash\", true). Auto chakra sends Act(\"chakra\", true).", 14, 322, 302, 84, 8, P.Faint, false)
+		Ui.toggleRow(c, "ncStamina", 10, 186, 310, "Infinite stamina", "Hold local stamina values at their top", { height = 40 })
+		Ui.toggleRow(c, "ncChakra", 10, 228, 310, "Auto chakra", "Hold the chakra charge until full", { height = 40 })
+		Ui.sliderRow(c, "ncChakraInterval", 10, 270, 310, "Chakra delay", "Time between chakra holds", nil, { height = 46, controlWidth = 112 })
+		Theme.wrapLabel(c, "DashNote", "Infinite dashes re-sends the dash action while you move. Press your own dash key once so the script learns it. Until then it sends Act(\"dash\", \"F\"). Auto chakra sends Act(\"chakra\", true) while Chakra is below MaxChakra and releases it at full. A short dash delay sends more dashes; raise it if the game kicks you.", 14, 322, 302, 84, 8, P.Faint, false)
 		refs.dash = { status = status, detail = detail }
 	end
 
@@ -24274,7 +24365,7 @@ do
 				setText(d.detail, "Dash action: " .. tostring(st.dashLabel or "dash") .. " (learned)")
 				setColor(d.detail, P.CobaltSoft)
 			elseif st.autoMode == "act" then
-				setText(d.detail, "Dash action: trying Act(\"dash\", true)")
+				setText(d.detail, "Dash action: trying Act(\"dash\", \"F\")")
 				setColor(d.detail, P.CobaltSoft)
 			elseif not st.hookTried then
 				setText(d.detail, "Dash action: --")
@@ -24322,7 +24413,7 @@ do
 			elseif st.dashSeen then
 				setText(r.action, tostring(st.dashLabel or "dash"))
 			elseif st.autoMode == "act" then
-				setText(r.action, "Act \"dash\"")
+				setText(r.action, "Act \"dash\", \"F\"")
 			else
 				setText(r.action, "None yet")
 			end
@@ -24343,8 +24434,12 @@ do
 			end
 			if on and s.ncChakra == true then
 				local sent = st.chakraSent or 0
-				setText(r.chakra, string.format("%d sent  |  %s", sent, st.actFound and "Act found" or "Act not found"))
-				setColor(r.chakra, sent > 0 and P.Green or (st.actFound and P.CobaltSoft or P.Amber))
+				local text = string.format("%s  |  %d sent", st.charging and "Charging" or "Idle", sent)
+				if not st.actFound then
+					text = "No Act remote"
+				end
+				setText(r.chakra, text)
+				setColor(r.chakra, (st.charging or sent > 0) and P.Green or (st.actFound and P.CobaltSoft or P.Amber))
 			else
 				setText(r.chakra, "Off")
 				setColor(r.chakra, P.Muted)
