@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1412 lines)
+-- MODULE: 00_core.luau (1431 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.8.0",
+		Version = "3.9.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -902,6 +902,10 @@ V3.Core = (function()
 		ncInteractEnabled = true,
 		ncInteractRange = 14,
 		ncInteractNoLos = false,
+		ncOreEsp = true,
+		ncOreIronOnly = true,
+		ncPlayerEsp = true,
+		ncEspRange = 400,
 	}
 
 	Core.GLOBAL_KEYS = {}
@@ -984,6 +988,7 @@ V3.Core = (function()
 		ncDashInterval = { 150, 2000, 50 },
 		ncChakraInterval = { 100, 1000, 50 },
 		ncInteractRange = { 6, 60, 1 },
+		ncEspRange = { 100, 2000, 50 },
 	}
 
 	Core.ColorKeys = {
@@ -1117,7 +1122,7 @@ V3.Core = (function()
 			return tostring(value) .. " px"
 		elseif key == "ufQbTimingWindow" then
 			return tostring(value) .. " ms"
-		elseif key == "ufQbPracticeDistance" or key == "ufBallMaxDistance" or key == "ufPlayerMaxDistance" or key == "ufEspMaxDistance" or key == "ufMagRange" or key == "ufCatchRadius" or key == "ufTackleRange" or key == "ncInteractRange" then
+		elseif key == "ufQbPracticeDistance" or key == "ufBallMaxDistance" or key == "ufPlayerMaxDistance" or key == "ufEspMaxDistance" or key == "ufMagRange" or key == "ufCatchRadius" or key == "ufTackleRange" or key == "ncInteractRange" or key == "ncEspRange" then
 			return tostring(value) .. " st"
 		elseif key == "ufMagPull" or key == "ufCarryBurstSpeed" or key == "ufTackleSpeed" or key == "ufSpeedValue" or key == "ufDivePower" then
 			return tostring(value) .. " st/s"
@@ -1129,6 +1134,20 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.9.0",
+			date = "2026-12-30",
+			name = "Ninja ESP Update",
+			summary = "New ESP for Ninja Civilization: ore rocks (Iron Ore first) and players with Age, Clan and Eyes. It runs with Enable cheats and needs no training server.",
+			features = {
+				"Ore ESP: draws ore rocks from Workspace.SHC_World.Resources with the Ore attribute and their distance. Iron ore only is on by default.",
+				"Player ESP: draws other players with Age, Clan (Surname) and Eyes (Eye plus EyesOwned) from the character attributes.",
+				"ESP range slider (default 400 studs). The Ninja page has a new ESP card and a Chakra card.",
+			},
+			fixes = {
+				"The ESP layer stays under the XTRAA window and adds no work while Enable cheats is off. Hidden entries are not redrawn.",
+			},
+		},
 		{
 			version = "3.8.0",
 			date = "2026-12-30",
@@ -14769,7 +14788,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 15_ninja.luau (966 lines)
+-- MODULE: 15_ninja.luau (983 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization Runtime
@@ -14783,6 +14802,8 @@ do
 --   * Auto chakra: sends Act("chakra", true) while Chakra is below MaxChakra
 --     and ChakraCharging is not set, then Act("chakra", false) once at full.
 --   * Instant interact: prompts lose their hold time and reach a bit further.
+--   * ESP: 16_ninja_esp.luau draws ore rocks (IronOre and more) and players with
+--     Age, Clan (Surname) and Eyes from the character attributes.
 -- Stay light: prompts use change events (no Workspace timer scan), values are
 -- read only on player, character and ReplicatedStorage.SHC, and per-frame work
 -- avoids closures.
@@ -15635,6 +15656,8 @@ V3.Ninja = (function()
 
 	-- Lifecycle --------------------------------------------------------------------------
 	local function shutdown()
+		local esp = V3.NinjaEsp
+		if esp ~= nil and esp.hide ~= nil then esp.hide() end
 		stopChakra(state.actRemote)
 		restoreAllValues()
 		restoreAllPrompts()
@@ -15657,6 +15680,7 @@ V3.Ninja = (function()
 		for index, text in ipairs(state.actions) do
 			actions[index] = text
 		end
+		local esp = (V3.NinjaEsp ~= nil and V3.NinjaEsp.getState ~= nil) and V3.NinjaEsp.getState() or nil
 		return {
 			enabled = Settings.state.ncEnabled == true and state.active == true,
 			inGame = state.inGame == true,
@@ -15676,6 +15700,12 @@ V3.Ninja = (function()
 			prompts = state.promptCount,
 			inRange = state.inRange,
 			promptEvents = state.promptEventsOk == true,
+			oreEsp = esp ~= nil and esp.oreEsp == true,
+			ironOnly = esp ~= nil and esp.ironOnly == true,
+			playerEsp = esp ~= nil and esp.playerEsp == true,
+			oreCount = esp ~= nil and esp.ores or 0,
+			rockCount = esp ~= nil and esp.rocks or 0,
+			playerCount = esp ~= nil and esp.players or 0,
 			actions = actions,
 		}
 	end
@@ -15689,7 +15719,7 @@ V3.Ninja = (function()
 		return true
 	end
 
-	local function runStep(s)
+	local function runStep(s, dt)
 		local now = state.time
 		local open = shellOpen()
 		updateGame(now)
@@ -15703,6 +15733,10 @@ V3.Ninja = (function()
 		updateDash(now, s, open)
 		updateChakra(now, s, open)
 		updatePrompts(now, s, open)
+		local esp = V3.NinjaEsp
+		if esp ~= nil and esp.step ~= nil then
+			guard("ninja:esp", "esp update", esp.step, dt)
+		end
 	end
 
 	function Ninja.start()
@@ -15723,11 +15757,13 @@ V3.Ninja = (function()
 		end
 		state.active = true
 		state.time += math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
-		guard("ninja:step", "runtime update", runStep, s)
+		guard("ninja:step", "runtime update", runStep, s, dt)
 	end
 
 	function Ninja.destroy()
 		if destroyedNinja then return end
+		local esp = V3.NinjaEsp
+		if esp ~= nil and esp.destroy ~= nil then esp.destroy() end
 		guard("ninja:destroy", "destroy", shutdown)
 		pcall(disconnectOne, state.promptConnAdded)
 		pcall(disconnectOne, state.promptConnRemoved)
@@ -15737,6 +15773,619 @@ V3.Ninja = (function()
 	end
 
 	return Ninja
+end)()
+end
+
+-- ============================================================================
+-- MODULE: 16_ninja_esp.luau (607 lines)
+-- ============================================================================
+do
+-- XTRAA V3 / Ninja Civilization ESP
+-- Draws ore rocks and players on screen while Enable cheats is on. It needs no
+-- training session and shares no state with the other cheats.
+-- Game facts from public Ninja Civilization dumps (2026-12-22 and 2026-12-26):
+--   * Ore rocks are Models under Workspace.SHC_World.Resources with the
+--     attribute Ore (for example "IronOre"); their child parts carry no name.
+--   * Character attributes: Age, Surname (the clan, "???" under 15), Eye ("None"
+--     when none), EyesOwned (comma list) and DisplayName.
+-- Rocks are listed once, then kept with Resource change events; without those
+-- events a slow rescan (every 3 s) takes over. Boxes and labels write only when
+-- their text, colour or place changes.
+V3.NinjaEsp = (function()
+	local Core = V3.Core
+	local Settings = V3.Settings
+	local Theme = V3.Theme
+	local P = Core.P
+	local Services = Core.Services
+	local Workspace = Services.Workspace
+	local Players = Services.Players
+	local localPlayer = Core.player
+
+	local Esp = {}
+	local destroyed = false
+
+	local PLAYER_POOL = 24
+	local ORE_POOL = 40
+	local INFO_REFRESH = 1.5
+	local ORE_RESCAN = 3.0
+	local ORE_RESCAN_IDLE = 60.0
+	local ROCK_HALF = 3.5
+	local PLAYER_COLOR = Color3.fromRGB(255, 120, 160)
+	local IRON_COLOR = Color3.fromRGB(225, 238, 255)
+	local ORE_COLOR = Color3.fromRGB(255, 200, 60)
+
+	local state = {
+		time = 0, layer = nil, layerShown = false,
+		orePool = {}, playerPool = {}, oreCand = {},
+		rocks = {}, rockSet = {}, rockAt = -100, rockEventsOk = nil, connAdded = nil, rockRes = nil,
+		info = {}, pruneAt = 0,
+		shownOres = 0, shownPlayers = 0,
+	}
+
+	-- Plain accessors keep pcall calls free of closures.
+	local function getAttr(inst, key) return inst:GetAttribute(key) end
+	local function getChild(inst, name) return inst:FindFirstChild(name) end
+	local function getDesc(inst) return inst:GetDescendants() end
+	local function getPivot(inst) return inst:GetPivot() end
+	local function getBBox(inst) return inst:GetBoundingBox() end
+	local function isPart(inst) return inst:IsA("BasePart") end
+	local function cfPosition(cf) return cf.Position end
+	local function readPos(part) return part.Position end
+	local function readParent(inst) return inst.Parent end
+	local function findRoot(char) return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart end
+	local function findHumanoid(char) return char:FindFirstChildOfClass("Humanoid") end
+	local function readHealth(hum) return hum.Health end
+	local function playerChar(plr) return plr.Character end
+	local function playersNow() return Players:GetPlayers() end
+	local function readCamera() return Workspace.CurrentCamera end
+	local function readCamPos(cam) return cam.CFrame.Position end
+	local function readViewport(cam) return cam.ViewportSize end
+	local function readAbsSize(gui) return gui.AbsoluteSize end
+	local function viewportPoint(cam, pos) return cam:WorldToViewportPoint(pos) end
+	local function connectAdded(res, fn) return res.DescendantAdded:Connect(fn) end
+	local function disconnectOne(conn) conn:Disconnect() end
+	local function destroyOne(inst) inst:Destroy() end
+
+	local function attrRaw(inst, key)
+		if inst == nil then return nil end
+		local ok, value = pcall(getAttr, inst, key)
+		if ok then return value end
+		return nil
+	end
+
+	local function attrText(inst, key)
+		local value = attrRaw(inst, key)
+		if type(value) == "string" then
+			value = string.gsub(value, "^%s*(.-)%s*$", "%1")
+			if value ~= "" then return value end
+		end
+		return nil
+	end
+
+	local function objectPosition(inst)
+		if inst == nil then return nil end
+		-- Parts read Position; Models use their pivot, then their bounds or parts.
+		local okPos, pos = pcall(readPos, inst)
+		if okPos and typeof(pos) == "Vector3" then return pos end
+		local ok, cf = pcall(getPivot, inst)
+		local pivot = nil
+		if ok and cf ~= nil then
+			local okP, ppos = pcall(cfPosition, cf)
+			if okP and typeof(ppos) == "Vector3" then
+				-- A zero pivot can mean the model never set one: keep it as the last choice.
+				if ppos.X ~= 0 or ppos.Y ~= 0 or ppos.Z ~= 0 then return ppos end
+				pivot = ppos
+			end
+		end
+		local okB, boxCf = pcall(getBBox, inst)
+		if okB and boxCf ~= nil then
+			local okC, cpos = pcall(cfPosition, boxCf)
+			if okC and typeof(cpos) == "Vector3" and (cpos.X ~= 0 or cpos.Y ~= 0 or cpos.Z ~= 0) then return cpos end
+		end
+		local okI, list = pcall(getDesc, inst)
+		if okI and type(list) == "table" then
+			local sx, sy, sz, n = 0, 0, 0, 0
+			for _, part in ipairs(list) do
+				local okPart, partCheck = pcall(isPart, part)
+				if okPart and partCheck == true then
+					local okP, ppos = pcall(readPos, part)
+					if okP and typeof(ppos) == "Vector3" then
+						sx += ppos.X; sy += ppos.Y; sz += ppos.Z; n += 1
+					end
+				end
+			end
+			if n > 0 then return Vector3.new(sx / n, sy / n, sz / n) end
+		end
+		return pivot
+	end
+
+	local function offsetPos(pos, dy)
+		return Vector3.new(pos.X, pos.Y + dy, pos.Z)
+	end
+
+	local function prettyOre(name)
+		local text = tostring(name or "Ore")
+		return (string.gsub(text, "(%l)(%u)", "%1 %2"))
+	end
+
+	local function oreNameOf(inst)
+		local value = attrText(inst, "Ore")
+		if value ~= nil then return value end
+		local name = tostring(inst.Name or "")
+		if string.find(string.lower(name), "ore", 1, true) ~= nil then return name end
+		return nil
+	end
+
+	local function makeRock(model, ore, pos)
+		local lower = string.lower(ore)
+		state.rockSet[model] = true
+		local rock = {
+			model = model, ore = ore, pretty = prettyOre(ore),
+			iron = string.find(lower, "iron", 1, true) ~= nil,
+			pos = pos, x = pos.X, y = pos.Y, z = pos.Z,
+		}
+		state.rocks[#state.rocks + 1] = rock
+		return rock
+	end
+
+	local function addRock(model)
+		if model == nil or state.rockSet[model] then return end
+		local ore = oreNameOf(model)
+		if ore == nil then return end
+		local pos = objectPosition(model)
+		if pos == nil then return end
+		makeRock(model, ore, pos)
+	end
+
+	local function onRockAdded(inst)
+		if destroyed or inst == nil then return end
+		if inst.ClassName == "Model" then
+			addRock(inst)
+			return
+		end
+		-- A part added into a rock that is not listed yet: try its parent model.
+		local okP, parent = pcall(readParent, inst)
+		if okP and parent ~= nil and parent.ClassName == "Model" and parent.Parent ~= nil then
+			addRock(parent)
+		end
+	end
+
+	local function resourcesFolder()
+		local ok, world = pcall(getChild, Workspace, "SHC_World")
+		if not ok or world == nil then return nil end
+		local ok2, res = pcall(getChild, world, "Resources")
+		if ok2 then return res end
+		return nil
+	end
+
+	local function connectRes(res)
+		if state.rockRes ~= res then
+			if state.connAdded ~= nil then pcall(disconnectOne, state.connAdded) end
+			state.connAdded = nil
+			state.rockRes = res
+			state.rockEventsOk = nil
+			state.rockAt = -100
+		end
+		if state.rockEventsOk ~= nil then return state.rockEventsOk end
+		local okA, added = pcall(connectAdded, res, onRockAdded)
+		if okA and added ~= nil then
+			state.connAdded = added
+			state.rockEventsOk = true
+		else
+			if added ~= nil then pcall(disconnectOne, added) end
+			state.rockEventsOk = false
+		end
+		return state.rockEventsOk
+	end
+
+	-- One full pass over Resources lists every ore rock again with a fresh place.
+	local function rebuildRocks()
+		state.rocks = {}
+		state.rockSet = {}
+		local res = resourcesFolder()
+		if res == nil then return end
+		local ok, list = pcall(getDesc, res)
+		if not ok or type(list) ~= "table" then return end
+		for _, inst in ipairs(list) do
+			if inst.ClassName == "Model" and not state.rockSet[inst] then
+				local ore = oreNameOf(inst)
+				if ore ~= nil then
+					local pos = objectPosition(inst)
+					if pos ~= nil then makeRock(inst, ore, pos) end
+				end
+			end
+		end
+	end
+
+	local function scanRocks(now)
+		local res = resourcesFolder()
+		if res == nil then
+			if state.rockRes ~= nil then
+				if state.connAdded ~= nil then pcall(disconnectOne, state.connAdded) end
+				state.connAdded = nil
+				state.rockRes = nil
+				state.rockEventsOk = nil
+			end
+			if #state.rocks > 0 then
+				state.rocks = {}
+				state.rockSet = {}
+			end
+			state.rockAt = now
+			return
+		end
+		local events = connectRes(res)
+		local every = events and ORE_RESCAN_IDLE or ORE_RESCAN
+		if now - state.rockAt < every then return end
+		state.rockAt = now
+		rebuildRocks()
+	end
+
+	-- Projection ---------------------------------------------------------------------
+	local function project(cam, pos)
+		local ok, screen = pcall(viewportPoint, cam, pos)
+		if not ok or typeof(screen) ~= "Vector3" then return nil end
+		if (screen.Z or 0) <= 0.001 then return nil end
+		return screen.X, screen.Y
+	end
+
+	local function readViewportSizeFor(cam)
+		local ok, size = pcall(readViewport, cam)
+		if ok and typeof(size) == "Vector2" and size.X > 0 and size.Y > 0 then return size end
+		local okGui, gsize = pcall(readAbsSize, Core.screenGui)
+		if okGui and typeof(gsize) == "Vector2" and gsize.X > 0 and gsize.Y > 0 then return gsize end
+		return Vector2.new(1280, 720)
+	end
+
+	-- Returns the camera, the screen size and the point distances are read from.
+	-- One shared table is filled each frame to keep the per-frame work free of garbage.
+	local ctx = { cam = nil, vp = nil, focus = nil }
+	local function frameContext()
+		local okC, cam = pcall(readCamera)
+		if not okC or cam == nil then return nil end
+		local vp = readViewportSizeFor(cam)
+		local focus = nil
+		local char = localPlayer ~= nil and localPlayer.Character or nil
+		if char ~= nil then
+			local okR, root = pcall(findRoot, char)
+			if okR and root ~= nil then focus = objectPosition(root) end
+		end
+		if focus == nil then
+			local okP, pos = pcall(readCamPos, cam)
+			if okP and typeof(pos) == "Vector3" then focus = pos end
+		end
+		ctx.cam, ctx.vp, ctx.focus = cam, vp, focus
+		return ctx
+	end
+
+	-- Screen entries -------------------------------------------------------------------
+	local function ensureLayer()
+		local layer = state.layer
+		if layer ~= nil and layer.Parent ~= nil then return layer end
+		if Core.destroyed or Core.screenGui == nil then return nil end
+		layer = Theme.frame(Core.screenGui, "NinjaEspLayer", 0, 0, 0, 0, P.Black, 0, 1, 3)
+		layer.Size = UDim2.fromScale(1, 1)
+		layer.Active = false
+		layer.Visible = false
+		state.layer = layer
+		state.layerShown = false
+		return layer
+	end
+
+	local function makeLabel(parent, name, width, height, color, zindex)
+		local label = Theme.label(parent, name, "", 0, 0, width, height, 10, color, true, Theme.CENTER, zindex)
+		label.Visible = false
+		local stroke = Theme.stroke(label, P.MidnightDeep, 0.15, 1.4)
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+		return label
+	end
+
+	local function ensureEntry(pool, index, prefix, labelWidth, labelHeight)
+		local entry = pool[index]
+		if entry ~= nil then return entry end
+		local layer = state.layer
+		local box = Theme.frame(layer, prefix .. "Box" .. index, 0, 0, 10, 10, P.Black, 0, 1, 2)
+		box.Visible = false
+		local boxStroke = Theme.stroke(box, IRON_COLOR, 0.1, 1.2)
+		local label = makeLabel(layer, prefix .. "Label" .. index, labelWidth, labelHeight, IRON_COLOR, 3)
+		entry = { box = box, boxStroke = boxStroke, label = label, x = -1, y = -1, w = -1, h = -1, lx = -1, ly = -1, text = nil, color = nil }
+		pool[index] = entry
+		return entry
+	end
+
+	local function placeBox(entry, left, top, width, height, color)
+		if entry.x ~= left or entry.y ~= top then
+			entry.x, entry.y = left, top
+			entry.box.Position = UDim2.fromOffset(left, top)
+		end
+		if entry.w ~= width or entry.h ~= height then
+			entry.w, entry.h = width, height
+			entry.box.Size = UDim2.fromOffset(width, height)
+		end
+		if entry.color ~= color then
+			entry.color = color
+			entry.boxStroke.Color = color
+		end
+		if entry.box.Visible ~= true then entry.box.Visible = true end
+	end
+
+	local function placeLabel(entry, left, top, text, color)
+		if entry.lx ~= left or entry.ly ~= top then
+			entry.lx, entry.ly = left, top
+			entry.label.Position = UDim2.fromOffset(left, top)
+		end
+		if entry.text ~= text then
+			entry.text = text
+			entry.label.Text = text
+		end
+		if entry.labelColor ~= color then
+			entry.labelColor = color
+			entry.label.TextColor3 = color
+		end
+		if entry.label.Visible ~= true then entry.label.Visible = true end
+	end
+
+	local function hideEntries(pool, from)
+		for index = from, #pool do
+			local entry = pool[index]
+			if entry.box.Visible then entry.box.Visible = false end
+			if entry.label.Visible then entry.label.Visible = false end
+		end
+	end
+
+	local function hideLayer()
+		hideEntries(state.orePool, 1)
+		hideEntries(state.playerPool, 1)
+		state.shownOres = 0
+		state.shownPlayers = 0
+		local layer = state.layer
+		if state.layerShown and layer ~= nil then
+			state.layerShown = false
+			if layer.Parent ~= nil then layer.Visible = false end
+		end
+	end
+
+	-- Ores -----------------------------------------------------------------------------
+	local function byDistance(a, b)
+		return a.d < b.d
+	end
+
+	local function updateOres(s, ctx, rangeSq)
+		local cam, vp, focus = ctx.cam, ctx.vp, ctx.focus
+		local ironOnly = s.ncOreIronOnly == true
+		local rocks = state.rocks
+		local cand = state.oreCand
+		local count = 0
+		local index = #rocks
+		while index >= 1 do
+			local rock = rocks[index]
+			if rock.model.Parent == nil then
+				state.rockSet[rock.model] = nil
+				table.remove(rocks, index)
+			elseif focus ~= nil and (rock.iron or not ironOnly) then
+				local dx, dy, dz = rock.x - focus.X, rock.y - focus.Y, rock.z - focus.Z
+				local distSq = dx * dx + dy * dy + dz * dz
+				if distSq <= rangeSq then
+					count += 1
+					local item = cand[count]
+					if item == nil then
+						item = {}
+						cand[count] = item
+					end
+					item.rock = rock
+					item.d = distSq
+				end
+			end
+			index -= 1
+		end
+		for extra = count + 1, #cand do cand[extra] = nil end
+		if count > 1 then table.sort(cand, byDistance) end
+		local shown = 0
+		for position = 1, count do
+			if shown >= ORE_POOL then break end
+			local rock = cand[position].rock
+			local topX, topY = project(cam, offsetPos(rock.pos, ROCK_HALF))
+			if topX ~= nil then
+				local botX, botY = project(cam, offsetPos(rock.pos, -ROCK_HALF))
+				if botX ~= nil then
+					local cx = (topX + botX) * 0.5
+					if cx > -160 and cx < vp.X + 160 and topY > -200 and topY < vp.Y + 220 then
+						local y1, y2 = math.min(topY, botY), math.max(topY, botY)
+						local boxH = math.clamp(y2 - y1, 8, 400)
+						local left = math.floor(cx - boxH * 0.5)
+						local top = math.floor(y1)
+						local color = rock.iron and IRON_COLOR or ORE_COLOR
+						shown += 1
+						local entry = ensureEntry(state.orePool, shown, "Ore", 180, 14)
+						placeBox(entry, left, top, math.floor(boxH), math.floor(boxH), color)
+						local dist = math.floor(math.sqrt(cand[position].d) + 0.5)
+						placeLabel(entry, math.floor(cx - 90), top - 15, rock.pretty .. "  " .. tostring(dist) .. " st", color)
+					end
+				end
+			end
+		end
+		hideEntries(state.orePool, shown + 1)
+		state.shownOres = shown
+	end
+
+	-- Players --------------------------------------------------------------------------
+	local function buildInfo(char)
+		local info = state.info[char]
+		if info == nil then
+			info = {}
+			state.info[char] = info
+		end
+		info.at = state.time
+		info.name = attrText(char, "DisplayName")
+		local age = tonumber(attrRaw(char, "Age"))
+		info.age = age ~= nil and math.floor(age) or nil
+		info.clan = attrText(char, "Surname") or attrText(char, "Clan")
+		info.eye = attrText(char, "Eye")
+		info.owned = attrText(char, "EyesOwned")
+		return info
+	end
+
+	local function infoFor(char)
+		local info = state.info[char]
+		if info ~= nil and state.time - info.at < INFO_REFRESH then return info end
+		return buildInfo(char)
+	end
+
+	local function eyeLabel(info)
+		local eye = info.eye
+		if eye == nil and info.owned == nil then return "?" end
+		local equipped = (eye ~= nil and eye ~= "None") and eye or nil
+		local extra = nil
+		if info.owned ~= nil then
+			for item in string.gmatch(info.owned, "[^,]+") do
+				local name = string.match(item, "^%s*(.-)%s*$")
+				if name ~= "" and name ~= "None" and name ~= equipped then
+					extra = extra == nil and name or (extra .. ", " .. name)
+				end
+			end
+		end
+		if equipped == nil then return extra or "none" end
+		if extra ~= nil then return equipped .. " +" .. extra end
+		return equipped
+	end
+
+	local function updatePlayers(s, ctx, rangeSq)
+		local cam, vp, focus = ctx.cam, ctx.vp, ctx.focus
+		local shown = 0
+		local okList, players = pcall(playersNow)
+		if okList and type(players) == "table" then
+			for _, plr in ipairs(players) do
+				if shown >= PLAYER_POOL then break end
+				if plr ~= localPlayer then
+					local okChar, char = pcall(playerChar, plr)
+					if okChar and char ~= nil and char.Parent ~= nil then
+						local okRoot, part = pcall(findRoot, char)
+						local pos = (okRoot and part ~= nil) and objectPosition(part) or nil
+						if pos ~= nil and focus ~= nil then
+							local dx, dy, dz = pos.X - focus.X, pos.Y - focus.Y, pos.Z - focus.Z
+							local distSq = dx * dx + dy * dy + dz * dz
+							if distSq <= rangeSq then
+								local alive = true
+								local okHum, hum = pcall(findHumanoid, char)
+								if okHum and hum ~= nil then
+									local okH, hp = pcall(readHealth, hum)
+									if okH and type(hp) == "number" and hp <= 0 then alive = false end
+								end
+								local hx, hy = nil, nil
+								if alive then
+									hx, hy = project(cam, offsetPos(pos, 2.8))
+								end
+								if hx ~= nil then
+									local fx, fy = project(cam, offsetPos(pos, -3.0))
+									if fx ~= nil then
+										local cx = (hx + fx) * 0.5
+										if cx > -220 and cx < vp.X + 220 and hy > -240 and hy < vp.Y + 240 then
+											local y1, y2 = math.min(hy, fy), math.max(hy, fy)
+											local boxH = math.clamp(y2 - y1, 26, 520)
+											local boxW = math.clamp(boxH * 0.48, 16, 260)
+											local left = math.floor(cx - boxW * 0.5)
+											local top = math.floor(y1)
+											shown += 1
+											local entry = ensureEntry(state.playerPool, shown, "Player", 440, 30)
+											placeBox(entry, left, top, math.floor(boxW), math.floor(boxH), PLAYER_COLOR)
+											local info = infoFor(char)
+											local name = info.name
+											if name == nil then
+												local shownName = plr.DisplayName
+												name = (type(shownName) == "string" and shownName ~= "") and shownName or tostring(plr.Name or char.Name or "Player")
+											end
+											local dist = math.floor(math.sqrt(distSq) + 0.5)
+											local line1 = name .. "  |  " .. tostring(dist) .. " st"
+											local line2 = "Age " .. (info.age ~= nil and tostring(info.age) or "?") .. "  |  Clan " .. (info.clan or "?") .. "  |  Eyes " .. eyeLabel(info)
+											placeLabel(entry, math.floor(cx - 220), top - 32, line1 .. "\n" .. line2, P.SoftWhite)
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		hideEntries(state.playerPool, shown + 1)
+		state.shownPlayers = shown
+	end
+
+	-- Public API -----------------------------------------------------------------------
+	function Esp.step(dt)
+		if destroyed or Core.destroyed then return end
+		local s = Settings.state
+		local oreOn = s.ncEnabled == true and s.ncOreEsp == true
+		local playerOn = s.ncEnabled == true and s.ncPlayerEsp == true
+		if not oreOn and not playerOn then
+			hideLayer()
+			return
+		end
+		state.time += math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
+		local ctx = frameContext()
+		if ctx == nil or ctx.focus == nil or ensureLayer() == nil then
+			hideLayer()
+			return
+		end
+		local range = math.clamp(tonumber(s.ncEspRange) or 400, 50, 3000)
+		local rangeSq = range * range
+		if oreOn then
+			scanRocks(state.time)
+			updateOres(s, ctx, rangeSq)
+		else
+			state.shownOres = 0
+			hideEntries(state.orePool, 1)
+		end
+		if playerOn then
+			updatePlayers(s, ctx, rangeSq)
+		else
+			state.shownPlayers = 0
+			hideEntries(state.playerPool, 1)
+		end
+		if state.time - state.pruneAt > 15 then
+			state.pruneAt = state.time
+			for char in pairs(state.info) do
+				if char.Parent == nil then state.info[char] = nil end
+			end
+		end
+		local want = (state.shownOres + state.shownPlayers) > 0
+		if state.layerShown ~= want then
+			state.layerShown = want
+			state.layer.Visible = want
+		end
+	end
+
+	function Esp.hide()
+		hideLayer()
+	end
+
+	function Esp.getState()
+		local s = Settings.state
+		return {
+			oreEsp = s.ncOreEsp == true,
+			ironOnly = s.ncOreIronOnly == true,
+			playerEsp = s.ncPlayerEsp == true,
+			ores = state.shownOres,
+			players = state.shownPlayers,
+			rocks = #state.rocks,
+		}
+	end
+
+	function Esp.destroy()
+		if destroyed then return end
+		destroyed = true
+		pcall(disconnectOne, state.connAdded)
+		state.connAdded = nil
+		local layer = state.layer
+		state.layer = nil
+		state.layerShown = false
+		state.orePool, state.playerPool, state.oreCand = {}, {}, {}
+		state.rocks, state.rockSet, state.info = {}, {}, {}
+		state.rockRes, state.rockEventsOk = nil, nil
+		state.shownOres, state.shownPlayers = 0, 0
+		if layer ~= nil and layer.Parent ~= nil then pcall(destroyOne, layer) end
+	end
+
+	return Esp
 end)()
 end
 
@@ -24107,7 +24756,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (383 lines)
+-- MODULE: 35_page_ninja.luau (426 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization
@@ -24242,7 +24891,7 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "ninja", 8, 8, 22, P.CobaltSoft, "Icon_controlNinja")
 		Theme.label(control, "Title", "Ninja Civilization Control Center", 62, 12, 460, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Infinite dashes, instant interact and quiet helpers. Only your own client changes.", 62, 34, 640, 16, 9, P.Muted, false)
+		local sub = Theme.label(control, "Sub", "Dashes, chakra, instant interact and ESP. Only your own client changes.", 62, 34, 640, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		Theme.label(control, "EnableLabel", "ENABLE CHEATS", 760, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
 		Ui.bindToggle(control, "ncEnabled", W - 12 - 54, 14, nil, {})
@@ -24252,33 +24901,50 @@ do
 	end
 
 	local function buildDashCard(page, refs)
-		local c = card(page, "NinjaDashCard", 0, 204, 330, 464, "Dashes", "performance")
-		Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold timers at 0 and dash while moving", { height = 40 })
-		Ui.sliderRow(c, "ncDashInterval", 10, 86, 310, "Dash delay", "Time between dash sends", nil, { height = 46, controlWidth = 112 })
-		local status = Theme.label(c, "DashStatus", "Infinite dashes: off", 14, 138, 302, 16, 8, P.CobaltSoft, true)
+		local c = card(page, "NinjaDashCard", 0, 204, 330, 228, "Dashes", "performance")
+		local dashRow = Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold timers at 0 and dash while moving", { height = 40 })
+		Ui.sliderRow(c, "ncDashInterval", 10, 86, 310, "Dash delay", "Time between dash sends", nil, { height = 42, controlWidth = 104 })
+		local status = Theme.label(c, "DashStatus", "Infinite dashes: off", 14, 134, 302, 16, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
-		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 158, 302, 16, 8, P.CobaltSoft, true)
+		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 152, 302, 16, 8, P.CobaltSoft, true)
 		detail.TextTruncate = Enum.TextTruncate.AtEnd
-		Ui.toggleRow(c, "ncStamina", 10, 186, 310, "Infinite stamina", "Hold local stamina values at their top", { height = 40 })
-		Ui.toggleRow(c, "ncChakra", 10, 228, 310, "Auto chakra", "Hold the chakra charge until full", { height = 40 })
-		Ui.sliderRow(c, "ncChakraInterval", 10, 270, 310, "Chakra delay", "Time between chakra holds", nil, { height = 46, controlWidth = 112 })
-		Theme.wrapLabel(c, "DashNote", "Infinite dashes re-sends the dash action while you move. Press your own dash key once so the script learns it. Until then it sends Act(\"dash\", \"F\"). Auto chakra sends Act(\"chakra\", true) while Chakra is below MaxChakra and releases it at full. A short dash delay sends more dashes; raise it if the game kicks you.", 14, 322, 302, 84, 8, P.Faint, false)
+		local staminaRow = Ui.toggleRow(c, "ncStamina", 10, 172, 310, "Infinite stamina", "Hold local stamina values at their top", { height = 40 })
+		Theme.attachTooltip(dashRow.Row, "Press your dash key once to learn it", false)
+		Theme.attachTooltip(staminaRow.Row, "Holds local Stamina or Energy at max", false)
 		refs.dash = { status = status, detail = detail }
 	end
 
-	local function buildInteractCard(page, refs)
-		local c = card(page, "NinjaInteractCard", 337, 204, 330, 464, "Instant Interact", "cube")
-		Ui.toggleRow(c, "ncInteractEnabled", 10, 44, 310, "Instant interact", "Remove prompt hold time", { height = 40 })
-		Ui.sliderRow(c, "ncInteractRange", 10, 86, 310, "Interact range", "Studs to reach a prompt", nil, { height = 46, controlWidth = 112 })
-		Ui.toggleRow(c, "ncInteractNoLos", 10, 136, 310, "Interact through walls", "Ignore prompt line of sight", { height = 40 })
-		local status = Theme.label(c, "InteractStatus", "Instant interact: off", 14, 186, 302, 16, 8, P.CobaltSoft, true)
+	local function buildChakraCard(page, refs)
+		local c = card(page, "NinjaChakraCard", 337, 204, 330, 132, "Chakra", "ninja")
+		local chakraRow = Ui.toggleRow(c, "ncChakra", 10, 44, 310, "Auto chakra", "Hold the chakra charge until full", { height = 38 })
+		Ui.sliderRow(c, "ncChakraInterval", 10, 84, 310, "Chakra delay", "Time between chakra holds", nil, { height = 42, controlWidth = 104 })
+		Theme.attachTooltip(chakraRow.Row, "Charges to full, then lets go", false)
+	end
+
+	local function buildEspCard(page, refs)
+		local c = card(page, "NinjaEspCard", 0, 436, 330, 232, "ESP", "eye")
+		Ui.toggleRow(c, "ncOreEsp", 10, 44, 310, "Ore ESP", "Show ore rocks and their ore name", { height = 38 })
+		Ui.toggleRow(c, "ncOreIronOnly", 10, 84, 310, "Iron ore only", "Hide ores that are not iron", { height = 38 })
+		Ui.toggleRow(c, "ncPlayerEsp", 10, 124, 310, "Player ESP", "Show Age, Clan and Eyes", { height = 38 })
+		Ui.sliderRow(c, "ncEspRange", 10, 164, 310, "ESP range", "Studs to show", nil, { height = 42, controlWidth = 104 })
+		local status = Theme.label(c, "EspStatus", "ESP: off", 14, 208, 302, 14, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
-		Theme.label(c, "InteractSection", "PROMPT READOUT", 14, 214, 200, 14, 7, P.Muted, true)
-		local _, promptsValue = infoRow(c, "InteractPromptsRow", 10, 232, 310, "Prompts changed", "--")
-		local _, rangeValue = infoRow(c, "InteractRangeRow", 10, 261, 310, "Prompts in range", "--")
-		local _, holdValue = infoRow(c, "InteractHoldRow", 10, 290, 310, "Hold time", "--")
-		Theme.wrapLabel(c, "InteractNoteA", "ProximityPrompts within range lose their hold time, so one press is enough. Range never goes below the prompt's own reach.", 14, 330, 302, 44, 8, P.Faint, false)
-		Theme.wrapLabel(c, "InteractNoteB", "Chests, scrolls, doors, shops and other prompt objects count. Original prompt values come back when the switch is off.", 14, 382, 302, 44, 8, P.Faint, false)
+		refs.esp = { status = status }
+	end
+
+	local function buildInteractCard(page, refs)
+		local c = card(page, "NinjaInteractCard", 337, 340, 330, 328, "Instant Interact", "cube")
+		Ui.toggleRow(c, "ncInteractEnabled", 10, 44, 310, "Instant interact", "Remove prompt hold time", { height = 38 })
+		Ui.sliderRow(c, "ncInteractRange", 10, 84, 310, "Interact range", "Studs to reach a prompt", nil, { height = 42, controlWidth = 104 })
+		Ui.toggleRow(c, "ncInteractNoLos", 10, 128, 310, "Interact through walls", "Ignore prompt line of sight", { height = 38 })
+		local status = Theme.label(c, "InteractStatus", "Instant interact: off", 14, 170, 302, 14, 8, P.CobaltSoft, true)
+		status.TextTruncate = Enum.TextTruncate.AtEnd
+		Theme.label(c, "InteractSection", "PROMPT READOUT", 14, 190, 200, 12, 7, P.Muted, true)
+		local _, promptsValue = infoRow(c, "InteractPromptsRow", 10, 204, 310, "Prompts changed", "--")
+		local _, rangeValue = infoRow(c, "InteractRangeRow", 10, 232, 310, "Prompts in range", "--")
+		local _, holdValue = infoRow(c, "InteractHoldRow", 10, 260, 310, "Hold time", "--")
+		Theme.wrapLabel(c, "InteractNoteA", "Prompts in range lose their hold time, so one press is enough. Range never goes below the prompt's own reach.", 14, 288, 302, 22, 8, P.Faint, false)
+		Theme.wrapLabel(c, "InteractNoteB", "Original prompt values come back when the switch is off.", 14, 310, 302, 14, 8, P.Faint, false)
 		refs.interact = { status = status, prompts = promptsValue, inRange = rangeValue, hold = holdValue }
 	end
 
@@ -24341,6 +25007,9 @@ do
 			end
 			if s.ncChakra == true then
 				table.insert(bits, "Chakra")
+			end
+			if s.ncOreEsp == true or s.ncPlayerEsp == true then
+				table.insert(bits, "ESP")
 			end
 			setText(refs.summary, "Cheats ON  |  " .. table.concat(bits, "  |  "))
 			setColor(refs.summary, P.CobaltSoft)
@@ -24460,6 +25129,27 @@ do
 			end
 			setText(r.actions, actionsText)
 		end
+
+		local es = refs.esp
+		if es ~= nil then
+			if not on then
+				setText(es.status, "ESP: off  |  turn on Enable cheats")
+				setColor(es.status, P.Amber)
+			elseif s.ncOreEsp ~= true and s.ncPlayerEsp ~= true then
+				setText(es.status, "ESP: off")
+				setColor(es.status, P.Muted)
+			else
+				local parts = {}
+				if s.ncOreEsp == true then
+					table.insert(parts, tostring(st.oreCount or 0) .. " ores  |  " .. tostring(st.rockCount or 0) .. " rocks")
+				end
+				if s.ncPlayerEsp == true then
+					table.insert(parts, tostring(st.playerCount or 0) .. " players")
+				end
+				setText(es.status, "ESP: ON  |  " .. table.concat(parts, "  |  ") .. " on screen")
+				setColor(es.status, P.Green)
+			end
+		end
 	end
 
 	local function build(host)
@@ -24468,6 +25158,8 @@ do
 		buildBanner(page, refs)
 		buildControl(page, refs)
 		buildDashCard(page, refs)
+		buildChakraCard(page, refs)
+		buildEspCard(page, refs)
 		buildInteractCard(page, refs)
 		buildReadoutCard(page, refs)
 		refreshLive(refs, os.clock(), true)
