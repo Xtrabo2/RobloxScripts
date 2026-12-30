@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1382 lines)
+-- MODULE: 00_core.luau (1396 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.6.0",
+		Version = "3.7.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -1129,6 +1129,20 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.7.0",
+			date = "2026-12-30",
+			name = "Ninja Optimization Update",
+			summary = "The Ninja Civilization runtime is smaller and lighter. Insta Interact, Infinite Stamina and Infinite Dash behave as before.",
+			features = {
+				"Values and attributes share one tracked list, and hot paths no longer create closures. The humanoid and root part are cached for the moving check.",
+				"Prompt safety passes run at 0.5 s only while the window is open and at 2.5 s while it is closed. Prompt adds and removals apply at once.",
+			},
+			fixes = {
+				"Removed duplicate value pipelines, the guard lookup table and unused start code from the Ninja runtime.",
+				"Prompt counts update as soon as a prompt is removed. The page caches the game pill stroke.",
+			},
+		},
 		{
 			version = "3.6.0",
 			date = "2026-12-30",
@@ -14715,25 +14729,22 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 15_ninja.luau (1139 lines)
+-- MODULE: 15_ninja.luau (930 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization Runtime
--- Quiet client-side cheats for Ninja Civilization (Fresh_Pemmican):
+-- Quiet client-side cheats for Ninja Civilization (Fresh_Pemmican), all behind
+-- the Ninja page Enable cheats switch (ncEnabled). No training session and no
+-- state shared with other features.
 --   * Infinite dashes: holds local dash cooldown values at zero and re-sends
---     the dash action while you move. The dash action is learned from your own
---     dash press. Until it is learned, Act("dash", true) is tried.
+--     the dash action while you move. It learns that action from your own dash
+--     press; until then it tries Act("dash", true).
 --   * Infinite stamina: holds local stamina or energy values at the top value.
---   * Auto chakra: repeats the game chakra action (ReplicatedStorage.SHC
---     .Remotes.Act, "chakra", true) on a timer.
---   * Instant interact: ProximityPrompts lose their hold time and reach a bit
---     further on your client. Original prompt values come back when it is off.
--- Every cheat follows the Ninja page Enable cheats switch (ncEnabled). This
--- module does not use the training server session.
--- The runtime stays light: it never scans Workspace or ReplicatedStorage on a
--- timer. Prompts are tracked with DescendantAdded and DescendantRemoving
--- events after one collection pass. Values are read only on the player and the
--- character. The remote hook only does work while Infinite dashes is on.
+--   * Auto chakra: sends Act("chakra", true) on a timer.
+--   * Instant interact: prompts lose their hold time and reach a bit further.
+-- Stay light: prompts use change events (no Workspace timer scan), values are
+-- read only on player, character and ReplicatedStorage.SHC, and per-frame work
+-- avoids closures.
 V3.Ninja = (function()
 	local Core = V3.Core
 	local Settings = V3.Settings
@@ -14744,11 +14755,10 @@ V3.Ninja = (function()
 
 	local Ninja = {}
 	local destroyedNinja = false
-	local startedNinja = false
 
 	local SCAN_EVERY = 1.0
 	local PROMPT_CHECK_EVERY = 0.5
-	local PROMPT_RESCAN_EVERY = 2.5
+	local PROMPT_IDLE_EVERY = 2.5
 	local GAME_CHECK_EVERY = 1.0
 	local ACT_SEARCH_EVERY = 2.0
 	local SHC_SCAN_EVERY = 3.0
@@ -14763,67 +14773,29 @@ V3.Ninja = (function()
 	local DASH_ACTIONS = { "dash", "shunshin", "flashstep" }
 	local CHAT_REMOTE_WORDS = { "chat", "message", "say", "report", "feedback" }
 
-	local GUARDS = {
-		step = { key = "ninja:step", stage = "runtime update" },
-		shutdown = { key = "ninja:shutdown", stage = "shutdown" },
-		destroy = { key = "ninja:destroy", stage = "destroy" },
-	}
-
 	local state = {
-		time = 0,
-		active = false,
-		inGame = false,
-		gameCheckedAt = -10,
-		-- Dash, stamina and chakra value tracking.
-		scanAt = -10,
-		valueEntries = {},
-		attrEntries = {},
-		timerCount = 0,
-		chargeCount = 0,
-		staminaCount = 0,
-		chakraCount = 0,
+		time = 0, active = false, inGame = false, gameCheckedAt = -10,
+		-- Tracked values and attributes: one entry list, two lookup maps.
+		scanAt = -10, entries = {}, valIndex = {}, attrIndex = {},
+		timerCount = 0, chargeCount = 0, staminaCount = 0, chakraCount = 0,
 		-- Remote hook and dash resend.
-		hookTried = false,
-		hookOk = false,
-		watchRemotes = false,
-		dashRequest = nil,
-		dashLabel = nil,
-		replaying = false,
-		actions = {},
-		actionSet = {},
-		autoMode = "off",
-		replays = 0,
-		actDash = 0,
-		lastDashAt = -10,
+		hookTried = false, hookOk = false, watchRemotes = false,
+		dashRequest = nil, dashLabel = nil, replaying = false,
+		actions = {}, actionSet = {}, autoMode = "off",
+		replays = 0, actDash = 0, lastDashAt = -10,
+		moveChar = nil, moveHum = nil, moveRoot = nil,
 		-- Act remote.
-		actRemote = nil,
-		actSearchAt = -10,
-		lastChakra = -10,
-		chakraSent = 0,
+		actRemote = nil, actSearchAt = -10, lastChakra = -10, chakraSent = 0,
 		-- Shared framework values under ReplicatedStorage.SHC.
-		shcAt = -10,
-		shcCandidates = {},
+		shcAt = -10, shcCandidates = {},
 		-- Instant interact prompts.
-		prompts = {},
-		pendingPrompts = {},
-		promptOrig = {},
-		promptsReady = false,
-		promptEventsOk = nil,
-		promptConnAdded = nil,
-		promptConnRemoved = nil,
-		promptScanAt = -10,
-		promptCheckAt = -10,
-		promptConfig = "",
-		promptCount = 0,
-		inRange = 0,
+		prompts = {}, pendingPrompts = {}, promptOrig = {},
+		promptsReady = false, promptEventsOk = nil,
+		promptConnAdded = nil, promptConnRemoved = nil,
+		promptScanAt = -10, promptCheckAt = -10,
+		promptRange = -1, promptNoLos = false, promptDirty = false,
+		promptCount = 0, inRange = 0,
 	}
-
-	local function clamp(value, lo, hi)
-		if hi < lo then
-			return lo
-		end
-		return math.clamp(value, lo, hi)
-	end
 
 	local function normName(name)
 		return (string.gsub(string.lower(tostring(name or "")), "[^a-z0-9]", ""))
@@ -14831,9 +14803,7 @@ V3.Ninja = (function()
 
 	local function hasAny(text, words)
 		for _, word in ipairs(words) do
-			if string.find(text, word, 1, true) ~= nil then
-				return true
-			end
+			if string.find(text, word, 1, true) ~= nil then return true end
 		end
 		return false
 	end
@@ -14841,24 +14811,14 @@ V3.Ninja = (function()
 	-- Returns "cooldown", "charge", "stamina", "chakra" or nil for a value name.
 	local function classifyName(name)
 		local n = normName(name)
-		if n == "" then
-			return nil
-		end
+		if n == "" then return nil end
 		if hasAny(n, DASH_WORDS) then
-			if hasAny(n, COOL_WORDS) and not hasAny(n, COOL_SKIP) then
-				return "cooldown"
-			end
-			if hasAny(n, CHARGE_WORDS) and not hasAny(n, CHARGE_SKIP) then
-				return "charge"
-			end
+			if hasAny(n, COOL_WORDS) and not hasAny(n, COOL_SKIP) then return "cooldown" end
+			if hasAny(n, CHARGE_WORDS) and not hasAny(n, CHARGE_SKIP) then return "charge" end
 			return nil
 		end
-		if hasAny(n, { "stamina", "energy" }) and not hasAny(n, VITAL_SKIP) then
-			return "stamina"
-		end
-		if hasAny(n, { "chakra" }) and not hasAny(n, VITAL_SKIP) then
-			return "chakra"
-		end
+		if hasAny(n, { "stamina", "energy" }) and not hasAny(n, VITAL_SKIP) then return "stamina" end
+		if hasAny(n, { "chakra" }) and not hasAny(n, VITAL_SKIP) then return "chakra" end
 		return nil
 	end
 
@@ -14867,235 +14827,207 @@ V3.Ninja = (function()
 			return s.ncDashEnabled == true
 		elseif kind == "stamina" then
 			return s.ncStamina == true
-		elseif kind == "chakra" then
-			return s.ncChakra == true
-		end
+		elseif kind == "chakra" then return s.ncChakra == true end
 		return false
 	end
 
-	local function protect(name, fn, ...)
-		local guard = GUARDS[name]
-		if guard == nil then
-			return false
-		end
-		return Errors.guard(guard.key, "Ninja Civilization", "A Ninja Civilization update step failed", "Other Ninja Civilization features keep running. Check Error Logs, then rejoin if it repeats.", guard.stage, fn, ...)
+	local function guard(key, stage, fn, ...)
+		return Errors.guard(key, "Ninja Civilization", "A Ninja Civilization update step failed", "Other Ninja Civilization features keep running. Check Error Logs, then rejoin if it repeats.", stage, fn, ...)
+	end
+
+	-- Small protected accessors. pcall with plain functions keeps hot paths free of closures.
+	local function getKey(inst, key) return inst[key] end
+	local function setKey(inst, key, value) inst[key] = value end
+	local function getValue(inst) return inst.Value end
+	local function setValue(inst, value) inst.Value = value end
+	local function findRoot(char) return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart end
+	local function vecParts(value) return tonumber(value.X), tonumber(value.Y), tonumber(value.Z) end
+	local function fireAct(act, action) act:FireServer(action, true) end
+	local function disconnectOne(conn) conn:Disconnect() end
+
+	local function readProp(inst, key)
+		local ok, value = pcall(getKey, inst, key)
+		if ok then return value end
+		return nil
 	end
 
 	local function shellOpen()
 		local shell = V3.Shell
-		if shell == nil or type(shell.isVisible) ~= "function" then
-			return false
-		end
+		if shell == nil or type(shell.isVisible) ~= "function" then return false end
 		local ok, visible = pcall(shell.isVisible)
 		return ok and visible == true
 	end
 
 	-- Game detection ---------------------------------------------------------------
-	local function detectGame()
-		local ok, result = pcall(function()
-			local known = Core.KnownGames or {}
-			local placeId = tostring(game.PlaceId or "")
-			local gameId = tostring(game.GameId or "")
-			if (known.places and known.places[placeId] ~= nil) or (known.universes and known.universes[gameId] ~= nil) then
-				return true
-			end
-			local name = string.lower(tostring(game.Name or ""))
-			return string.find(name, "ninja civilization", 1, true) ~= nil
-		end)
-		return ok and result == true
-	end
-
-	function Ninja.isGame()
-		return detectGame()
+	local function detectGameNow()
+		local known = Core.KnownGames or {}
+		local placeId = tostring(game.PlaceId or "")
+		local gameId = tostring(game.GameId or "")
+		if (known.places and known.places[placeId] ~= nil) or (known.universes and known.universes[gameId] ~= nil) then return true end
+		local name = string.lower(tostring(game.Name or ""))
+		return string.find(name, "ninja civilization", 1, true) ~= nil
 	end
 
 	local function updateGame(now)
-		if state.gameCheckedAt >= 0 and now - state.gameCheckedAt < GAME_CHECK_EVERY then
-			return
-		end
+		if state.gameCheckedAt >= 0 and now - state.gameCheckedAt < GAME_CHECK_EVERY then return end
 		state.gameCheckedAt = now
-		state.inGame = detectGame()
+		local ok, result = pcall(detectGameNow)
+		state.inGame = ok and result == true
 	end
 
 	-- Value tracking ---------------------------------------------------------------
 	-- Entries keep the first value seen (orig) and restore it when a switch goes
 	-- off. Charges, stamina and chakra keep the top value seen (peak) instead.
-	local function readProp(inst, key)
-		local ok, value = pcall(function()
-			return inst[key]
-		end)
-		if ok then
-			return value
-		end
-		return nil
-	end
-
 	local function readEntry(entry)
-		local value
+		local ok, value
 		if entry.isAttr then
-			local ok, result = pcall(function()
-				return entry.inst:GetAttribute(entry.key)
-			end)
-			if ok then
-				value = result
-			end
+			ok, value = pcall(entry.inst.GetAttribute, entry.inst, entry.name)
 		else
-			value = readProp(entry.inst, "Value")
+			ok, value = pcall(getValue, entry.inst)
 		end
-		if type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
-			return value
-		end
+		if ok and type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then return value end
 		return nil
 	end
 
 	local function writeEntry(entry, value)
-		if entry.isInt and not entry.isAttr then
-			value = math.floor(value + 0.5)
-		end
-		if entry.isAttr then
-			local ok = pcall(function()
-				entry.inst:SetAttribute(entry.key, value)
-			end)
-			return ok
-		end
-		local ok = pcall(function()
-			entry.inst.Value = value
-		end)
-		return ok
+		if entry.isInt then value = math.floor(value + 0.5) end
+		if entry.isAttr then return (pcall(entry.inst.SetAttribute, entry.inst, entry.name, value)) end
+		return (pcall(setValue, entry.inst, value))
 	end
 
 	local function restoreEntry(entry)
 		local cur = readEntry(entry)
-		if cur == nil or cur == entry.orig then
-			return
-		end
+		if cur == nil or cur == entry.orig then return end
 		writeEntry(entry, entry.orig)
 	end
 
-	local function newValueEntry(inst, kind)
-		local value = readProp(inst, "Value")
-		if type(value) ~= "number" or value ~= value then
-			return nil
+	-- name is nil for NumberValue / IntValue objects and the attribute name for
+	-- attributes.
+	local function track(inst, name, kind, orig)
+		local entry = { inst = inst, name = name, isAttr = name ~= nil, isInt = false, kind = kind, orig = orig, peak = orig }
+		if entry.isAttr then
+			local map = state.attrIndex[inst]
+			if map == nil then
+				map = {}
+				state.attrIndex[inst] = map
+			end
+			map[name] = entry
+		else
+			entry.isInt = inst.ClassName == "IntValue"
+			state.valIndex[inst] = entry
 		end
-		return {
-			kind = kind,
-			isAttr = false,
-			isInt = inst.ClassName == "IntValue",
-			inst = inst,
-			key = "Value",
-			orig = value,
-			peak = value,
-		}
+		state.entries[#state.entries + 1] = entry
+	end
+
+	local function untrack(entry)
+		local inst = entry.inst
+		if entry.isAttr then
+			local map = state.attrIndex[inst]
+			if map ~= nil then
+				map[entry.name] = nil
+				if next(map) == nil then
+					state.attrIndex[inst] = nil
+				end
+			end
+		elseif state.valIndex[inst] == entry then
+			state.valIndex[inst] = nil
+		end
+	end
+
+	local function dropEntry(index)
+		local entry = state.entries[index]
+		untrack(entry)
+		table.remove(state.entries, index)
+	end
+
+	local function descendantsOf(inst)
+		local ok, list = pcall(inst.GetDescendants, inst)
+		return ok and type(list) == "table" and list or nil
+	end
+
+	-- The game keeps its values under ReplicatedStorage.SHC. Only that folder is
+	-- listed, and only every SHC_SCAN_EVERY seconds.
+	local function shcValues(rs)
+		local list = {}
+		local shc = rs:FindFirstChild("SHC")
+		if shc ~= nil then
+			for _, inst in ipairs(shc:GetDescendants()) do
+				local cls = inst.ClassName
+				if (cls == "NumberValue" or cls == "IntValue") and classifyName(inst.Name) ~= nil then list[#list + 1] = inst end
+			end
+		end
+		return list
 	end
 
 	local function scanValues(now, s)
-		if s.ncDashEnabled ~= true and s.ncStamina ~= true and s.ncChakra ~= true then
-			return
-		end
-		if now - state.scanAt < SCAN_EVERY then
-			return
-		end
+		if s.ncDashEnabled ~= true and s.ncStamina ~= true and s.ncChakra ~= true then return end
+		if now - state.scanAt < SCAN_EVERY then return end
 		state.scanAt = now
 		local seen = {}
+		local seenAttrs = {}
+
 		local function consider(inst)
-			if seen[inst] then
-				return
-			end
+			if seen[inst] then return end
 			local cls = inst.ClassName
-			if cls ~= "NumberValue" and cls ~= "IntValue" then
-				return
-			end
+			if cls ~= "NumberValue" and cls ~= "IntValue" then return end
 			local kind = classifyName(inst.Name)
-			if kind == nil or not kindWanted(kind, s) then
-				return
-			end
+			if kind == nil or not kindWanted(kind, s) then return end
 			seen[inst] = true
-			if state.valueEntries[inst] == nil then
-				local entry = newValueEntry(inst, kind)
-				if entry ~= nil then
-					state.valueEntries[inst] = entry
+			if state.valIndex[inst] == nil then
+				local value = readProp(inst, "Value")
+				if type(value) == "number" and value == value then
+					track(inst, nil, kind, value)
 				end
 			end
 		end
-		local function scanList(list)
-			if type(list) ~= "table" then
-				return
-			end
-			for _, inst in ipairs(list) do
-				consider(inst)
-			end
-		end
+
 		local player = localPlayer
 		if player ~= nil then
-			local okP, pdesc = pcall(function()
-				return player:GetDescendants()
-			end)
-			if okP then
-				scanList(pdesc)
+			local pdesc = descendantsOf(player)
+			if pdesc ~= nil then
+				for _, inst in ipairs(pdesc) do
+					consider(inst)
+				end
 			end
 			local char = player.Character
 			if char ~= nil then
-				local okC, cdesc = pcall(function()
-					return char:GetDescendants()
-				end)
-				if okC then
-					scanList(cdesc)
+				local cdesc = descendantsOf(char)
+				if cdesc ~= nil then
+					for _, inst in ipairs(cdesc) do
+						consider(inst)
+					end
 				end
 			end
 		end
-		-- The game keeps its framework under ReplicatedStorage.SHC. Only that
-		-- folder is looked at, and only every SHC_SCAN_EVERY seconds.
 		local rs = Services.ReplicatedStorage
 		if rs ~= nil and now - state.shcAt >= SHC_SCAN_EVERY then
 			state.shcAt = now
-			local list = {}
-			pcall(function()
-				local shc = rs:FindFirstChild("SHC")
-				if shc ~= nil then
-					for _, inst in ipairs(shc:GetDescendants()) do
-						local cls = inst.ClassName
-						if (cls == "NumberValue" or cls == "IntValue") and classifyName(inst.Name) ~= nil then
-							table.insert(list, inst)
-						end
-					end
-				end
-			end)
-			state.shcCandidates = list
+			local okShc, list = pcall(shcValues, rs)
+			state.shcCandidates = okShc and type(list) == "table" and list or {}
 		end
 		for _, inst in ipairs(state.shcCandidates) do
 			if inst.Parent ~= nil then
 				consider(inst)
 			end
 		end
-		for inst, entry in pairs(state.valueEntries) do
-			if not seen[inst] then
-				restoreEntry(entry)
-				state.valueEntries[inst] = nil
-			end
-		end
 
 		-- Attributes on the player and the character only (small and cheap).
-		local seenAttrs = {}
 		local function scanAttrs(inst)
-			local ok, attrs = pcall(function()
-				return inst:GetAttributes()
-			end)
-			if not ok or type(attrs) ~= "table" then
-				return
-			end
+			local ok, attrs = pcall(inst.GetAttributes, inst)
+			if not ok or type(attrs) ~= "table" then return end
+			local marks = nil
 			for name, value in pairs(attrs) do
 				if type(value) == "number" and value == value then
 					local kind = classifyName(name)
 					if kind ~= nil and kindWanted(kind, s) then
-						local map = state.attrEntries[inst]
+						local map = state.attrIndex[inst]
 						if map == nil then
 							map = {}
-							state.attrEntries[inst] = map
+							state.attrIndex[inst] = map
 						end
 						if map[name] == nil then
-							map[name] = { kind = kind, isAttr = true, isInt = false, inst = inst, key = name, orig = value, peak = value }
+							track(inst, name, kind, value)
 						end
-						local marks = seenAttrs[inst]
 						if marks == nil then
 							marks = {}
 							seenAttrs[inst] = marks
@@ -15112,36 +15044,32 @@ V3.Ninja = (function()
 				scanAttrs(char)
 			end
 		end
-		for inst, map in pairs(state.attrEntries) do
-			local marks = seenAttrs[inst]
-			for name, entry in pairs(map) do
-				if marks == nil or marks[name] == nil then
-					restoreEntry(entry)
-					map[name] = nil
-				end
+
+		for index = #state.entries, 1, -1 do
+			local entry = state.entries[index]
+			local keep
+			if entry.isAttr then
+				local marks = seenAttrs[entry.inst]
+				keep = marks ~= nil and marks[entry.name] == true
+			else
+				keep = seen[entry.inst] == true
 			end
-			if next(map) == nil then
-				state.attrEntries[inst] = nil
+			if not keep then
+				restoreEntry(entry)
+				dropEntry(index)
 			end
 		end
 	end
 
-	local function applyEntry(entry, s)
-		if not kindWanted(entry.kind, s) then
-			return false
-		end
+	-- Returns true when the entry is still tracked.
+	local function applyEntry(entry)
 		local cur = readEntry(entry)
-		if cur == nil then
-			return false
-		end
+		if cur == nil then return false end
 		if entry.kind == "cooldown" then
 			if cur ~= 0 then
 				writeEntry(entry, 0)
 			end
-			return true
-		end
-		-- Charges, stamina and chakra stay at the top value seen.
-		if cur > entry.peak then
+		elseif cur > entry.peak then
 			entry.peak = cur
 		elseif cur < entry.peak then
 			writeEntry(entry, entry.peak)
@@ -15151,59 +15079,40 @@ V3.Ninja = (function()
 
 	local function applyValues(s)
 		local timers, charges, stamina, chakra = 0, 0, 0, 0
-		local function count(kind)
-			if kind == "cooldown" then
-				timers += 1
-			elseif kind == "charge" then
-				charges += 1
-			elseif kind == "stamina" then
-				stamina += 1
-			elseif kind == "chakra" then
-				chakra += 1
-			end
-		end
-		for inst, entry in pairs(state.valueEntries) do
-			if not kindWanted(entry.kind, s) then
-				restoreEntry(entry)
-				state.valueEntries[inst] = nil
-			elseif applyEntry(entry, s) then
-				count(entry.kind)
-			else
-				state.valueEntries[inst] = nil
-			end
-		end
-		for inst, map in pairs(state.attrEntries) do
-			for name, entry in pairs(map) do
-				if not kindWanted(entry.kind, s) then
-					restoreEntry(entry)
-					map[name] = nil
-				elseif applyEntry(entry, s) then
-					count(entry.kind)
-				elseif entry.inst.Parent ~= nil then
-					restoreEntry(entry)
-					map[name] = nil
-				else
-					map[name] = nil
+		local entries = state.entries
+		for index = #entries, 1, -1 do
+			local entry = entries[index]
+			local keep = false
+			if kindWanted(entry.kind, s) then
+				if applyEntry(entry) then
+					keep = true
+					if entry.kind == "cooldown" then
+						timers += 1
+					elseif entry.kind == "charge" then
+						charges += 1
+					elseif entry.kind == "stamina" then
+						stamina += 1
+					else
+						chakra += 1
+					end
 				end
+			else
+				restoreEntry(entry)
 			end
-			if next(map) == nil then
-				state.attrEntries[inst] = nil
+			if not keep then
+				dropEntry(index)
 			end
 		end
 		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = timers, charges, stamina, chakra
 	end
 
 	local function restoreAllValues()
-		for inst, entry in pairs(state.valueEntries) do
+		local entries = state.entries
+		for index = #entries, 1, -1 do
+			local entry = entries[index]
 			restoreEntry(entry)
-			state.valueEntries[inst] = nil
-		end
-		for inst, map in pairs(state.attrEntries) do
-			for name, entry in pairs(map) do
-				restoreEntry(entry)
-				map[name] = nil
-			end
-			state.attrEntries[inst] = nil
+			untrack(entry)
+			entries[index] = nil
 		end
 		state.timerCount, state.chargeCount, state.staminaCount, state.chakraCount = 0, 0, 0, 0
 	end
@@ -15211,15 +15120,9 @@ V3.Ninja = (function()
 	-- Remote watching and dash resend ------------------------------------------------
 	local function rememberAction(text)
 		text = tostring(text or "")
-		if #text == 0 then
-			return
-		end
-		if #text > 24 then
-			text = string.sub(text, 1, 24)
-		end
-		if state.actionSet[text] then
-			return
-		end
+		if #text == 0 then return end
+		if #text > 24 then text = string.sub(text, 1, 24) end
+		if state.actionSet[text] then return end
 		state.actionSet[text] = true
 		table.insert(state.actions, text)
 		while #state.actions > 6 do
@@ -15233,35 +15136,23 @@ V3.Ninja = (function()
 	local function isDashAction(text)
 		local low = string.lower(tostring(text or ""))
 		for _, word in ipairs(DASH_ACTIONS) do
-			if low == word then
-				return true
-			end
+			if low == word then return true end
 			local size = #word
 			if string.sub(low, 1, size) == word then
 				local ch = string.sub(low, size + 1, size + 1)
-				if ch == "_" or ch == "-" or ch == "/" or ch == "." or ch == " " then
-					return true
-				end
+				if ch == "_" or ch == "-" or ch == "/" or ch == "." or ch == " " then return true end
 			end
 		end
 		return false
 	end
 
 	local function observeCall(remote, method, ...)
-		if Settings.state.ncEnabled ~= true then
-			return
-		end
-		if typeof(remote) ~= "Instance" then
-			return
-		end
-		if not remote:IsA("RemoteEvent") and not remote:IsA("RemoteFunction") then
-			return
-		end
+		if Settings.state.ncEnabled ~= true then return end
+		if typeof(remote) ~= "Instance" then return end
+		if not remote:IsA("RemoteEvent") and not remote:IsA("RemoteFunction") then return end
 		local remoteName = string.lower(tostring(remote.Name or ""))
 		-- Chat, reports and feedback are never dash actions.
-		if hasAny(remoteName, CHAT_REMOTE_WORDS) then
-			return
-		end
+		if hasAny(remoteName, CHAT_REMOTE_WORDS) then return end
 		local argCount = select("#", ...)
 		local args = { ... }
 		local isDash = string.find(remoteName, "dash", 1, true) ~= nil or string.find(remoteName, "shunshin", 1, true) ~= nil
@@ -15269,14 +15160,10 @@ V3.Ninja = (function()
 		for index = 1, argCount do
 			local value = args[index]
 			if type(value) == "string" then
-				if firstText == nil then
-					firstText = value
-				end
+				if firstText == nil then firstText = value end
 				if isDashAction(value) then
 					isDash = true
-					if dashText == nil then
-						dashText = value
-					end
+					if dashText == nil then dashText = value end
 				end
 			end
 		end
@@ -15289,12 +15176,10 @@ V3.Ninja = (function()
 		end
 	end
 
-	-- Uses executor hooks when they exist (Xeno has them). Without them the page
-	-- still locks dash values and prompts and falls back to the Act remote.
+	-- Uses executor hooks when they exist (Xeno has them). Without them the
+	-- script still locks dash values and prompts and falls back to the Act remote.
 	local function installHook()
-		if state.hookTried then
-			return state.hookOk
-		end
+		if state.hookTried then return state.hookOk end
 		state.hookTried = true
 		local hookmm = hookmetamethod
 		local getmethod = getnamecallmethod
@@ -15317,46 +15202,41 @@ V3.Ninja = (function()
 			original = hookmm(game, "__namecall", makeClosure(hooked))
 			state.hookOk = type(original) == "function"
 		end)
-		if not ok then
-			state.hookOk = false
-		end
+		if not ok then state.hookOk = false end
 		return state.hookOk
 	end
 
+	-- Character and humanoid references are cached per character, so the moving
+	-- check costs a few property reads instead of tree searches every frame.
 	local function playerMoving()
 		local char = localPlayer and localPlayer.Character
-		if char == nil then
-			return false
+		if char == nil then return false end
+		local hum = state.moveHum
+		local root = state.moveRoot
+		if state.moveChar ~= char or (hum ~= nil and hum.Parent ~= char) or (root ~= nil and root.Parent ~= char) then
+			state.moveChar = char
+			local okH, found = pcall(char.FindFirstChildOfClass, char, "Humanoid")
+			hum = okH and found or nil
+			state.moveHum = hum
+			local okR, foundRoot = pcall(findRoot, char)
+			root = okR and foundRoot or nil
+			state.moveRoot = root
 		end
-		local okHum, hum = pcall(function()
-			return char:FindFirstChildOfClass("Humanoid")
-		end)
-		if okHum and hum ~= nil then
+		if hum ~= nil then
 			local health = tonumber(readProp(hum, "Health"))
-			if health ~= nil and health <= 0 then
-				return false
-			end
+			if health ~= nil and health <= 0 then return false end
 			local md = readProp(hum, "MoveDirection")
 			if md ~= nil then
 				local mx, mz = tonumber(md.X) or 0, tonumber(md.Z) or 0
-				if math.abs(mx) + math.abs(mz) > 0.1 then
-					return true
-				end
+				if math.abs(mx) + math.abs(mz) > 0.1 then return true end
 			end
 		end
-		local okRoot, root = pcall(function()
-			return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
-		end)
-		if okRoot and root ~= nil then
+		if root ~= nil and root.Parent == char then
 			local vel = readProp(root, "AssemblyLinearVelocity")
-			if vel == nil then
-				vel = readProp(root, "Velocity")
-			end
+			if vel == nil then vel = readProp(root, "Velocity") end
 			if vel ~= nil then
 				local vx, vz = tonumber(vel.X) or 0, tonumber(vel.Z) or 0
-				if vx * vx + vz * vz > 9 then
-					return true
-				end
+				if vx * vx + vz * vz > 9 then return true end
 			end
 		end
 		return false
@@ -15365,34 +15245,32 @@ V3.Ninja = (function()
 	-- Act remote ----------------------------------------------------------------------
 	-- Verified game remote: ReplicatedStorage.SHC.Remotes.Act. Public scripts send
 	-- Act:FireServer("chakra", true) to refill chakra.
-	local function findAct(now)
-		local cached = state.actRemote
-		if cached ~= nil and cached.Parent ~= nil then
-			return cached
-		end
-		state.actRemote = nil
-		if now - state.actSearchAt < ACT_SEARCH_EVERY then
-			return nil
-		end
-		state.actSearchAt = now
-		local rs = Services.ReplicatedStorage
-		if rs == nil then
-			return nil
-		end
-		local found = nil
-		pcall(function()
-			local shc = rs:FindFirstChild("SHC")
-			local remotes = shc ~= nil and shc:FindFirstChild("Remotes") or nil
-			local act = remotes ~= nil and remotes:FindFirstChild("Act") or nil
-			if act ~= nil and act:IsA("RemoteEvent") then
-				found = act
-			end
-		end)
-		state.actRemote = found
-		return found
+	local function locateAct(rs)
+		local shc = rs:FindFirstChild("SHC")
+		local remotes = shc ~= nil and shc:FindFirstChild("Remotes") or nil
+		local act = remotes ~= nil and remotes:FindFirstChild("Act") or nil
+		if act ~= nil and act:IsA("RemoteEvent") then return act end
+		return nil
 	end
 
-	local function updateDash(now, s)
+	local function findAct(now)
+		local cached = state.actRemote
+		if cached ~= nil and cached.Parent ~= nil then return cached end
+		state.actRemote = nil
+		if now - state.actSearchAt < ACT_SEARCH_EVERY then return nil end
+		state.actSearchAt = now
+		local rs = Services.ReplicatedStorage
+		if rs == nil then return nil end
+		local ok, act = pcall(locateAct, rs)
+		state.actRemote = ok and act or nil
+		return state.actRemote
+	end
+
+	local function invokeRequest(request)
+		local remote = request.remote
+		remote[request.method](remote, table.unpack(request.args, 1, request.count))
+	end
+	local function updateDash(now, s, open)
 		if s.ncDashEnabled ~= true then
 			state.autoMode = "off"
 			return
@@ -15405,38 +15283,25 @@ V3.Ninja = (function()
 			request = nil
 		end
 		local act = nil
-		if request == nil then
-			act = findAct(now)
-		end
-		if shellOpen() then
+		if request == nil then act = findAct(now) end
+		if open then
 			state.autoMode = "paused"
 			return
 		end
 		local canSend = request ~= nil or act ~= nil
-		local moving = playerMoving()
-		if not canSend then
-			if moving then
-				state.autoMode = state.hookOk and "learn" or "nohook"
-			else
-				state.autoMode = "idle"
-			end
-			return
-		end
-		local interval = clamp(tonumber(s.ncDashInterval) or 450, 150, 2000) / 1000
-		if now - state.lastDashAt < interval then
-			return
-		end
-		if not moving then
+		if canSend and now - state.lastDashAt < math.clamp(tonumber(s.ncDashInterval) or 450, 150, 2000) / 1000 then return end
+		if not playerMoving() then
 			state.autoMode = "idle"
+			return
+		end
+		if not canSend then
+			state.autoMode = state.hookOk and "learn" or "nohook"
 			return
 		end
 		state.lastDashAt = now
 		if request ~= nil then
 			state.replaying = true
-			local args, count, remote, method = request.args, request.count, request.remote, request.method
-			local ok = pcall(function()
-				remote[method](remote, table.unpack(args, 1, count))
-			end)
+			local ok = pcall(invokeRequest, request)
 			state.replaying = false
 			if ok then
 				state.replays += 1
@@ -15447,40 +15312,22 @@ V3.Ninja = (function()
 				state.dashLabel = nil
 				state.autoMode = "failed"
 			end
-		else
+		elseif pcall(fireAct, act, "dash") then
 			-- No dash action learned yet: try the game Act remote with "dash".
-			local sent = pcall(function()
-				act:FireServer("dash", true)
-			end)
-			if sent then
-				state.actDash += 1
-				state.autoMode = "act"
-			else
-				state.autoMode = "failed"
-			end
+			state.actDash += 1
+			state.autoMode = "act"
+		else
+			state.autoMode = "failed"
 		end
 	end
 
-	local function updateChakra(now, s)
-		if s.ncChakra ~= true then
-			return
-		end
-		local interval = clamp(tonumber(s.ncChakraInterval) or 200, 100, 1000) / 1000
-		if now - state.lastChakra < interval then
-			return
-		end
-		if shellOpen() then
-			return
-		end
+	local function updateChakra(now, s, open)
+		if s.ncChakra ~= true or open then return end
+		if now - state.lastChakra < math.clamp(tonumber(s.ncChakraInterval) or 200, 100, 1000) / 1000 then return end
 		local act = findAct(now)
-		if act == nil then
-			return
-		end
+		if act == nil then return end
 		state.lastChakra = now
-		local ok = pcall(function()
-			act:FireServer("chakra", true)
-		end)
-		if ok then
+		if pcall(fireAct, act, "chakra") then
 			state.chakraSent += 1
 		end
 	end
@@ -15488,31 +15335,19 @@ V3.Ninja = (function()
 	-- Instant interact ------------------------------------------------------------------
 	-- Prompts are collected once when the switch turns on, then tracked with
 	-- DescendantAdded and DescendantRemoving events. Without those events a slow
-	-- rescan (every PROMPT_RESCAN_EVERY seconds) takes over.
+	-- rescan (every PROMPT_IDLE_EVERY seconds) takes over.
 	local function vectorPosition(value)
-		if value == nil then
-			return nil
-		end
-		local ok, x, y, z = pcall(function()
-			return tonumber(value.X), tonumber(value.Y), tonumber(value.Z)
-		end)
-		if not ok or x == nil or y == nil or z == nil then
-			return nil
-		end
+		if value == nil then return nil end
+		local ok, x, y, z = pcall(vecParts, value)
+		if not ok or x == nil or y == nil or z == nil then return nil end
 		return x, y, z
 	end
 
 	local function localRootPosition()
 		local char = localPlayer and localPlayer.Character
-		if char == nil then
-			return nil
-		end
-		local okRoot, root = pcall(function()
-			return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
-		end)
-		if not okRoot or root == nil then
-			return nil
-		end
+		if char == nil then return nil end
+		local ok, root = pcall(findRoot, char)
+		if not ok or root == nil then return nil end
 		return vectorPosition(readProp(root, "Position"))
 	end
 
@@ -15541,74 +15376,62 @@ V3.Ninja = (function()
 
 	local function applyPrompt(prompt, rec, range, noLos, rx, ry, rz)
 		if readProp(prompt, "HoldDuration") ~= 0 then
-			pcall(function()
-				prompt.HoldDuration = 0
-			end)
+			pcall(setKey, prompt, "HoldDuration", 0)
 		end
 		local base = rec.range or 10
 		local target = range > base and range or base
 		if readProp(prompt, "MaxActivationDistance") ~= target then
-			pcall(function()
-				prompt.MaxActivationDistance = target
-			end)
+			pcall(setKey, prompt, "MaxActivationDistance", target)
 		end
 		-- Through-walls turns line of sight off; otherwise the original value stays.
 		local wantedLos = rec.los
-		if noLos then
-			wantedLos = false
-		end
+		if noLos then wantedLos = false end
 		if wantedLos ~= nil and readProp(prompt, "RequiresLineOfSight") ~= wantedLos then
-			pcall(function()
-				prompt.RequiresLineOfSight = wantedLos
-			end)
+			pcall(setKey, prompt, "RequiresLineOfSight", wantedLos)
 		end
 		rec.near = false
 		if rx ~= nil and readProp(prompt, "Enabled") ~= false then
 			local parent = prompt.Parent
-			local px, py, pz = nil, nil, nil
 			if parent ~= nil then
-				px, py, pz = vectorPosition(readProp(parent, "Position"))
-			end
-			if px ~= nil then
-				local dx, dy, dz = px - rx, py - ry, pz - rz
-				rec.near = (dx * dx + dy * dy + dz * dz) <= target * target
+				local px, py, pz = vectorPosition(readProp(parent, "Position"))
+				if px ~= nil then
+					local dx, dy, dz = px - rx, py - ry, pz - rz
+					rec.near = (dx * dx + dy * dy + dz * dz) <= target * target
+				end
 			end
 		end
 	end
 
 	local function restorePrompt(prompt, rec)
-		pcall(function()
-			if rec.hold ~= nil and readProp(prompt, "HoldDuration") ~= rec.hold then
-				prompt.HoldDuration = rec.hold
-			end
-			if rec.range ~= nil and readProp(prompt, "MaxActivationDistance") ~= rec.range then
-				prompt.MaxActivationDistance = rec.range
-			end
-			if rec.los ~= nil and readProp(prompt, "RequiresLineOfSight") ~= rec.los then
-				prompt.RequiresLineOfSight = rec.los
-			end
-		end)
+		if prompt.Parent == nil then return end
+		if rec.hold ~= nil and readProp(prompt, "HoldDuration") ~= rec.hold then
+			pcall(setKey, prompt, "HoldDuration", rec.hold)
+		end
+		if rec.range ~= nil and readProp(prompt, "MaxActivationDistance") ~= rec.range then
+			pcall(setKey, prompt, "MaxActivationDistance", rec.range)
+		end
+		if rec.los ~= nil and readProp(prompt, "RequiresLineOfSight") ~= rec.los then
+			pcall(setKey, prompt, "RequiresLineOfSight", rec.los)
+		end
 	end
 
 	local function restoreAllPrompts()
 		for prompt, rec in pairs(state.prompts) do
-			if prompt.Parent ~= nil then
-				restorePrompt(prompt, rec)
-			end
+			restorePrompt(prompt, rec)
 		end
 		state.prompts = {}
 		state.pendingPrompts = {}
 		state.promptOrig = {}
 		state.promptsReady = false
-		state.promptConfig = ""
+		state.promptRange = -1
+		state.promptNoLos = false
+		state.promptDirty = false
 		state.promptCount = 0
 		state.inRange = 0
 	end
 
 	local function onPromptAdded(inst)
-		if state.prompts[inst] ~= nil or state.pendingPrompts[inst] then
-			return
-		end
+		if state.prompts[inst] ~= nil or state.pendingPrompts[inst] then return end
 		local ok, isPrompt = pcall(inst.IsA, inst, "ProximityPrompt")
 		if ok and isPrompt then
 			state.pendingPrompts[inst] = true
@@ -15621,45 +15444,43 @@ V3.Ninja = (function()
 		if rec ~= nil then
 			restorePrompt(inst, rec)
 			state.prompts[inst] = nil
+			-- Keep the readout right at once; the next step recounts.
+			state.promptCount = math.max(0, state.promptCount - 1)
+			if rec.near then state.inRange = math.max(0, state.inRange - 1) end
+			state.promptDirty = true
 		end
 	end
 
 	local function inWorkspace(inst)
 		local node = inst
 		for _ = 1, 12 do
-			if node == nil then
-				return false
-			end
-			if node == Workspace then
-				return true
-			end
+			if node == nil then return false end
+			if node == Workspace then return true end
 			node = node.Parent
 		end
 		return false
 	end
 
+	local function connectAdded() return Workspace.DescendantAdded:Connect(onPromptAdded) end
+	local function connectRemoved() return Workspace.DescendantRemoving:Connect(onPromptRemoved) end
 	local function connectPromptEvents()
-		if state.promptEventsOk ~= nil then
-			return state.promptEventsOk
+		if state.promptEventsOk ~= nil then return state.promptEventsOk end
+		local okAdded, added = pcall(connectAdded)
+		local okRemoved, removed = false, nil
+		if okAdded and added ~= nil then
+			okRemoved, removed = pcall(connectRemoved)
 		end
-		local added, removed = nil, nil
-		local ok = pcall(function()
-			added = Workspace.DescendantAdded:Connect(onPromptAdded)
-			removed = Workspace.DescendantRemoving:Connect(onPromptRemoved)
-		end)
-		if ok and added ~= nil and removed ~= nil then
+		if okAdded and okRemoved and added ~= nil and removed ~= nil then
 			state.promptConnAdded = added
 			state.promptConnRemoved = removed
 			state.promptEventsOk = true
 		else
-			pcall(function()
-				if added ~= nil then
-					added:Disconnect()
-				end
-				if removed ~= nil then
-					removed:Disconnect()
-				end
-			end)
+			if added ~= nil then
+				pcall(disconnectOne, added)
+			end
+			if removed ~= nil then
+				pcall(disconnectOne, removed)
+			end
 			state.promptEventsOk = false
 		end
 		return state.promptEventsOk
@@ -15668,12 +15489,8 @@ V3.Ninja = (function()
 	-- One full Workspace pass. Runs when Instant interact turns on, and only
 	-- again when the change events are not available in this executor.
 	local function collectPrompts()
-		local ok, desc = pcall(function()
-			return Workspace:GetDescendants()
-		end)
-		if not ok or type(desc) ~= "table" then
-			return
-		end
+		local desc = descendantsOf(Workspace)
+		if desc == nil then return end
 		for _, inst in ipairs(desc) do
 			local okIs, isPrompt = pcall(inst.IsA, inst, "ProximityPrompt")
 			if okIs and isPrompt and state.prompts[inst] == nil then
@@ -15682,33 +15499,36 @@ V3.Ninja = (function()
 		end
 	end
 
-	local function updatePrompts(now, s)
+	-- Called every frame while enabled, but it only does work when the switch
+	-- changes, a prompt event arrived, or the slow safety pass is due. The pass
+	-- runs at PROMPT_CHECK_EVERY while the window is open and at
+	-- PROMPT_IDLE_EVERY while it is closed.
+	local function updatePrompts(now, s, open)
 		if s.ncInteractEnabled ~= true then
 			if state.promptsReady or next(state.prompts) ~= nil or next(state.pendingPrompts) ~= nil then
 				restoreAllPrompts()
 			end
 			return
 		end
-		local range = clamp(tonumber(s.ncInteractRange) or 14, 6, 60)
+		local range = math.clamp(tonumber(s.ncInteractRange) or 14, 6, 60)
 		local noLos = s.ncInteractNoLos == true
-		local config = tostring(range) .. (noLos and "|1" or "|0")
 		local eventsOk = connectPromptEvents()
 		if not state.promptsReady then
 			state.promptsReady = true
 			state.promptScanAt = now
-			state.promptConfig = ""
+			state.promptRange = -1
 			collectPrompts()
-		elseif not eventsOk and now - state.promptScanAt >= PROMPT_RESCAN_EVERY then
+		elseif not eventsOk and now - state.promptScanAt >= PROMPT_IDLE_EVERY then
 			state.promptScanAt = now
 			collectPrompts()
 		end
-		local configChanged = config ~= state.promptConfig
+		local configChanged = range ~= state.promptRange or noLos ~= state.promptNoLos
 		local pending = next(state.pendingPrompts) ~= nil
-		local due = now - state.promptCheckAt >= PROMPT_CHECK_EVERY
-		if not (configChanged or pending or due) then
-			return
-		end
-		state.promptConfig = config
+		local every = open and PROMPT_CHECK_EVERY or PROMPT_IDLE_EVERY
+		if not (configChanged or pending or state.promptDirty or now - state.promptCheckAt >= every) then return end
+		state.promptRange = range
+		state.promptNoLos = noLos
+		state.promptDirty = false
 		state.promptCheckAt = now
 		for prompt in pairs(state.pendingPrompts) do
 			state.pendingPrompts[prompt] = nil
@@ -15725,9 +15545,7 @@ V3.Ninja = (function()
 			else
 				applyPrompt(prompt, rec, range, noLos, rx, ry, rz)
 				count += 1
-				if rec.near then
-					near += 1
-				end
+				if rec.near then near += 1 end
 			end
 		end
 		-- Forget saved originals for prompts that left the game for good.
@@ -15797,6 +15615,7 @@ V3.Ninja = (function()
 
 	local function runStep(s)
 		local now = state.time
+		local open = shellOpen()
 		updateGame(now)
 		-- Watch outgoing remote calls only until the dash action is known.
 		state.watchRemotes = s.ncDashEnabled == true and state.dashRequest == nil
@@ -15805,54 +15624,40 @@ V3.Ninja = (function()
 		end
 		scanValues(now, s)
 		applyValues(s)
-		updateDash(now, s)
-		updateChakra(now, s)
-		updatePrompts(now, s)
+		updateDash(now, s, open)
+		updateChakra(now, s, open)
+		updatePrompts(now, s, open)
 	end
 
 	function Ninja.start()
-		if startedNinja or destroyedNinja then
-			return
+		if not destroyedNinja then
+			updateGame(0)
 		end
-		startedNinja = true
-		updateGame(0)
 	end
 
 	function Ninja.step(dt)
-		if destroyedNinja or Core.destroyed then
-			return
-		end
+		if destroyedNinja or Core.destroyed then return end
 		local s = Settings.state
 		if s.ncEnabled ~= true then
 			if state.active then
-				protect("shutdown", shutdown)
+				guard("ninja:shutdown", "shutdown", shutdown)
 				state.active = false
 			end
 			return
 		end
 		state.active = true
-		local safeDt = clamp(tonumber(dt) or (1 / 60), 0, 0.25)
-		state.time += safeDt
-		protect("step", runStep, s)
+		state.time += math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
+		guard("ninja:step", "runtime update", runStep, s)
 	end
 
 	function Ninja.destroy()
-		if destroyedNinja then
-			return
-		end
-		protect("destroy", shutdown)
-		pcall(function()
-			if state.promptConnAdded ~= nil then
-				state.promptConnAdded:Disconnect()
-			end
-			if state.promptConnRemoved ~= nil then
-				state.promptConnRemoved:Disconnect()
-			end
-		end)
+		if destroyedNinja then return end
+		guard("ninja:destroy", "destroy", shutdown)
+		pcall(disconnectOne, state.promptConnAdded)
+		pcall(disconnectOne, state.promptConnRemoved)
 		state.promptConnAdded = nil
 		state.promptConnRemoved = nil
 		destroyedNinja = true
-		startedNinja = false
 	end
 
 	return Ninja
@@ -24211,7 +24016,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (378 lines)
+-- MODULE: 35_page_ninja.luau (379 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization
@@ -24330,6 +24135,7 @@ do
 		gamePillText.ZIndex = 10
 		refs.gamePill = gamePill
 		refs.gamePillText = gamePillText
+		refs.gamePillStroke = gamePill:FindFirstChildOfClass("UIStroke")
 		return banner
 	end
 
@@ -24428,7 +24234,7 @@ do
 		setText(refs.gamePillText, inGame and "IN GAME" or "ANY PLACE")
 		setColor(refs.gamePillText, pillColor)
 		if refs.gamePill ~= nil then
-			local stroke = refs.gamePill:FindFirstChildOfClass("UIStroke")
+			local stroke = refs.gamePillStroke
 			if stroke ~= nil and stroke.Color ~= pillColor then
 				stroke.Color = pillColor
 			end
