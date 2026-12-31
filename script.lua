@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1128 lines)
+-- MODULE: 00_core.luau (1140 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.1",
+		Version = "3.13.2",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -759,6 +759,18 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.13.2",
+			date = "2026-12-31",
+			name = "Village Source Fix",
+			summary = "Other players no longer show Village None and Different village. The character's Village attribute is often 0 on other clients, so the ESP now also reads the player's Village attributes and the player's Team, and shows Village ? with no tag when no village is known.",
+			features = {},
+			fixes = {
+				"Player labels now read the village from the character's Village attribute, then the player's Village or VillageId attribute, then the player's Team when its name or color matches a village in the world list.",
+				"Other players whose character Village attribute reads 0 no longer show Village None and Different village. With no village data the label shows Village ? and no tag.",
+				"Players on the local player's Team are always FRIENDLY and show the local village name. The FRIENDLY and Different village tags now compare a village id with a village name from Workspace.SHC_World.Villages, and use the Team color when a Team name differs from the village list.",
+			},
+		},
 		{
 			version = "3.13.1",
 			date = "2026-12-31",
@@ -7665,7 +7677,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1109 lines)
+-- MODULE: 16_ninja_esp.luau (1241 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -7695,9 +7707,11 @@ do
 -- Boxes stay clear of each other too: a box that overlaps a nearer box fades,
 -- more for each nearer box it overlaps. Nearer boxes draw on top of farther
 -- boxes, so the nearest outlines stay readable in a crowd.
--- Player labels show the village name that matches the player's Village id. A
--- player with the local player's id gets a FRIENDLY tag and a green box; another
--- village shows "Different village".
+-- Player labels show the village name. The village comes from the character's
+-- Village attribute, the player's Village attributes, then the player's Team.
+-- A player in the local player's village gets a FRIENDLY tag and a green box; a
+-- known other village shows "Different village"; no village data shows Village ?
+-- and no tag.
 -- Speed: player label text is cached per character and rebuilt only when the
 -- distance or the character info changes. Ore candidates (distance filter and
 -- sort) refresh 10 times a second; each frame only projects the sorted list.
@@ -7754,7 +7768,7 @@ V3.NinjaEsp = (function()
 		rocks = {}, rockSet = {}, rockAt = -100, rockEventsOk = nil, connAdded = nil, rockRes = nil, resAt = -100,
 		oreCandCount = 0, oreCandAt = -100, oreCandIron = nil,
 		info = {}, pruneAt = 0, localVillage = nil, localVillageKey = nil, localVillageNamed = false, localVillageAt = -100,
-		villageNames = {}, villageAt = -100,
+		villageNames = {}, villageColors = {}, villageAt = -100, teamsOn = false, localTeam = nil,
 		shownOres = 0, shownPlayers = 0,
 	}
 
@@ -8425,11 +8439,19 @@ V3.NinjaEsp = (function()
 	-- Players --------------------------------------------------------------------------
 	-- Village: the character attribute "Village" is a village id number (0,
 	-- "None" or "Rogue" means no village). Workspace.SHC_World.Villages holds one
-	-- model per village with a VillageId attribute; the model name is the village
-	-- name (for example Leaf). A player with the local player's village id is
-	-- friendly and gets a green box and a FRIENDLY tag. Other villages show
-	-- "Different village". Without both village ids the label shows Village ? and
-	-- no tag.
+	-- model per village with a VillageId attribute (and a VillageColor); the model
+	-- name is the village name (for example Leaf). A character only carries a real
+	-- Village id on its own client, so another player's Village attribute often
+	-- reads 0. The ESP also reads the player attributes Village and VillageId,
+	-- then the player's Team when its name or color matches a village in the world
+	-- list (a Team name with no match is read only when the local player's own
+	-- Team matched the list). A player on the local player's Team is always
+	-- friendly and gets a green box and a FRIENDLY tag. A known other village
+	-- shows "Different village". With no village data the label shows Village ?
+	-- and no tag; Village None (a rogue) is shown only when the game's Teams give
+	-- no village either.
+	local VILLAGE_ATTRS = { "Village", "VillageId" }
+
 	local function villageFolder()
 		local ok, world = pcall(getChild, Workspace, "SHC_World")
 		if not ok or world == nil then return nil end
@@ -8438,9 +8460,9 @@ V3.NinjaEsp = (function()
 		return nil
 	end
 
-	-- Rebuilds the id -> name map at most every VILLAGE_REFRESH seconds. While
-	-- the map is empty (the world is still loading) it retries every
-	-- VILLAGE_RETRY seconds.
+	-- Rebuilds the id -> name and id -> color maps at most every VILLAGE_REFRESH
+	-- seconds. While the name map is empty (the world is still loading) it retries
+	-- every VILLAGE_RETRY seconds.
 	local function villageNames(now)
 		local last = state.villageAt
 		if last >= 0 then
@@ -8448,7 +8470,7 @@ V3.NinjaEsp = (function()
 			if now - last < wait then return state.villageNames end
 		end
 		state.villageAt = now
-		local map = {}
+		local map, colors = {}, {}
 		local folder = villageFolder()
 		if folder ~= nil then
 			local ok, list = pcall(getChildren, folder)
@@ -8459,11 +8481,14 @@ V3.NinjaEsp = (function()
 						id = math.floor(id + 0.5)
 						local name = tostring(model.Name or "")
 						if name ~= "" then map[id] = name end
+						local color = attrRaw(model, "VillageColor")
+						if typeof(color) == "Color3" then colors[id] = color end
 					end
 				end
 			end
 		end
 		state.villageNames = map
+		state.villageColors = colors
 		return map
 	end
 
@@ -8499,6 +8524,116 @@ V3.NinjaEsp = (function()
 		return "i" .. tostring(id), tostring(id), false
 	end
 
+	-- Team helpers. When the game uses Teams for villages, the Teams service
+	-- holds one Team per village. A Team counts as a village when its name
+	-- matches a village in the world list, or its color matches one village
+	-- color. A Team name with no match is read only when the local player's own
+	-- Team matched the world list, so Teams from other game systems are ignored.
+	local function readTeam(plr) return plr.Team end
+	local function readTeamName(team) return team.Name end
+	local function readTeamColor(team) return team.TeamColor end
+	local function brickColor3(col) return col.Color end
+
+	-- A Team color is a BrickColor, so it can differ from the VillageColor Color3
+	-- by one step of 1/255.
+	local function sameColor(a, b)
+		if a == b then return true end
+		if typeof(a) ~= "Color3" or typeof(b) ~= "Color3" then return false end
+		return math.abs(a.R - b.R) < 0.004 and math.abs(a.G - b.G) < 0.004 and math.abs(a.B - b.B) < 0.004
+	end
+
+	local function playerTeam(plr)
+		if plr == nil then return nil end
+		local ok, team = pcall(readTeam, plr)
+		if ok then return team end
+		return nil
+	end
+
+	-- The player's Team as a village: key, text, named, verified. A Team name
+	-- that matches a village name gives that village id; else a Team color that
+	-- matches exactly one village color gives that village (verified); else the
+	-- Team name is the village name (not verified). A Team named None or Rogue
+	-- gives "i0" (not verified). Nil when the player has no Team.
+	local function teamVillage(plr, names)
+		local team = playerTeam(plr)
+		if team == nil then return nil end
+		local name = nil
+		local okN, raw = pcall(readTeamName, team)
+		if okN and type(raw) == "string" then
+			name = string.gsub(raw, "^%s*(.-)%s*$", "%1")
+			if name == "" then name = nil end
+		end
+		if name ~= nil then
+			local key, text, named = villageLookup(name, names)
+			if key ~= nil then
+				if key == "i0" then return key, text, named, false end
+				if string.sub(key, 1, 1) == "i" then return key, text, named, true end
+			end
+		end
+		local okC, col = pcall(readTeamColor, team)
+		if okC and col ~= nil then
+			if typeof(col) == "BrickColor" then
+				local ok3, c = pcall(brickColor3, col)
+				if ok3 then col = c else col = nil end
+			end
+			if typeof(col) == "Color3" then
+				local colors = state.villageColors
+				local hitId, hits = nil, 0
+				for vid, vcol in pairs(colors) do
+					if sameColor(vcol, col) then hitId, hits = vid, hits + 1 end
+				end
+				if hits == 1 and hitId ~= nil and names[hitId] ~= nil then
+					return "i" .. tostring(hitId), names[hitId], true, true
+				end
+			end
+		end
+		if name ~= nil then return "s" .. string.lower(name), name, true, false end
+		return nil
+	end
+
+	-- Finds a player's village from, in order: the character attributes, the
+	-- player attributes, then the player's Team (Teams only). The first real
+	-- village wins. When no source gives a real village, the first empty reading
+	-- (0, None, Rogue) is returned; nil when there is no village data at all.
+	local function villageOf(plr, char, names)
+		local firstKey, firstText, firstNamed = nil, nil, false
+		for pass = 1, 2 do
+			local target = nil
+			if pass == 1 then target = char else target = plr end
+			for i = 1, #VILLAGE_ATTRS do
+				local key, text, named = villageLookup(attrRaw(target, VILLAGE_ATTRS[i]), names)
+				if key ~= nil then
+					if firstKey == nil then firstKey, firstText, firstNamed = key, text, named end
+					if key ~= "i0" then return key, text, named end
+				end
+			end
+		end
+		local key, text, named, verified = teamVillage(plr, names)
+		if key ~= nil and (verified or state.teamsOn) then
+			if key ~= "i0" then return key, text, named end
+			if firstKey == nil then firstKey, firstText, firstNamed = key, text, named end
+		end
+		return firstKey, firstText, firstNamed
+	end
+
+	-- True when both players are in the same village, false when both have a
+	-- village and the villages differ, nil when that is not known. Ids compare
+	-- with ids; a village name (Team name) compares with a name from the world
+	-- list, letter case ignored.
+	local function sameVillage(k1, t1, n1, k2, t2, n2)
+		if k1 == nil or k2 == nil or k1 == "i0" or k2 == "i0" then return nil end
+		if k1 == k2 then return true end
+		local id1 = string.sub(k1, 1, 1) == "i"
+		local id2 = string.sub(k2, 1, 1) == "i"
+		if id1 and id2 then return false end
+		if n1 == true and n2 == true and type(t1) == "string" and type(t2) == "string"
+			and string.lower(t1) == string.lower(t2) then
+			return true
+		end
+		if n1 ~= true or n2 ~= true then return nil end
+		return false
+	end
+
 	-- Returns the local player's village key, text and whether the text is a real
 	-- village name. Cached for INFO_REFRESH seconds so the page readout stays
 	-- current while Player ESP is off.
@@ -8509,8 +8644,11 @@ V3.NinjaEsp = (function()
 			return state.localVillageKey, state.localVillage, state.localVillageNamed
 		end
 		state.localVillageAt = now
+		local _, _, _, teamVerified = teamVillage(localPlayer, names)
+		state.teamsOn = teamVerified == true
+		state.localTeam = playerTeam(localPlayer)
 		local char = localPlayer ~= nil and localPlayer.Character or nil
-		local key, text, named = villageLookup(attrRaw(char, "Village"), names)
+		local key, text, named = villageOf(localPlayer, char, names)
 		state.localVillageKey = key
 		state.localVillage = text
 		state.localVillageNamed = named
@@ -8535,7 +8673,7 @@ V3.NinjaEsp = (function()
 		return equipped
 	end
 
-	local function buildInfo(char)
+	local function buildInfo(plr, char)
 		local info = state.info[char]
 		if info == nil then
 			info = {}
@@ -8547,15 +8685,21 @@ V3.NinjaEsp = (function()
 		local age = tonumber(attrRaw(char, "Age"))
 		info.age = age ~= nil and math.floor(age) or nil
 		info.clan = attrText(char, "Surname") or attrText(char, "Clan")
-		local mine = localVillageNow()
-		local vkey, vtext = villageLookup(attrRaw(char, "Village"), state.villageNames)
+		local mineKey, mineText, mineNamed = localVillageNow()
+		local vkey, vtext, vnamed = villageOf(plr, char, state.villageNames)
+		local theirTeam = playerTeam(plr)
+		local sameTeam = state.teamsOn and state.localTeam ~= nil and theirTeam == state.localTeam
+		if sameTeam and mineNamed == true and mineKey ~= nil and string.sub(mineKey, 1, 1) == "i" then
+			vkey, vtext, vnamed = mineKey, mineText, mineNamed
+		end
+		if vkey == "i0" and not state.teamsOn then vkey, vtext, vnamed = nil, nil, false end
 		info.village = vtext
 		info.eye = attrText(char, "Eye")
 		info.owned = attrText(char, "EyesOwned")
-		if vkey ~= nil and mine ~= nil and mine ~= "i0" then
-			info.friendly = vkey == mine
+		if sameTeam and vkey ~= nil and vkey ~= "i0" then
+			info.friendly = true
 		else
-			info.friendly = nil
+			info.friendly = sameVillage(vkey, vtext, vnamed, mineKey, mineText, mineNamed)
 		end
 		if info.friendly == true then
 			info.tag = "FRIENDLY"
@@ -8587,10 +8731,10 @@ V3.NinjaEsp = (function()
 		return info
 	end
 
-	local function infoFor(char)
+	local function infoFor(plr, char)
 		local info = state.info[char]
 		if info ~= nil and state.time - info.at < INFO_REFRESH then return info end
-		return buildInfo(char)
+		return buildInfo(plr, char)
 	end
 
 	-- Builds the full label text only when the rounded distance changed. The rest
@@ -8632,7 +8776,7 @@ V3.NinjaEsp = (function()
 								local hx, hy = nil, nil
 								local info = nil
 								if alive then
-									info = infoFor(char)
+									info = infoFor(plr, char)
 									local topY = pos.Y + TOP_FALLBACK
 									local head = info.head
 									if head ~= nil and head.Parent ~= nil then
@@ -8771,7 +8915,7 @@ V3.NinjaEsp = (function()
 		state.rockRes, state.rockEventsOk = nil, nil
 		state.oreCandCount, state.oreCandAt = 0, -100
 		state.localVillage, state.localVillageKey, state.localVillageNamed, state.localVillageAt = nil, nil, false, -100
-		state.villageNames, state.villageAt = {}, -100
+		state.villageNames, state.villageColors, state.villageAt, state.teamsOn, state.localTeam = {}, {}, -100, false, nil
 		dropLayer()
 	end
 
@@ -12651,7 +12795,7 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range. Village is an id number; the name comes from Workspace.SHC_World.Villages. It also reads Age, Clan, Eye, EyesOwned. Boxes and labels sit right above the character's Head." },
+			{ "Players", "Player ESP draws players up to the ESP range. Village comes from the character attribute, the player's attributes, then the player's Team; names come from Workspace.SHC_World.Villages. It also reads Age, Clan, Eye, EyesOwned." },
 			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up at most two rows to clear another label, then falls back to one compact line or hides, so stats stay near the player's head." },
 			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script is needed." },
 		}
