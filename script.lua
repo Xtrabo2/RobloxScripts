@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1116 lines)
+-- MODULE: 00_core.luau (1128 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.0",
+		Version = "3.13.1",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -759,6 +759,18 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.13.1",
+			date = "2026-12-31",
+			name = "Village Name Fix",
+			summary = "Player labels now show the real village name instead of Village ?. The game stores Village as an id number, so the ESP reads each name from the world's village list and compares ids for the FRIENDLY tag.",
+			features = {},
+			fixes = {
+				"Player labels now show the village name, for example Village Leaf. Before, they showed Village ? because the game stores Village as a number, not text.",
+				"The FRIENDLY tag now compares village id numbers, so players from your own village get the green box and tag again.",
+				"The Your village readout on the Ninja Civilization page now shows the village name from Workspace.SHC_World.Villages.",
+			},
+		},
 		{
 			version = "3.13.0",
 			date = "2026-12-31",
@@ -7653,7 +7665,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1018 lines)
+-- MODULE: 16_ninja_esp.luau (1104 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -7666,6 +7678,9 @@ do
 --     attribute Ore (for example "IronOre"); their child parts carry no name.
 --   * Character attributes: Age, Surname, Clan, Village, Eye ("None" when
 --     none), EyesOwned (comma list) and DisplayName.
+--   * Village is a village id number. Workspace.SHC_World.Villages holds one
+--     model per village with a VillageId attribute; the model name is the
+--     village name (for example Leaf).
 -- Rocks are listed once, then kept with Resource change events; without those
 -- events a slow rescan (every 3 s) takes over. Boxes and labels write only when
 -- their text, colour, place, transparency or box draw order changes.
@@ -7680,8 +7695,9 @@ do
 -- Boxes stay clear of each other too: a box that overlaps a nearer box fades,
 -- more for each nearer box it overlaps. Nearer boxes draw on top of farther
 -- boxes, so the nearest outlines stay readable in a crowd.
--- Player labels show Village. A player from your own village gets a FRIENDLY
--- tag and a green box; a player from another village shows "Different village".
+-- Player labels show the village name that matches the player's Village id. A
+-- player with the local player's id gets a FRIENDLY tag and a green box; another
+-- village shows "Different village".
 -- Speed: player label text is cached per character and rebuilt only when the
 -- distance or the character info changes. Ore candidates (distance filter and
 -- sort) refresh 10 times a second; each frame only projects the sorted list.
@@ -7703,6 +7719,8 @@ V3.NinjaEsp = (function()
 	local PLAYER_POOL = 24
 	local ORE_POOL = 40
 	local INFO_REFRESH = 1.5
+	local VILLAGE_REFRESH = 5
+	local VILLAGE_RETRY = 1
 	local ORE_RESCAN = 3.0
 	local ORE_RESCAN_IDLE = 60.0
 	local ORE_SCAN_STEP = 0.1
@@ -7735,7 +7753,8 @@ V3.NinjaEsp = (function()
 		boxCand = {}, boxCount = 0,
 		rocks = {}, rockSet = {}, rockAt = -100, rockEventsOk = nil, connAdded = nil, rockRes = nil, resAt = -100,
 		oreCandCount = 0, oreCandAt = -100, oreCandIron = nil,
-		info = {}, pruneAt = 0, localVillage = nil, localVillageAt = -100,
+		info = {}, pruneAt = 0, localVillage = nil, localVillageKey = nil, localVillageAt = -100,
+		villageNames = {}, villageAt = -100,
 		shownOres = 0, shownPlayers = 0,
 	}
 
@@ -7743,6 +7762,7 @@ V3.NinjaEsp = (function()
 	local function getAttr(inst, key) return inst:GetAttribute(key) end
 	local function getChild(inst, name) return inst:FindFirstChild(name) end
 	local function getDesc(inst) return inst:GetDescendants() end
+	local function getChildren(inst) return inst:GetChildren() end
 	local function getPivot(inst) return inst:GetPivot() end
 	local function getBBox(inst) return inst:GetBoundingBox() end
 	local function isPart(inst) return inst:IsA("BasePart") end
@@ -8403,19 +8423,94 @@ V3.NinjaEsp = (function()
 	end
 
 	-- Players --------------------------------------------------------------------------
-	-- Village: read from the character attribute "Village". A player whose village
-	-- matches the local player's village is friendly and gets a green box and a
-	-- FRIENDLY tag. Other villages show "Different village". Without both villages
-	-- the label shows Village ? and no tag.
+	-- Village: the character attribute "Village" is a village id number (0,
+	-- "None" or "Rogue" means no village). Workspace.SHC_World.Villages holds one
+	-- model per village with a VillageId attribute; the model name is the village
+	-- name (for example Leaf). A player with the local player's village id is
+	-- friendly and gets a green box and a FRIENDLY tag. Other villages show
+	-- "Different village". Without both village ids the label shows Village ? and
+	-- no tag.
+	local function villageFolder()
+		local ok, world = pcall(getChild, Workspace, "SHC_World")
+		if not ok or world == nil then return nil end
+		local ok2, folder = pcall(getChild, world, "Villages")
+		if ok2 then return folder end
+		return nil
+	end
+
+	-- Rebuilds the id -> name map at most every VILLAGE_REFRESH seconds. While
+	-- the map is empty (the world is still loading) it retries every
+	-- VILLAGE_RETRY seconds.
+	local function villageNames(now)
+		local last = state.villageAt
+		if last >= 0 then
+			local wait = next(state.villageNames) ~= nil and VILLAGE_REFRESH or VILLAGE_RETRY
+			if now - last < wait then return state.villageNames end
+		end
+		state.villageAt = now
+		local map = {}
+		local folder = villageFolder()
+		if folder ~= nil then
+			local ok, list = pcall(getChildren, folder)
+			if ok and type(list) == "table" then
+				for _, model in ipairs(list) do
+					local id = tonumber(attrRaw(model, "VillageId"))
+					if id ~= nil then
+						id = math.floor(id + 0.5)
+						local name = tostring(model.Name or "")
+						if name ~= "" then map[id] = name end
+					end
+				end
+			end
+		end
+		state.villageNames = map
+		return map
+	end
+
+	-- Turns a raw Village value into a key used to compare villages and the text
+	-- shown after "Village ". Nil, blank and "?" mean unknown. A numeric id maps
+	-- to its village name, or to the id text while the name is not known yet. A
+	-- village name also matches its id, letter case ignored.
+	local function villageLookup(raw, names)
+		local kind = type(raw)
+		if kind == "number" then
+			if raw ~= raw then return nil, nil end
+			local id = math.floor(raw + 0.5)
+			if id == 0 then return "i0", "None" end
+			return "i" .. tostring(id), names[id] or tostring(id)
+		elseif kind == "string" then
+			local text = string.gsub(raw, "^%s*(.-)%s*$", "%1")
+			if text == "" or text == "?" then return nil, nil end
+			local lower = string.lower(text)
+			if lower == "none" or lower == "rogue" then return "i0", text end
+			local id = tonumber(text)
+			if id ~= nil then
+				id = math.floor(id + 0.5)
+				if id == 0 then return "i0", "None" end
+				return "i" .. tostring(id), names[id] or tostring(id)
+			end
+			for vid, name in pairs(names) do
+				if string.lower(name) == lower then return "i" .. tostring(vid), name end
+			end
+			return "s" .. lower, text
+		end
+		return nil, nil
+	end
+
+	-- Returns the local player's village key and text. Cached for INFO_REFRESH
+	-- seconds so the page readout stays current while Player ESP is off.
 	local function localVillageNow()
 		local now = os.clock()
+		local names = villageNames(now)
 		if state.localVillageAt >= 0 and now - state.localVillageAt < INFO_REFRESH then
-			return state.localVillage
+			return state.localVillageKey, state.localVillage
 		end
 		state.localVillageAt = now
 		local char = localPlayer ~= nil and localPlayer.Character or nil
-		state.localVillage = attrText(char, "Village")
-		return state.localVillage
+		local key, text = villageLookup(attrRaw(char, "Village"), names)
+		state.localVillageKey = key
+		state.localVillage = text
+		return key, text
 	end
 
 	local function eyeLabel(info)
@@ -8448,12 +8543,13 @@ V3.NinjaEsp = (function()
 		local age = tonumber(attrRaw(char, "Age"))
 		info.age = age ~= nil and math.floor(age) or nil
 		info.clan = attrText(char, "Surname") or attrText(char, "Clan")
-		info.village = attrText(char, "Village")
+		local mine = localVillageNow()
+		local vkey, vtext = villageLookup(attrRaw(char, "Village"), state.villageNames)
+		info.village = vtext
 		info.eye = attrText(char, "Eye")
 		info.owned = attrText(char, "EyesOwned")
-		local mine = localVillageNow()
-		if info.village ~= nil and mine ~= nil then
-			info.friendly = string.lower(info.village) == string.lower(mine)
+		if vkey ~= nil and mine ~= nil and mine ~= "i0" then
+			info.friendly = vkey == mine
 		else
 			info.friendly = nil
 		end
@@ -8646,6 +8742,7 @@ V3.NinjaEsp = (function()
 
 	function Esp.getState()
 		local s = Settings.state
+		local _, myVillage = localVillageNow()
 		return {
 			oreEsp = s.ncOreEsp == true,
 			ironOnly = s.ncOreIronOnly == true,
@@ -8654,7 +8751,7 @@ V3.NinjaEsp = (function()
 			players = state.shownPlayers,
 			rocks = #state.rocks,
 			range = s.ncEspRange or 400,
-			myVillage = localVillageNow(),
+			myVillage = myVillage,
 		}
 	end
 
@@ -8668,7 +8765,8 @@ V3.NinjaEsp = (function()
 		state.rocks, state.rockSet, state.info = {}, {}, {}
 		state.rockRes, state.rockEventsOk = nil, nil
 		state.oreCandCount, state.oreCandAt = 0, -100
-		state.localVillage, state.localVillageAt = nil, -100
+		state.localVillage, state.localVillageKey, state.localVillageAt = nil, nil, -100
+		state.villageNames, state.villageAt = {}, -100
 		dropLayer()
 	end
 
@@ -12548,7 +12646,7 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range and reads character attributes only: Village, Age, Clan, Eye and EyesOwned. Boxes and labels sit right above the character's Head." },
+			{ "Players", "Player ESP draws players up to the ESP range. Village is an id number; the name comes from Workspace.SHC_World.Villages. It also reads Age, Clan, Eye, EyesOwned. Labels sit above the Head." },
 			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up at most two rows to clear another label, then falls back to one compact line or hides, so stats stay near the player's head." },
 			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script is needed." },
 		}
