@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1431 lines)
+-- MODULE: 00_core.luau (1472 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,11 +90,11 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.9.0",
+		Version = "3.12.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
-		BuildDate = "2026-12-30",
+		BuildDate = "2026-12-31",
 		ConfigFile = "XTRAA_V3.cfg",
 		GamesFile = "XTRAA_V3_Games.cfg",
 		ConfigsFile = "XTRAA_V3_Configs.cfg",
@@ -325,7 +325,7 @@ V3.Core = (function()
 		end
 		for _, place in ipairs(places) do
 			for _, child in ipairs(place:GetChildren()) do
-				if child ~= screenGui and (child.Name == "XTRAA_V3_UI" or child.Name == "XTRAA_V3_Error") then
+				if child ~= screenGui and (child.Name == "XTRAA_V3_UI" or child.Name == "XTRAA_V3_Error" or child.Name == "XTRAA_V3_NinjaESP") then
 					child:Destroy()
 				end
 			end
@@ -1134,6 +1134,47 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.12.0",
+			date = "2026-12-31",
+			name = "Ninja ESP Box Fade Update",
+			summary = "ESP boxes that overlap now fade with distance, and nearer boxes draw on top, so the nearest outlines stay readable when ores or players stand close together.",
+			features = {
+				"When an ESP box overlaps a nearer box, the farther box fades. It fades more for each nearer box it overlaps.",
+				"Nearer boxes now draw above farther boxes, so a nearer outline is never covered by a farther one.",
+			},
+			fixes = {
+				"Crowded ore and player boxes no longer cover the outlines of the nearest boxes.",
+			},
+		},
+		{
+			version = "3.11.0",
+			date = "2026-12-30",
+			name = "Ninja ESP Label Update",
+			summary = "ESP labels no longer cover each other when ores or players are close together. Labels stack upward, fade when they stack high, and hide when they run out of room on screen.",
+			features = {
+				"ESP labels stack: the nearest ore or player keeps the spot above its box, and other labels move up above the labels they would cover.",
+				"Labels that stack more than 2 rows fade a little with each row. Labels that need more than 6 rows, or would leave the top of the screen, hide until there is room.",
+			},
+			fixes = {
+				"Crowded ore and player groups no longer draw labels on top of each other.",
+			},
+		},
+		{
+			version = "3.10.0",
+			date = "2026-12-30",
+			name = "Ninja ESP Placement Update",
+			summary = "Ore ESP and Player ESP now sit in the Ninja Civilization card. The ESP overlay has its own ScreenGui with a low draw order, so it stays above the 3D world but under the game's own interface.",
+			features = {
+				"Ore ESP, Iron ore only, Player ESP, ESP range and the ESP status line are now inside the Ninja Civilization Control Center card, next to Enable cheats.",
+				"The ESP draws in its own PlayerGui ScreenGui with DisplayOrder -1. Game menus, lists and HUD elements stay on top of it, and so does the XTRAA window.",
+				"Dashes, Chakra, Instant Interact and Live Readout now fill the space below the taller Ninja Civilization card.",
+			},
+			fixes = {
+				"The ESP overlay now draws under the 2D interface of the game instead of on top of it.",
+				"A leftover ESP ScreenGui from an earlier run is removed on load and on shutdown.",
+			},
+		},
 		{
 			version = "3.9.0",
 			date = "2026-12-30",
@@ -15777,7 +15818,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (607 lines)
+-- MODULE: 16_ninja_esp.luau (842 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -15790,7 +15831,15 @@ do
 --     when none), EyesOwned (comma list) and DisplayName.
 -- Rocks are listed once, then kept with Resource change events; without those
 -- events a slow rescan (every 3 s) takes over. Boxes and labels write only when
--- their text, colour or place changes.
+-- their text, colour, place, transparency or box draw order changes.
+-- Labels stay clear of each other: the nearest one takes the free spot above its
+-- box, and other labels stack upward above it. Labels stacked far up fade, and
+-- labels with no room on screen hide, so no label covers another label.
+-- Boxes stay clear of each other too: a box that overlaps a nearer box fades,
+-- more for each nearer box it overlaps. Nearer boxes draw on top of farther
+-- boxes, so the nearest outlines stay readable in a crowd.
+-- The overlay has its own ScreenGui in PlayerGui with a low DisplayOrder, so it
+-- stays above the 3D world but under the game's menus, lists and HUD.
 V3.NinjaEsp = (function()
 	local Core = V3.Core
 	local Settings = V3.Settings
@@ -15813,10 +15862,25 @@ V3.NinjaEsp = (function()
 	local PLAYER_COLOR = Color3.fromRGB(255, 120, 160)
 	local IRON_COLOR = Color3.fromRGB(225, 238, 255)
 	local ORE_COLOR = Color3.fromRGB(255, 200, 60)
+	local GUI_NAME = "XTRAA_V3_NinjaESP"
+	local GUI_ORDER = -1
+	local ORE_LABEL_W, ORE_LABEL_H = 180, 14
+	local PLAYER_LABEL_W, PLAYER_LABEL_H = 440, 30
+	local LABEL_GAP = 1
+	local STACK_ROWS = 6
+	local STACK_FADE_AT = 2
+	local FADE_MAX = 0.9
+	local BOX_FADE_STEP = 0.45
+	local BOX_FADE_MAX = 0.9
+	local BOX_STROKE_BASE = 0.1
+	local BOX_Z_BASE = 2
+	local BOX_Z_SLOTS = ORE_POOL + PLAYER_POOL
+	local LABEL_ZINDEX = BOX_Z_BASE + BOX_Z_SLOTS
 
 	local state = {
-		time = 0, layer = nil, layerShown = false,
-		orePool = {}, playerPool = {}, oreCand = {},
+		time = 0, gui = nil, layer = nil, layerShown = false,
+		orePool = {}, playerPool = {}, oreCand = {}, labelCand = {}, labelCount = 0,
+		boxCand = {}, boxCount = 0,
 		rocks = {}, rockSet = {}, rockAt = -100, rockEventsOk = nil, connAdded = nil, rockRes = nil,
 		info = {}, pruneAt = 0,
 		shownOres = 0, shownPlayers = 0,
@@ -15832,6 +15896,7 @@ V3.NinjaEsp = (function()
 	local function cfPosition(cf) return cf.Position end
 	local function readPos(part) return part.Position end
 	local function readParent(inst) return inst.Parent end
+	local function readEnabled(inst) return inst.Enabled end
 	local function findRoot(char) return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart end
 	local function findHumanoid(char) return char:FindFirstChildOfClass("Humanoid") end
 	local function readHealth(hum) return hum.Health end
@@ -16058,11 +16123,68 @@ V3.NinjaEsp = (function()
 	end
 
 	-- Screen entries -------------------------------------------------------------------
-	local function ensureLayer()
+	-- The ESP draws in its own ScreenGui under the local PlayerGui with a low
+	-- DisplayOrder: above the 3D world, under the game's menus, lists and HUD.
+	-- Without a PlayerGui the ESP waits; it never draws over game UI.
+	local function playerGuiNow()
+		if localPlayer == nil then return nil end
+		local ok, pg = pcall(getChild, localPlayer, "PlayerGui")
+		if ok and pg ~= nil then return pg end
+		return nil
+	end
+
+	local function guiValid(gui, pg)
+		if gui == nil or pg == nil then return false end
+		local ok, parent = pcall(readParent, gui)
+		if not ok or parent ~= pg then return false end
+		local okE, enabled = pcall(readEnabled, gui)
+		return not okE or enabled ~= false
+	end
+
+	local function ensureGui(pg)
+		local gui = state.gui
+		if guiValid(gui, pg) then return gui end
+		state.gui = nil
+		if gui ~= nil then pcall(destroyOne, gui) end
+		local created = Core.new("ScreenGui", pg, {
+			Name = GUI_NAME,
+			ResetOnSpawn = false,
+			IgnoreGuiInset = true,
+			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+			DisplayOrder = GUI_ORDER,
+			Enabled = true,
+		})
+		if created == nil then return nil end
+		state.gui = created
+		return created
+	end
+
+	local function dropLayer()
+		state.orePool, state.playerPool, state.labelCand, state.boxCand = {}, {}, {}, {}
+		state.labelCount, state.boxCount = 0, 0
+		state.shownOres, state.shownPlayers = 0, 0
+		state.layerShown = false
 		local layer = state.layer
-		if layer ~= nil and layer.Parent ~= nil then return layer end
-		if Core.destroyed or Core.screenGui == nil then return nil end
-		layer = Theme.frame(Core.screenGui, "NinjaEspLayer", 0, 0, 0, 0, P.Black, 0, 1, 3)
+		state.layer = nil
+		if layer ~= nil then pcall(destroyOne, layer) end
+		local gui = state.gui
+		state.gui = nil
+		if gui ~= nil then pcall(destroyOne, gui) end
+	end
+
+	local function ensureLayer()
+		local pg = playerGuiNow()
+		if pg == nil or Core.destroyed then
+			if state.layer ~= nil or state.gui ~= nil then dropLayer() end
+			return nil
+		end
+		local gui = state.gui
+		local layer = state.layer
+		if guiValid(gui, pg) and layer ~= nil and layer.Parent == gui then return layer end
+		if layer ~= nil or gui ~= nil then dropLayer() end
+		gui = ensureGui(pg)
+		if gui == nil then return nil end
+		layer = Theme.frame(gui, "NinjaEspLayer", 0, 0, 0, 0, P.Black, 0, 1, 3)
 		layer.Size = UDim2.fromScale(1, 1)
 		layer.Active = false
 		layer.Visible = false
@@ -16076,18 +16198,22 @@ V3.NinjaEsp = (function()
 		label.Visible = false
 		local stroke = Theme.stroke(label, P.MidnightDeep, 0.15, 1.4)
 		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-		return label
+		return label, stroke
 	end
 
 	local function ensureEntry(pool, index, prefix, labelWidth, labelHeight)
 		local entry = pool[index]
 		if entry ~= nil then return entry end
 		local layer = state.layer
-		local box = Theme.frame(layer, prefix .. "Box" .. index, 0, 0, 10, 10, P.Black, 0, 1, 2)
+		local box = Theme.frame(layer, prefix .. "Box" .. index, 0, 0, 10, 10, P.Black, 0, 1, BOX_Z_BASE)
 		box.Visible = false
 		local boxStroke = Theme.stroke(box, IRON_COLOR, 0.1, 1.2)
-		local label = makeLabel(layer, prefix .. "Label" .. index, labelWidth, labelHeight, IRON_COLOR, 3)
-		entry = { box = box, boxStroke = boxStroke, label = label, x = -1, y = -1, w = -1, h = -1, lx = -1, ly = -1, text = nil, color = nil }
+		local label, labelStroke = makeLabel(layer, prefix .. "Label" .. index, labelWidth, labelHeight, IRON_COLOR, LABEL_ZINDEX)
+		entry = {
+			box = box, boxStroke = boxStroke, label = label, labelStroke = labelStroke,
+			x = -1, y = -1, w = -1, h = -1, lx = -1, ly = -1, text = "", color = nil, lalpha = 0,
+			bz = 0, bfade = 0,
+		}
 		pool[index] = entry
 		return entry
 	end
@@ -16108,7 +16234,14 @@ V3.NinjaEsp = (function()
 		if entry.box.Visible ~= true then entry.box.Visible = true end
 	end
 
-	local function placeLabel(entry, left, top, text, color)
+	local function placeBoxFade(entry, alpha)
+		if entry.bfade ~= alpha then
+			entry.bfade = alpha
+			entry.boxStroke.Transparency = BOX_STROKE_BASE + (1 - BOX_STROKE_BASE) * alpha
+		end
+	end
+
+	local function placeLabel(entry, left, top, text, color, alpha)
 		if entry.lx ~= left or entry.ly ~= top then
 			entry.lx, entry.ly = left, top
 			entry.label.Position = UDim2.fromOffset(left, top)
@@ -16121,7 +16254,145 @@ V3.NinjaEsp = (function()
 			entry.labelColor = color
 			entry.label.TextColor3 = color
 		end
+		if entry.lalpha ~= alpha then
+			entry.lalpha = alpha
+			entry.label.TextTransparency = alpha
+			entry.labelStroke.Transparency = 0.15 + (1 - 0.15) * alpha
+		end
 		if entry.label.Visible ~= true then entry.label.Visible = true end
+	end
+
+	-- Label layout -------------------------------------------------------------------
+	-- Each shown box queues its label. The layout pass places labels nearest first:
+	-- a label starts right above its box and moves above every label it would cover.
+	-- A label pushed more than STACK_FADE_AT rows up fades a little with each row.
+	-- A label that needs more than STACK_ROWS rows, or would leave the screen top,
+	-- hides until there is room again.
+	local function queueLabel(entry, left, top, width, height, text, color, distSq)
+		local count = state.labelCount + 1
+		state.labelCount = count
+		local list = state.labelCand
+		local item = list[count]
+		if item == nil then
+			item = {}
+			list[count] = item
+		end
+		item.entry = entry
+		item.lx, item.ly, item.w, item.h = left, top, width, height
+		item.text, item.color, item.d = text, color, distSq
+		item.seq = count
+		item.outY, item.alpha, item.show = top, 0, true
+	end
+
+	local function byPriority(a, b)
+		if a.d == b.d then return a.seq < b.seq end
+		return a.d < b.d
+	end
+
+	local function layoutLabels()
+		local list = state.labelCand
+		local count = state.labelCount
+		for extra = count + 1, #list do list[extra] = nil end
+		if count > 1 then table.sort(list, byPriority) end
+		for i = 1, count do
+			local item = list[i]
+			local lx, ly, lw, lh = item.lx, item.ly, item.w, item.h
+			local rowHeight = lh + LABEL_GAP
+			local maxLift = STACK_ROWS * rowHeight
+			local y = ly
+			-- Move above every placed label this label would cover.
+			for _ = 1, i - 1 do
+				local nextY = y
+				for j = 1, i - 1 do
+					local other = list[j]
+					if other.show then
+						local ox, oy, ow, oh = other.lx, other.outY, other.w, other.h
+						if lx < ox + ow and ox < lx + lw and y < oy + oh and oy < y + lh then
+							local above = oy - lh - LABEL_GAP
+							if above < nextY then nextY = above end
+						end
+					end
+				end
+				if nextY == y then break end
+				y = nextY
+				if ly - y > maxLift then break end
+			end
+			local lift = ly - y
+			if y < 0 or lift > maxLift + 0.5 then
+				item.show = false
+			else
+				item.outY = y
+				local rows = lift / rowHeight
+				if rows > STACK_FADE_AT then
+					item.alpha = math.clamp((rows - STACK_FADE_AT) / (STACK_ROWS - STACK_FADE_AT), 0, 1) * FADE_MAX
+				end
+			end
+		end
+		for i = 1, count do
+			local item = list[i]
+			local entry = item.entry
+			if item.show then
+				placeLabel(entry, item.lx, item.outY, item.text, item.color, item.alpha)
+			else
+				if entry.label.Visible then entry.label.Visible = false end
+				-- Clear the text of a hidden label so stale text never reads as shown.
+				if entry.text ~= "" then
+					entry.text = ""
+					entry.label.Text = ""
+				end
+			end
+		end
+	end
+
+	-- Box layout ---------------------------------------------------------------------
+	-- Each shown box queues here. Boxes are sorted nearest first. A box that
+	-- overlaps a nearer box fades, more for each nearer box it touches, so the
+	-- nearer outline stays clear. Nearer boxes also get a higher ZIndex, so their
+	-- outlines draw on top of farther ones. Labels stay above all boxes.
+	local function queueBox(entry, left, top, width, height, distSq)
+		local count = state.boxCount + 1
+		state.boxCount = count
+		local list = state.boxCand
+		local item = list[count]
+		if item == nil then
+			item = {}
+			list[count] = item
+		end
+		item.entry = entry
+		item.lx, item.ly, item.w, item.h = left, top, width, height
+		item.d = distSq
+		item.seq = count
+	end
+
+	local function layoutBoxes()
+		local list = state.boxCand
+		local count = state.boxCount
+		for extra = count + 1, #list do list[extra] = nil end
+		if count > 1 then table.sort(list, byPriority) end
+		for i = 1, count do
+			local item = list[i]
+			local bx, by, bw, bh = item.lx, item.ly, item.w, item.h
+			local hits = 0
+			for j = 1, i - 1 do
+				local other = list[j]
+				local ox, oy, ow, oh = other.lx, other.ly, other.w, other.h
+				if bx < ox + ow and ox < bx + bw and by < oy + oh and oy < by + bh then
+					hits += 1
+				end
+			end
+			local alpha = 0
+			if hits > 0 then
+				alpha = hits * BOX_FADE_STEP
+				if alpha > BOX_FADE_MAX then alpha = BOX_FADE_MAX end
+			end
+			local entry = item.entry
+			placeBoxFade(entry, alpha)
+			local z = BOX_Z_BASE + BOX_Z_SLOTS - i
+			if entry.bz ~= z then
+				entry.bz = z
+				entry.box.ZIndex = z
+			end
+		end
 	end
 
 	local function hideEntries(pool, from)
@@ -16195,10 +16466,13 @@ V3.NinjaEsp = (function()
 						local top = math.floor(y1)
 						local color = rock.iron and IRON_COLOR or ORE_COLOR
 						shown += 1
-						local entry = ensureEntry(state.orePool, shown, "Ore", 180, 14)
-						placeBox(entry, left, top, math.floor(boxH), math.floor(boxH), color)
+						local entry = ensureEntry(state.orePool, shown, "Ore", ORE_LABEL_W, ORE_LABEL_H)
+						local size = math.floor(boxH)
+						placeBox(entry, left, top, size, size, color)
+						queueBox(entry, left, top, size, size, cand[position].d)
 						local dist = math.floor(math.sqrt(cand[position].d) + 0.5)
-						placeLabel(entry, math.floor(cx - 90), top - 15, rock.pretty .. "  " .. tostring(dist) .. " st", color)
+						local labelText = rock.pretty .. "  " .. tostring(dist) .. " st"
+						queueLabel(entry, math.floor(cx - ORE_LABEL_W * 0.5), top - ORE_LABEL_H - 1, ORE_LABEL_W, ORE_LABEL_H, labelText, color, cand[position].d)
 					end
 				end
 			end
@@ -16285,8 +16559,10 @@ V3.NinjaEsp = (function()
 											local left = math.floor(cx - boxW * 0.5)
 											local top = math.floor(y1)
 											shown += 1
-											local entry = ensureEntry(state.playerPool, shown, "Player", 440, 30)
-											placeBox(entry, left, top, math.floor(boxW), math.floor(boxH), PLAYER_COLOR)
+											local entry = ensureEntry(state.playerPool, shown, "Player", PLAYER_LABEL_W, PLAYER_LABEL_H)
+											local bw, bh = math.floor(boxW), math.floor(boxH)
+											placeBox(entry, left, top, bw, bh, PLAYER_COLOR)
+											queueBox(entry, left, top, bw, bh, distSq)
 											local info = infoFor(char)
 											local name = info.name
 											if name == nil then
@@ -16296,7 +16572,7 @@ V3.NinjaEsp = (function()
 											local dist = math.floor(math.sqrt(distSq) + 0.5)
 											local line1 = name .. "  |  " .. tostring(dist) .. " st"
 											local line2 = "Age " .. (info.age ~= nil and tostring(info.age) or "?") .. "  |  Clan " .. (info.clan or "?") .. "  |  Eyes " .. eyeLabel(info)
-											placeLabel(entry, math.floor(cx - 220), top - 32, line1 .. "\n" .. line2, P.SoftWhite)
+											queueLabel(entry, math.floor(cx - PLAYER_LABEL_W * 0.5), top - PLAYER_LABEL_H - 2, PLAYER_LABEL_W, PLAYER_LABEL_H, line1 .. "\n" .. line2, P.SoftWhite, distSq)
 										end
 									end
 								end
@@ -16328,6 +16604,7 @@ V3.NinjaEsp = (function()
 		end
 		local range = math.clamp(tonumber(s.ncEspRange) or 400, 50, 3000)
 		local rangeSq = range * range
+		state.labelCount, state.boxCount = 0, 0
 		if oreOn then
 			scanRocks(state.time)
 			updateOres(s, ctx, rangeSq)
@@ -16341,6 +16618,8 @@ V3.NinjaEsp = (function()
 			state.shownPlayers = 0
 			hideEntries(state.playerPool, 1)
 		end
+		layoutBoxes()
+		layoutLabels()
 		if state.time - state.pruneAt > 15 then
 			state.pruneAt = state.time
 			for char in pairs(state.info) do
@@ -16375,14 +16654,11 @@ V3.NinjaEsp = (function()
 		destroyed = true
 		pcall(disconnectOne, state.connAdded)
 		state.connAdded = nil
-		local layer = state.layer
-		state.layer = nil
-		state.layerShown = false
-		state.orePool, state.playerPool, state.oreCand = {}, {}, {}
+		state.oreCand, state.labelCand, state.boxCand = {}, {}, {}
+		state.labelCount, state.boxCount = 0, 0
 		state.rocks, state.rockSet, state.info = {}, {}, {}
 		state.rockRes, state.rockEventsOk = nil, nil
-		state.shownOres, state.shownPlayers = 0, 0
-		if layer ~= nil and layer.Parent ~= nil then pcall(destroyOne, layer) end
+		dropLayer()
 	end
 
 	return Esp
@@ -24756,14 +25032,15 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (426 lines)
+-- MODULE: 35_page_ninja.luau (433 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization
--- Quiet client cheats for Ninja Civilization under Games. One screen with three
--- columns: Dashes, Instant Interact and a Live Readout. The page has its own
--- Enable cheats switch (ncEnabled), so it needs no training server or live
--- session. Every switch saves to the current game profile.
+-- Quiet client cheats for Ninja Civilization under Games. The Ninja Civilization
+-- card holds Enable cheats and the ESP switches (ore and players). Below it are
+-- three columns: Dashes and Chakra, Instant Interact, and a Live Readout. The
+-- page has its own Enable cheats switch (ncEnabled), so it needs no training
+-- server or live session. Every switch saves to the current game profile.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -24880,76 +25157,83 @@ do
 	end
 
 	local function buildControl(page, refs)
-		local control = Theme.panel(page, "NC_Control", 0, 118, W, 76, {
+		local control = Theme.panel(page, "NC_Control", 0, 118, W, 146, {
 			radius = 14,
 			top = Color3.fromRGB(26, 19, 48),
 			bottom = Color3.fromRGB(12, 9, 24),
 			strokeColor = P.Line,
 			strokeTransparency = 0.15,
 		})
-		local badge = Theme.frame(control, "IconBadge", 14, 19, 38, 38, P.Tile, 10, 0, 3)
+		local badge = Theme.frame(control, "IconBadge", 14, 12, 38, 38, P.Tile, 10, 0, 3)
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "ninja", 8, 8, 22, P.CobaltSoft, "Icon_controlNinja")
-		Theme.label(control, "Title", "Ninja Civilization Control Center", 62, 12, 460, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Dashes, chakra, instant interact and ESP. Only your own client changes.", 62, 34, 640, 16, 9, P.Muted, false)
+		Theme.label(control, "Title", "Ninja Civilization Control Center", 62, 8, 460, 22, 14, P.Text, true)
+		local sub = Theme.label(control, "Sub", "Dashes, chakra, instant interact and ESP. Only your own client changes.", 62, 30, 600, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
-		Theme.label(control, "EnableLabel", "ENABLE CHEATS", 760, 13, 160, 14, 7, P.Muted, true, Theme.RIGHT)
+		Theme.label(control, "EnableLabel", "ENABLE CHEATS", 740, 10, 170, 14, 7, P.Muted, true, Theme.RIGHT)
 		Ui.bindToggle(control, "ncEnabled", W - 12 - 54, 14, nil, {})
-		local summary = Theme.label(control, "ControlSummary", "", 680, 46, 310, 20, 8, P.Muted, false, Theme.RIGHT)
+		local summary = Theme.label(control, "ControlSummary", "", 620, 42, 364, 16, 8, P.Muted, false, Theme.RIGHT)
 		summary.TextTruncate = Enum.TextTruncate.AtEnd
 		refs.summary = summary
+
+		-- Ore ESP and Player ESP live in this Ninja Civilization card.
+		local espGroup = Theme.panel(control, "NinjaEspGroup", 8, 62, W - 16, 74, {
+			radius = 10,
+			top = P.Tile,
+			bottom = P.Tile,
+			strokeColor = P.LineSoft,
+			strokeTransparency = 0.5,
+			strokeThickness = 1,
+		})
+		Ui.compactToggle(espGroup, "ncOreEsp", 10, 10, 190, 38, "Ore ESP", { textSize = 9, tooltip = "Shows ore rocks and their names" })
+		Ui.compactToggle(espGroup, "ncOreIronOnly", 208, 10, 200, 38, "Iron ore only", { textSize = 9, tooltip = "Only show iron ore rocks" })
+		Ui.compactToggle(espGroup, "ncPlayerEsp", 416, 10, 190, 38, "Player ESP", { textSize = 9, tooltip = "Shows players with Age, Clan and Eyes" })
+		local rangeRow = Ui.sliderRow(espGroup, "ncEspRange", 614, 8, 364, "ESP range", nil, nil, { height = 42, controlWidth = 140 })
+		Theme.attachTooltip(rangeRow.Row, "How far to show ores and players", false)
+		local status = Theme.label(espGroup, "EspStatus", "ESP: off", 14, 54, W - 48, 14, 8, P.CobaltSoft, true)
+		status.TextTruncate = Enum.TextTruncate.AtEnd
+		refs.esp = { status = status }
 	end
 
 	local function buildDashCard(page, refs)
-		local c = card(page, "NinjaDashCard", 0, 204, 330, 228, "Dashes", "performance")
-		local dashRow = Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold timers at 0 and dash while moving", { height = 40 })
-		Ui.sliderRow(c, "ncDashInterval", 10, 86, 310, "Dash delay", "Time between dash sends", nil, { height = 42, controlWidth = 104 })
+		local c = card(page, "NinjaDashCard", 0, 270, 330, 236, "Dashes", "performance")
+		local dashRow = Ui.toggleRow(c, "ncDashEnabled", 10, 44, 310, "Infinite dashes", "Hold timers at 0 and dash while moving", { height = 42 })
+		Ui.sliderRow(c, "ncDashInterval", 10, 88, 310, "Dash delay", "Time between dash sends", nil, { height = 42, controlWidth = 104 })
 		local status = Theme.label(c, "DashStatus", "Infinite dashes: off", 14, 134, 302, 16, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
 		local detail = Theme.label(c, "DashAction", "Dash action: --", 14, 152, 302, 16, 8, P.CobaltSoft, true)
 		detail.TextTruncate = Enum.TextTruncate.AtEnd
-		local staminaRow = Ui.toggleRow(c, "ncStamina", 10, 172, 310, "Infinite stamina", "Hold local stamina values at their top", { height = 40 })
+		local staminaRow = Ui.toggleRow(c, "ncStamina", 10, 172, 310, "Infinite stamina", "Hold local stamina values at their top", { height = 42 })
 		Theme.attachTooltip(dashRow.Row, "Press your dash key once to learn it", false)
 		Theme.attachTooltip(staminaRow.Row, "Holds local Stamina or Energy at max", false)
 		refs.dash = { status = status, detail = detail }
 	end
 
 	local function buildChakraCard(page, refs)
-		local c = card(page, "NinjaChakraCard", 337, 204, 330, 132, "Chakra", "ninja")
-		local chakraRow = Ui.toggleRow(c, "ncChakra", 10, 44, 310, "Auto chakra", "Hold the chakra charge until full", { height = 38 })
-		Ui.sliderRow(c, "ncChakraInterval", 10, 84, 310, "Chakra delay", "Time between chakra holds", nil, { height = 42, controlWidth = 104 })
+		local c = card(page, "NinjaChakraCard", 0, 510, 330, 158, "Chakra", "ninja")
+		local chakraRow = Ui.toggleRow(c, "ncChakra", 10, 44, 310, "Auto chakra", "Hold the chakra charge until full", { height = 42 })
+		Ui.sliderRow(c, "ncChakraInterval", 10, 88, 310, "Chakra delay", "Time between chakra holds", nil, { height = 42, controlWidth = 104 })
 		Theme.attachTooltip(chakraRow.Row, "Charges to full, then lets go", false)
 	end
 
-	local function buildEspCard(page, refs)
-		local c = card(page, "NinjaEspCard", 0, 436, 330, 232, "ESP", "eye")
-		Ui.toggleRow(c, "ncOreEsp", 10, 44, 310, "Ore ESP", "Show ore rocks and their ore name", { height = 38 })
-		Ui.toggleRow(c, "ncOreIronOnly", 10, 84, 310, "Iron ore only", "Hide ores that are not iron", { height = 38 })
-		Ui.toggleRow(c, "ncPlayerEsp", 10, 124, 310, "Player ESP", "Show Age, Clan and Eyes", { height = 38 })
-		Ui.sliderRow(c, "ncEspRange", 10, 164, 310, "ESP range", "Studs to show", nil, { height = 42, controlWidth = 104 })
-		local status = Theme.label(c, "EspStatus", "ESP: off", 14, 208, 302, 14, 8, P.CobaltSoft, true)
-		status.TextTruncate = Enum.TextTruncate.AtEnd
-		refs.esp = { status = status }
-	end
-
 	local function buildInteractCard(page, refs)
-		local c = card(page, "NinjaInteractCard", 337, 340, 330, 328, "Instant Interact", "cube")
-		Ui.toggleRow(c, "ncInteractEnabled", 10, 44, 310, "Instant interact", "Remove prompt hold time", { height = 38 })
-		Ui.sliderRow(c, "ncInteractRange", 10, 84, 310, "Interact range", "Studs to reach a prompt", nil, { height = 42, controlWidth = 104 })
-		Ui.toggleRow(c, "ncInteractNoLos", 10, 128, 310, "Interact through walls", "Ignore prompt line of sight", { height = 38 })
-		local status = Theme.label(c, "InteractStatus", "Instant interact: off", 14, 170, 302, 14, 8, P.CobaltSoft, true)
+		local c = card(page, "NinjaInteractCard", 337, 270, 330, 398, "Instant Interact", "cube")
+		Ui.toggleRow(c, "ncInteractEnabled", 10, 44, 310, "Instant interact", "Remove prompt hold time", { height = 42 })
+		Ui.sliderRow(c, "ncInteractRange", 10, 88, 310, "Interact range", "Studs to reach a prompt", nil, { height = 44, controlWidth = 104 })
+		Ui.toggleRow(c, "ncInteractNoLos", 10, 134, 310, "Interact through walls", "Ignore prompt line of sight", { height = 42 })
+		local status = Theme.label(c, "InteractStatus", "Instant interact: off", 14, 184, 302, 14, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
-		Theme.label(c, "InteractSection", "PROMPT READOUT", 14, 190, 200, 12, 7, P.Muted, true)
-		local _, promptsValue = infoRow(c, "InteractPromptsRow", 10, 204, 310, "Prompts changed", "--")
-		local _, rangeValue = infoRow(c, "InteractRangeRow", 10, 232, 310, "Prompts in range", "--")
-		local _, holdValue = infoRow(c, "InteractHoldRow", 10, 260, 310, "Hold time", "--")
-		Theme.wrapLabel(c, "InteractNoteA", "Prompts in range lose their hold time, so one press is enough. Range never goes below the prompt's own reach.", 14, 288, 302, 22, 8, P.Faint, false)
-		Theme.wrapLabel(c, "InteractNoteB", "Original prompt values come back when the switch is off.", 14, 310, 302, 14, 8, P.Faint, false)
+		Theme.label(c, "InteractSection", "PROMPT READOUT", 14, 208, 200, 12, 7, P.Muted, true)
+		local _, promptsValue = infoRow(c, "InteractPromptsRow", 10, 224, 310, "Prompts changed", "--")
+		local _, rangeValue = infoRow(c, "InteractRangeRow", 10, 254, 310, "Prompts in range", "--")
+		local _, holdValue = infoRow(c, "InteractHoldRow", 10, 284, 310, "Hold time", "--")
+		Theme.wrapLabel(c, "InteractNoteA", "Prompts in range lose their hold time, so one press is enough. Range never goes below the prompt's own reach.", 14, 322, 302, 22, 8, P.Faint, false)
+		Theme.wrapLabel(c, "InteractNoteB", "Original prompt values come back when the switch is off.", 14, 348, 302, 14, 8, P.Faint, false)
 		refs.interact = { status = status, prompts = promptsValue, inRange = rangeValue, hold = holdValue }
 	end
 
 	local function buildReadoutCard(page, refs)
-		local c = card(page, "NinjaReadoutCard", 674, 204, 330, 464, "Live Readout", "stats")
+		local c = card(page, "NinjaReadoutCard", 674, 270, 330, 398, "Live Readout", "stats")
 		local _, gameValue = infoRow(c, "ReadGameRow", 10, 44, 310, "Game", "--")
 		local _, enabledValue = infoRow(c, "ReadEnabledRow", 10, 72, 310, "Enable cheats", "Off")
 		local _, timersValue = infoRow(c, "ReadTimersRow", 10, 100, 310, "Dash timers", "0")
@@ -24959,15 +25243,15 @@ do
 		local _, chakraValue = infoRow(c, "ReadChakraRow", 10, 212, 310, "Chakra sent", "Off")
 		local _, hookValue = infoRow(c, "ReadHookRow", 10, 240, 310, "Remote hooks", "Not checked")
 		local _, actionsValue = infoRow(c, "ReadActionsRow", 10, 268, 310, "Actions seen", "none")
-		Theme.button(c, "Button_resetNinja", 10, 304, 190, 30, "Reset Ninja Settings", "secondary", function()
+		local resetButton = Theme.button(c, "Button_resetNinja", 10, 300, 190, 30, "Reset Ninja Settings", "secondary", function()
 			if not Core.destroyed and V3.Ninja and V3.Ninja.resetAll then
 				V3.Ninja.resetAll()
 				refs.lastLive = -10
 				refreshLive(refs, os.clock(), true)
 			end
 		end, { textSize = 8, radius = 8 })
-		Theme.wrapLabel(c, "ResetNote", "Resets only the Ninja Civilization switches in this game profile.", 14, 340, 302, 16, 8, P.Faint, false)
-		Theme.wrapLabel(c, "ReadoutNote", "No server script is needed here. Switches save in the Ninja Civilization profile. Other XTRAA tools stay locked unless you start an authorized session.", 14, 366, 302, 56, 8, P.Faint, false)
+		Theme.attachTooltip(resetButton, "Resets only the Ninja switches in this profile", false)
+		Theme.wrapLabel(c, "ReadoutNote", "No server script is needed here. Other XTRAA tools stay locked unless you start an authorized session.", 14, 338, 302, 38, 8, P.Faint, false)
 		refs.readout = { game = gameValue, enabled = enabledValue, timers = timersValue, action = actionValue, auto = autoValue, stamina = staminaValue, chakra = chakraValue, hook = hookValue, actions = actionsValue }
 	end
 
@@ -25159,7 +25443,6 @@ do
 		buildControl(page, refs)
 		buildDashCard(page, refs)
 		buildChakraCard(page, refs)
-		buildEspCard(page, refs)
 		buildInteractCard(page, refs)
 		buildReadoutCard(page, refs)
 		refreshLive(refs, os.clock(), true)
