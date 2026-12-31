@@ -7665,7 +7665,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1104 lines)
+-- MODULE: 16_ninja_esp.luau (1109 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -7753,7 +7753,7 @@ V3.NinjaEsp = (function()
 		boxCand = {}, boxCount = 0,
 		rocks = {}, rockSet = {}, rockAt = -100, rockEventsOk = nil, connAdded = nil, rockRes = nil, resAt = -100,
 		oreCandCount = 0, oreCandAt = -100, oreCandIron = nil,
-		info = {}, pruneAt = 0, localVillage = nil, localVillageKey = nil, localVillageAt = -100,
+		info = {}, pruneAt = 0, localVillage = nil, localVillageKey = nil, localVillageNamed = false, localVillageAt = -100,
 		villageNames = {}, villageAt = -100,
 		shownOres = 0, shownPlayers = 0,
 	}
@@ -8467,50 +8467,54 @@ V3.NinjaEsp = (function()
 		return map
 	end
 
-	-- Turns a raw Village value into a key used to compare villages and the text
-	-- shown after "Village ". Nil, blank and "?" mean unknown. A numeric id maps
-	-- to its village name, or to the id text while the name is not known yet. A
-	-- village name also matches its id, letter case ignored.
+	-- Turns a raw Village value into a key used to compare villages, the text
+	-- shown after "Village ", and whether that text is a real village name. Nil,
+	-- blank and "?" mean unknown. A numeric id maps to its village name, or to
+	-- the id text while the name is not known yet. A village name also matches
+	-- its id, letter case ignored.
 	local function villageLookup(raw, names)
 		local kind = type(raw)
+		if kind ~= "number" and kind ~= "string" then return nil, nil, false end
+		local id = nil
 		if kind == "number" then
-			if raw ~= raw then return nil, nil end
-			local id = math.floor(raw + 0.5)
-			if id == 0 then return "i0", "None" end
-			return "i" .. tostring(id), names[id] or tostring(id)
-		elseif kind == "string" then
+			id = raw
+		else
 			local text = string.gsub(raw, "^%s*(.-)%s*$", "%1")
-			if text == "" or text == "?" then return nil, nil end
+			if text == "" or text == "?" then return nil, nil, false end
 			local lower = string.lower(text)
-			if lower == "none" or lower == "rogue" then return "i0", text end
-			local id = tonumber(text)
-			if id ~= nil then
-				id = math.floor(id + 0.5)
-				if id == 0 then return "i0", "None" end
-				return "i" .. tostring(id), names[id] or tostring(id)
+			if lower == "none" or lower == "rogue" then return "i0", text, true end
+			id = tonumber(text)
+			if id == nil then
+				for vid, name in pairs(names) do
+					if string.lower(name) == lower then return "i" .. tostring(vid), name, true end
+				end
+				return "s" .. lower, text, true
 			end
-			for vid, name in pairs(names) do
-				if string.lower(name) == lower then return "i" .. tostring(vid), name end
-			end
-			return "s" .. lower, text
 		end
-		return nil, nil
+		if id ~= id then return nil, nil, false end
+		id = math.floor(id + 0.5)
+		if id == 0 then return "i0", "None", true end
+		local name = names[id]
+		if name ~= nil then return "i" .. tostring(id), name, true end
+		return "i" .. tostring(id), tostring(id), false
 	end
 
-	-- Returns the local player's village key and text. Cached for INFO_REFRESH
-	-- seconds so the page readout stays current while Player ESP is off.
+	-- Returns the local player's village key, text and whether the text is a real
+	-- village name. Cached for INFO_REFRESH seconds so the page readout stays
+	-- current while Player ESP is off.
 	local function localVillageNow()
 		local now = os.clock()
 		local names = villageNames(now)
 		if state.localVillageAt >= 0 and now - state.localVillageAt < INFO_REFRESH then
-			return state.localVillageKey, state.localVillage
+			return state.localVillageKey, state.localVillage, state.localVillageNamed
 		end
 		state.localVillageAt = now
 		local char = localPlayer ~= nil and localPlayer.Character or nil
-		local key, text = villageLookup(attrRaw(char, "Village"), names)
+		local key, text, named = villageLookup(attrRaw(char, "Village"), names)
 		state.localVillageKey = key
 		state.localVillage = text
-		return key, text
+		state.localVillageNamed = named
+		return key, text, named
 	end
 
 	local function eyeLabel(info)
@@ -8742,7 +8746,8 @@ V3.NinjaEsp = (function()
 
 	function Esp.getState()
 		local s = Settings.state
-		local _, myVillage = localVillageNow()
+		local _, myVillage, named = localVillageNow()
+		if named ~= true then myVillage = nil end
 		return {
 			oreEsp = s.ncOreEsp == true,
 			ironOnly = s.ncOreIronOnly == true,
@@ -8765,7 +8770,7 @@ V3.NinjaEsp = (function()
 		state.rocks, state.rockSet, state.info = {}, {}, {}
 		state.rockRes, state.rockEventsOk = nil, nil
 		state.oreCandCount, state.oreCandAt = 0, -100
-		state.localVillage, state.localVillageKey, state.localVillageAt = nil, nil, -100
+		state.localVillage, state.localVillageKey, state.localVillageNamed, state.localVillageAt = nil, nil, false, -100
 		state.villageNames, state.villageAt = {}, -100
 		dropLayer()
 	end
@@ -12646,7 +12651,7 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range. Village is an id number; the name comes from Workspace.SHC_World.Villages. It also reads Age, Clan, Eye, EyesOwned. Labels sit above the Head." },
+			{ "Players", "Player ESP draws players up to the ESP range. Village is an id number; the name comes from Workspace.SHC_World.Villages. It also reads Age, Clan, Eye, EyesOwned. Boxes and labels sit right above the character's Head." },
 			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up at most two rows to clear another label, then falls back to one compact line or hides, so stats stay near the player's head." },
 			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script is needed." },
 		}
