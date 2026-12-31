@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1140 lines)
+-- MODULE: 00_core.luau (1152 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.2",
+		Version = "3.13.3",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -643,7 +643,7 @@ V3.Core = (function()
 		ncOreEsp = true,
 		ncOreIronOnly = true,
 		ncPlayerEsp = true,
-		ncEspRange = 400,
+		ncEspRange = 1400,
 	}
 
 	Core.GLOBAL_KEYS = {}
@@ -664,7 +664,7 @@ V3.Core = (function()
 	Core.Ranges = {
 		uiScale = { 70, 120, 5 },
 		soundVolume = { 0, 100, 1 },
-		ncEspRange = { 100, 2000, 50 },
+		ncEspRange = { 100, 3000, 50 },
 	}
 
 	Core.ColorKeys = {}
@@ -759,6 +759,18 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.13.3",
+			date = "2026-12-31",
+			name = "ESP Range Update",
+			summary = "The ESP range now reaches 1000 studs farther. The ESP range slider goes up to 3000 studs, the default range is 1400 studs, and saved ranges from older versions get 1000 studs added once.",
+			features = {
+				"ESP range slider now runs from 100 to 3000 studs in 50 stud steps (was 100 to 2000).",
+				"Default ESP range is now 1400 studs (was 400), so a fresh profile or a reset starts 1000 studs farther.",
+				"Saved ESP range values from older versions get 1000 studs added once on load, up to 3000 studs.",
+			},
+			fixes = {},
+		},
 		{
 			version = "3.13.2",
 			date = "2026-12-31",
@@ -3519,7 +3531,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 05_settings.luau (804 lines)
+-- MODULE: 05_settings.luau (812 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Settings and Game Profiles
@@ -3676,7 +3688,7 @@ V3.Settings = (function()
 		return result
 	end
 
-	local function parseGames(text)
+	local function parseGames(text, addRange)
 		if type(text) ~= "string" then
 			return false
 		end
@@ -3705,6 +3717,9 @@ V3.Settings = (function()
 					if Core.GAME_DEFAULTS[key] ~= nil then
 						local value = decodeStored(key, raw)
 						if value ~= nil then
+							if addRange and key == "ncEspRange" and type(value) == "number" then
+								value = Core.coerce(key, value + 1000)
+							end
 							profile.settings[key] = value
 						end
 					end
@@ -4277,11 +4292,15 @@ V3.Settings = (function()
 
 	-- Initial load -------------------------------------------------------------------
 	Settings.currentGameId = currentPlaceId()
-	local loadedLibrary, headerCurrent = parseGames(Core.readFile(Core.Info.GamesFile))
+	local globalText = Core.readFile(Core.Info.ConfigFile)
+	local savedVersion = type(globalText) == "string" and string.match(globalText, "xtraa_v3=([%w%.]+)") or nil
+	-- 3.13.3: the ESP range rose by 1000 studs. Add the same amount once to
+	-- range values saved by an older version, so the extra reach applies now.
+	local rangeBoost = savedVersion ~= nil and savedVersion ~= Core.Info.Version
+	local loadedLibrary, headerCurrent = parseGames(Core.readFile(Core.Info.GamesFile), rangeBoost)
 	if not loadedLibrary then
 		seedLibrary()
 	end
-	local globalText = Core.readFile(Core.Info.ConfigFile)
 	if globalText then
 		local parsedGlobal = parseGlobal(globalText)
 		for key, value in pairs(parsedGlobal) do
@@ -4319,8 +4338,9 @@ V3.Settings = (function()
 	Settings.uiSelectedGameId = Settings.currentGameId
 	initialized = true
 
-	-- Save the fresh profile list once if there was no file yet.
-	if not loadedLibrary then
+	-- Save the fresh or upgraded profile list once if there was no file yet
+	-- or an older version's saved ESP range was boosted.
+	if not loadedLibrary or rangeBoost then
 		persistFiles()
 	end
 
@@ -7677,7 +7697,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1241 lines)
+-- MODULE: 16_ninja_esp.luau (1242 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -8842,7 +8862,8 @@ V3.NinjaEsp = (function()
 			hideLayer()
 			return
 		end
-		local range = math.clamp(tonumber(s.ncEspRange) or 400, 50, 3000)
+		local limits = Core.Ranges.ncEspRange
+		local range = math.clamp(tonumber(s.ncEspRange) or Core.GAME_DEFAULTS.ncEspRange, limits[1], limits[2])
 		local rangeSq = range * range
 		state.labelCount, state.boxCount = 0, 0
 		if oreOn then
@@ -8899,7 +8920,7 @@ V3.NinjaEsp = (function()
 			ores = state.shownOres,
 			players = state.shownPlayers,
 			rocks = #state.rocks,
-			range = s.ncEspRange or 400,
+			range = s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange,
 			myVillage = myVillage,
 		}
 	end
@@ -9781,7 +9802,7 @@ do
 					local place = Theme.label(card, "Place", profile.id == "local" and "Local profile" or ("Place " .. tostring(profile.id)), 10, 105, cardW - 20, 13, 8, P.Muted, false)
 					place.TextTruncate = Enum.TextTruncate.AtEnd
 					local s = profile.settings or Core.GAME_DEFAULTS
-					local summaryText = string.format("ESP %d/2 on  \u{2022}  Range %s st", espCount(s), tostring(s.ncEspRange or 400))
+					local summaryText = string.format("ESP %d/2 on  \u{2022}  Range %s st", espCount(s), tostring(s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange))
 					local stats = Theme.label(card, "Stats", summaryText, 10, 123, cardW - 20, 13, 8, P.CobaltSoft, false)
 					stats.TextTruncate = Enum.TextTruncate.AtEnd
 					local customLabel = Theme.label(card, "CardType", profile.custom and "Custom profile" or (profile.auto and "Server profile" or "Game profile"), 10, 145, 100, 14, 8, P.Muted, false)
@@ -9902,7 +9923,7 @@ do
 					labels.iron.Text = s.ncOreIronOnly and "Iron only" or "All ores"
 				end
 				if labels.range then
-					labels.range.Text = tostring(s.ncEspRange or 400) .. " st"
+					labels.range.Text = tostring(s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange) .. " st"
 				end
 			end
 
@@ -10618,7 +10639,7 @@ do
 			local keyLines = {
 				"Ore ESP and Iron ore only",
 				"Player ESP with village tags",
-				"ESP range: 100 to 2000 studs",
+				"ESP range: 100 to 3000 studs",
 			}
 			local y = 80
 			for index, text in ipairs(keyLines) do
@@ -12337,7 +12358,7 @@ do
 				refs.buildFields.player.TextColor3 = playerOn and P.Green or P.Muted
 				refs.buildFields.ore.Text = oreOn and "On" or "Off"
 				refs.buildFields.ore.TextColor3 = oreOn and P.Green or P.Muted
-				refs.buildFields.range.Text = tostring(st.ncEspRange or 400) .. " st"
+				refs.buildFields.range.Text = tostring(st.ncEspRange or Core.GAME_DEFAULTS.ncEspRange) .. " st"
 			end
 
 			refs.refreshV2 = function()
@@ -12879,7 +12900,7 @@ do
 			setColor(r.ore, oreOn and P.Green or P.Muted)
 			setText(r.player, playerOn and "On" or "Off")
 			setColor(r.player, playerOn and P.Green or P.Muted)
-			setText(r.range, tostring(st.range or 400) .. " st")
+			setText(r.range, tostring(st.range or Core.GAME_DEFAULTS.ncEspRange) .. " st")
 			setText(r.ores, tostring(st.ores or 0))
 			setText(r.rocks, oreOn and tostring(st.rocks or 0) or "--")
 			setText(r.players, tostring(st.players or 0))
