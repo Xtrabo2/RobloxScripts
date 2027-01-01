@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1265 lines)
+-- MODULE: 00_core.luau (1279 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.14.0",
+		Version = "3.15.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -762,6 +762,20 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.15.0",
+			date = "2027-01-01",
+			name = "Early Clues Update",
+			summary = "Your Stats now looks for your real clan and eye before age 15 in the game's Person window, character attributes and client data. A ??? trait shows as a possible Rinnegan.",
+			features = {
+				"Early clues: XTRAA reads any attribute value that names an eye, the rows of the game's Person window (V) (Clan, Rinnegan, Eye, Trait; hidden labels and attributes too) and, when the executor has getgc, one client table that holds a gene record. A found clan or eye shows in Your Stats, and an attribute or Person window eye also shows in Player ESP.",
+				"Person window: a ??? in the Trait row before age 15 shows as Maybe Rinnegan (trait ???) in Your eyes, since a hidden trait before 15 can be the Rinnegan. This is a clue, not a confirmation.",
+				"Traits JSON with an eye field (for example rinnegan: true) shows that eye before 15. A false flag, a negative text like Not unlocked or a quest text is never read as an eye.",
+			},
+			fixes = {
+				"Clan and eyes found by a clue show in amber in Your Stats; values from character attributes stay green.",
+			},
+		},
 		{
 			version = "3.14.0",
 			date = "2027-01-01",
@@ -7943,7 +7957,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (2241 lines)
+-- MODULE: 16_ninja_esp.luau (2704 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -8009,14 +8023,20 @@ do
 -- width estimate covers a client without it. Overflow text is cut with an
 -- ellipsis, so text never draws outside the label.
 -- Early clan and eyes: the game hides Clan and Eyes in its own menus until age
--- 15 (Surname reads "???"), but the character can already carry the rolled
--- clan in the Clan attribute (the game's reroll check reads it), other clan
--- attributes or the Traits text, and the eye in Eye, EyesOwned and Stage.
--- Player ESP reads all of them. Before age 15 (or when the age is unknown), Stage
--- 1-3 shows 1-3 Tomoe Sharingan even when Eye reads None (an assumption from
--- player dumps, not confirmed in game). A masked eye reads as unknown, never
--- as none. When the game sends nothing, the label keeps "???" and your stats
--- show Hidden until 15.
+-- 15 (Surname reads "???", the Person window says Clan: Shows at 15). The
+-- character can still carry the rolled clan in the Clan attribute (the game's
+-- reroll check reads it), other clan attributes or the Traits text, and the eye
+-- in Eye, EyesOwned and Stage. Player ESP reads all of them. Before age 15 (or
+-- when the age is unknown), Stage 1-3 shows 1-3 Tomoe Sharingan even when Eye
+-- reads None (an assumption from player dumps, not confirmed in game). A masked
+-- eye reads as unknown, never as none.
+-- Early clues: when those are all masked or missing, your stats also look for the
+-- real values where the client may still hold them: another attribute value
+-- that names an eye, the game's Person window (V) rows Clan, Rinnegan, Eye and
+-- Trait (hidden labels too) and, when the executor has getgc, client tables
+-- that hold a gene record. A "???" in the Trait row before 15 is kept as a clue
+-- that the eye can be the Rinnegan. When nothing is found, the label keeps
+-- "???" and your stats show Hidden until 15.
 -- Your own stats (village, age, clan, eyes, traits) show on the Ninja page and
 -- refresh live, with the ESP on or off.
 -- Speed: player label text is cached per character and rebuilt only when the
@@ -8081,6 +8101,7 @@ V3.NinjaEsp = (function()
 	local LABEL_ZINDEX = BOX_Z_BASE + BOX_Z_SLOTS
 
 	local state = {
+		__xtraa = true,
 		time = 0, gui = nil, layer = nil, layerShown = false,
 		orePool = {}, playerPool = {}, bossPool = {}, edgePool = {}, edgeRects = {}, edgeCount = 0,
 		oreCand = {}, labelCand = {}, labelCount = 0,
@@ -9616,6 +9637,14 @@ V3.NinjaEsp = (function()
 		return false
 	end
 
+	-- Words that name an eye in free text: attribute values, UI rows and gene
+	-- tables. "eyes" alone (for example the Lucky Eyes trait) is not one of them.
+	local EYE_WORDS = { "rinnegan", "sharingan", "byakugan", "mangekyo", "kamui", "tsukuyomi", "kagutsuchi", "kotoamatsukami", "limbo", "amenotejikara" }
+
+	local function eyeWordIn(lowerText)
+		return eyeHas(lowerText, EYE_WORDS)
+	end
+
 	local function tomoeCount(search, stage)
 		local found = string.match(search, "(%d)%s*tomoe")
 		if found == nil then found = string.match(search, "tomoe%s*(%d)") end
@@ -9757,20 +9786,25 @@ V3.NinjaEsp = (function()
 		return false
 	end
 
+	-- A clue (parsed eye name from another attribute or a clue reader) counts only
+	-- before age 15, or when the Eye attribute itself is masked or missing.
+	local function clueAllowed(info)
+		if info.eyeClue == nil then return false end
+		local age = tonumber(info.age)
+		if age ~= nil and age >= REVEAL_AGE and not isMasked(info.eye) and info.eye ~= nil then return false end
+		return true
+	end
+
 	-- Splits the eye text into the equipped eye (full and short, without the
 	-- power in brackets) and the owned extras (full and short lists).
 	local function eyeParts(info)
 		local eye = info.eye
 		local h = info.eyeHints
-		if eye == nil and info.owned == nil then
-			if stageAllowed(info) then
-				local sName = stageEye(h)
-				if sName ~= nil then return sName, sName, {}, {} end
-			end
-			return "?", "?", {}, {}
-		end
-		local equipped, eqFamily, eqExact, eqShort = parseEye(eye, h)
+		local equipped, eqFamily, eqExact, eqShort = nil, nil, nil, nil
 		local extras, extrasShort = {}, {}
+		if eye ~= nil or info.owned ~= nil then
+			equipped, eqFamily, eqExact, eqShort = parseEye(eye, h)
+		end
 		if info.owned ~= nil then
 			for item in string.gmatch(info.owned, "[^,]+") do
 				local name, family, exact, short = parseEye(item, h)
@@ -9795,11 +9829,18 @@ V3.NinjaEsp = (function()
 				end
 			end
 		end
-		if equipped == nil then
-			if stageAllowed(info) then
-				local sName = stageEye(h)
-				if sName ~= nil then equipped, eqShort = sName, sName end
+		if equipped == nil and #extras == 0 and clueAllowed(info) then
+			local name, family, exact, short = parseEye(info.eyeClue, h)
+			if name ~= nil and name ~= "?" then
+				equipped, eqFamily, eqExact, eqShort = name, family, exact, short or name
 			end
+		end
+		if equipped == nil and stageAllowed(info) then
+			local sName = stageEye(h)
+			if sName ~= nil then equipped, eqShort = sName, sName end
+		end
+		if eye == nil and info.owned == nil and equipped == nil then
+			return "?", "?", {}, {}
 		end
 		if equipped == nil and #extras == 0 and maskedEye(info) then
 			return "?", "?", {}, {}
@@ -9821,6 +9862,409 @@ V3.NinjaEsp = (function()
 	local function eyeLabel(info)
 		local full, short, extras, extrasShort = eyeParts(info)
 		return eyeText(full, extras, #extras), eyeText(short, extrasShort, #extrasShort)
+	end
+
+	-- Early clues ----------------------------------------------------------------------
+	-- The game masks Clan and Eyes until age 15 and sends "???" or "None" in the
+	-- attributes above. These readers look for the real values where the client may
+	-- still hold them: another attribute value that names an eye, the game's Person
+	-- window (V) rows (Clan, Rinnegan, Eye, Trait; hidden labels too) and, when the
+	-- executor has getgc, client tables that hold a gene record. A clue only fills
+	-- a masked or missing value; it never overrides what the game shows.
+	local clue = {
+		char = nil, uiAt = -100, uiClan = nil, uiEyes = nil, uiTrait = nil, uiHiddenTrait = false,
+		gcAt = -100, gcClan = nil, gcEyes = nil, gcRunning = false,
+	}
+
+	local function stripTags(text)
+		return (string.gsub((string.gsub(tostring(text), "<[^>]*>", "")), "^%s*(.-)%s*$", "%1"))
+	end
+
+	local function readLabelText(inst) return inst.Text end
+
+	local function isTextInst(inst)
+		return inst:IsA("TextLabel") or inst:IsA("TextButton")
+	end
+
+	-- One shared reader for eye text clues: returns the parsed eye name or nil.
+	-- Masked and negative text (none, no, n/a, false, locked, not unlocked,
+	-- shows at 15, hidden) is rejected, and the text must name an eye.
+	local CLUE_EYE_VARIANTS = { madara = true, sasuke = true, itachi = true, shisui = true, obito = true, pain = true }
+
+	local function clueEyeText(raw, h)
+		if type(raw) ~= "string" then return nil end
+		local clean = stripTags(raw)
+		if clean == "" or #clean > 40 or clean == "?" or string.find(clean, "???", 1, true) ~= nil then return nil end
+		local l = string.lower(clean)
+		if isMasked(clean) or l == "none" or l == "no" or l == "n/a" or l == "na" or l == "false" or l == "locked" then return nil end
+		if string.find(l, "shows at", 1, true) ~= nil or string.find(l, "hidden", 1, true) ~= nil or string.find(l, "unlock", 1, true) ~= nil or string.find(l, "n/a", 1, true) ~= nil then return nil end
+		if string.sub(l, 1, 4) == "not " then return nil end
+		if not eyeWordIn(l) then return nil end
+		local name = parseEye(clean, h)
+		if name == nil or name == "?" then return nil end
+		return name
+	end
+
+	-- Eye from a JSON text (for example the Traits JSON with an "eye" or
+	-- "rinnegan" field). Only true flags and real eye strings count, so a
+	-- "rinnegan":false field is never read as an eye.
+	local function eyeFromJson(raw, h)
+		local data = decodeTraits(raw)
+		local found = nil
+		local function take(text)
+			if found ~= nil then return end
+			local name = clueEyeText(text, h)
+			if name ~= nil then found = name end
+		end
+		if type(data) == "table" then
+			for k, v in pairs(data) do
+				local lk = string.lower(tostring(k))
+				if v == true then
+					if eyeWordIn(lk) then take(lk) end
+				elseif type(v) == "string" then
+					if eyeWordIn(string.lower(v)) then take(v)
+					elseif eyeWordIn(lk) and #v <= 30 then take(k .. " " .. v) end
+				elseif type(v) == "number" and v == 1 and eyeWordIn(lk) then
+					take(lk)
+				end
+			end
+		else
+			for k, v in string.gmatch(raw, '"([%w_]+)"%s*:%s*"([^"]*)"') do
+				local lk, lv = string.lower(k), string.lower(v)
+				if eyeWordIn(lv) then take(v)
+				elseif eyeWordIn(lk) and #v <= 30 then take(k .. " " .. v) end
+			end
+			if found == nil then
+				for k in string.gmatch(raw, '"([%w_]+)"%s*:%s*true') do
+					if eyeWordIn(string.lower(k)) then take(k) end
+				end
+			end
+		end
+		return found
+	end
+
+	-- Eye from another attribute: a JSON text with an eye field, or a plain
+	-- value like "Rinnegan" on an attribute whose name names the eyes (eye,
+	-- blood, gene, dojutsu and so on). Other text such as a quest is ignored.
+	local EYE_SKIP = { displayname = true, name = true, title = true, eye = true, eyesowned = true, village = true, job = true, grade = true, tribe = true, age = true }
+	local EYE_KEY_WORDS = { "eye", "dojutsu", "doujutsu", "ocular", "kekkei", "blood", "gene", "rinnegan", "sharingan", "byakugan", "mangekyo", "variant" }
+
+	local function attrEyeClue(inst, h)
+		if inst == nil then return nil end
+		local ok, attrs = pcall(getAttrs, inst)
+		if not ok or type(attrs) ~= "table" then return nil end
+		local best = nil
+		for key, value in pairs(attrs) do
+			local name = string.lower(tostring(key))
+			if type(value) == "string" and #value > 0 and #value <= 400 and EYE_SKIP[name] ~= true then
+				local first = string.sub(value, 1, 1)
+				if first == "{" or first == "[" then
+					local found = eyeFromJson(value, h)
+					if found ~= nil then
+						if #value <= 60 then return found end
+						best = best or found
+					end
+				elseif eyeHas(name, EYE_KEY_WORDS) then
+					local found = clueEyeText(value, h)
+					if found ~= nil then
+						if #value <= 40 then return found end
+						best = best or found
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	-- Person window rows: the Me window has rows named Trait, Clan, Rinnegan and
+	-- Eye. Rows are read from their text labels and attributes, visible or hidden.
+	local ROW_KINDS = { clan = "clan", surname = "clan", family = "clan", rinnegan = "rinnegan", eye = "eye", eyes = "eye", dojutsu = "eye", trait = "trait", traits = "trait" }
+
+	local function rowApply(kind, texts, res)
+		local joined = table.concat(texts, " ")
+		if joined == "" then return end
+		if kind == "trait" then
+			if res.trait == nil then res.trait = joined end
+			if string.find(joined, "???", 1, true) ~= nil then res.hiddenTrait = true end
+			return
+		end
+		if kind == "clan" then
+			if res.clan ~= nil then return end
+			for i = 1, #texts do
+				local proper = clanExact(texts[i])
+				if proper ~= nil then res.clan = proper return end
+			end
+			local lower = string.lower(joined)
+			if #joined <= 40 and string.find(lower, "%d") == nil and string.find(lower, "chance", 1, true) == nil then
+				local norm = clanNorm(joined)
+				for key, proper in pairs(CLAN_KEYS) do
+					if string.find(norm, "%f[%a]" .. key .. "%f[%A]") ~= nil then res.clan = proper return end
+				end
+			end
+			return
+		end
+		if res.eyes ~= nil then return end
+		for i = 1, #texts do
+			local text = texts[i]
+			if eyeWordIn(string.lower(text)) then
+				local name = clueEyeText(text, nil)
+				if name ~= nil then res.eyes = name return end
+			elseif kind == "rinnegan" then
+				local lower = string.lower(text)
+				if lower == "yes" or lower == "true" then res.eyes = "Rinnegan" return end
+				if CLUE_EYE_VARIANTS[lower] == true then
+					local name = clueEyeText("Rinnegan " .. text, nil)
+					if name ~= nil then res.eyes = name return end
+				end
+			end
+		end
+	end
+
+	local function scanRow(kind, rowName, inst, res)
+		local texts = {}
+		local n = 0
+		local function takeNode(d)
+			if n >= 12 then return end
+			local okT, isText = pcall(isTextInst, d)
+			if okT and isText then
+				local okR, raw = pcall(readLabelText, d)
+				if okR and type(raw) == "string" then
+					local text = stripTags(raw)
+					if text ~= "" and ROW_KINDS[string.lower(text)] == nil then
+						texts[#texts + 1] = text
+						n += 1
+					end
+				end
+			end
+			local okA, attrs = pcall(getAttrs, d)
+			if okA and type(attrs) == "table" then
+				for _, v in pairs(attrs) do
+					if n >= 12 then break end
+					if type(v) == "string" then
+						local text = stripTags(v)
+						if text ~= "" then texts[#texts + 1] = text n += 1 end
+					end
+				end
+			end
+		end
+		takeNode(inst)
+		local ok, list = pcall(getDesc, inst)
+		if ok and type(list) == "table" then
+			for i = 1, #list do
+				if n >= 12 then break end
+				takeNode(list[i])
+			end
+		end
+		rowApply(kind, texts, res)
+	end
+
+	local function findUiRoots(pg)
+		local roots = {}
+		if pg == nil then return roots end
+		local windows = getChild(pg, "Windows")
+		local wroot = windows ~= nil and getChild(windows, "Root") or nil
+		local person = wroot ~= nil and getChild(wroot, "PersonWindow") or nil
+		if person ~= nil then roots[#roots + 1] = person end
+		local civ = getChild(pg, "SHC_CivilUI")
+		local profile = civ ~= nil and getChild(civ, "Profile") or nil
+		if profile ~= nil then roots[#roots + 1] = profile end
+		if #roots == 0 then
+			local ok, list = pcall(getDesc, pg)
+			if ok and type(list) == "table" and #list <= 4000 then
+				for i = 1, #list do
+					local d = list[i]
+					local okN, name = pcall(readName, d)
+					if okN and name == "PersonWindow" then roots[#roots + 1] = d break end
+				end
+			end
+		end
+		return roots
+	end
+
+	local function scanUiClues()
+		local res = { trait = nil, hiddenTrait = false }
+		local roots = findUiRoots(playerGuiNow())
+		for r = 1, #roots do
+			local ok, list = pcall(getDesc, roots[r])
+			if ok and type(list) == "table" and #list <= 2500 then
+				local n = 0
+				for i = 1, #list do
+					if n >= 300 then break end
+					local d = list[i]
+					local okN, name = pcall(readName, d)
+					if okN and type(name) == "string" then
+						local lower = string.lower(name)
+						local kind = ROW_KINDS[lower]
+						if kind ~= nil then
+							n += 1
+							scanRow(kind, lower, d, res)
+						end
+					end
+				end
+			end
+		end
+		clue.uiClan = res.clan
+		clue.uiEyes = res.eyes
+		clue.uiTrait = res.trait
+		clue.uiHiddenTrait = res.hiddenTrait == true
+	end
+
+	-- Client gene tables through getgc, when the executor offers it. A table
+	-- counts only when it looks like one gene record: at least 3 gene fields
+	-- including a roll stat (Strength, Health, Chakra, Height or PersonId), at
+	-- most one known clan name (a list of all clans is skipped) and a real clan
+	-- or eye value. The clan and eye always come from the same table. The scan
+	-- runs at most every 15 seconds, only while the Ninja page asks for stats.
+	local GC_FILTER_KEYS = {
+		"Clan", "clan", "Surname", "surname", "Traits", "traits", "Genes", "genes",
+		"Rinnegan", "rinnegan", "Eye", "eye", "Eyes", "eyes", "TrueClan", "trueClan",
+		"KageChild", "kageChild", "PersonId", "personId",
+	}
+
+	local function gcCandidate(obj)
+		for i = 1, #GC_FILTER_KEYS do
+			if rawget(obj, GC_FILTER_KEYS[i]) ~= nil then return true end
+		end
+		return false
+	end
+
+	local function geneTableClues(obj)
+		local hits, clanCount, statHit = 0, 0, false
+		local clans = {}
+		local clanValue, eyeValue = nil, nil
+		local function takePair(k, v)
+			if type(k) ~= "string" then return end
+			local lk = string.lower(k)
+			local keyEye = string.find(lk, "eye", 1, true) ~= nil or string.find(lk, "rinnegan", 1, true) ~= nil
+				or string.find(lk, "sharingan", 1, true) ~= nil or string.find(lk, "byakugan", 1, true) ~= nil
+				or string.find(lk, "dojutsu", 1, true) ~= nil or string.find(lk, "bloodline", 1, true) ~= nil
+				or string.find(lk, "kekkei", 1, true) ~= nil
+			local keyStat = string.find(lk, "strength", 1, true) ~= nil or string.find(lk, "health", 1, true) ~= nil
+				or string.find(lk, "chakra", 1, true) ~= nil or string.find(lk, "height", 1, true) ~= nil or lk == "personid"
+			if keyStat then statHit = true end
+			if string.find(lk, "clan", 1, true) ~= nil or string.find(lk, "surname", 1, true) ~= nil
+				or string.find(lk, "trait", 1, true) ~= nil or string.find(lk, "gene", 1, true) ~= nil
+				or keyEye or keyStat or string.find(lk, "kagechild", 1, true) ~= nil or lk == "body" or lk == "elements" then
+				hits += 1
+			end
+			if type(v) == "string" and #v > 0 and #v <= 60 then
+				local proper = clanExact(v)
+				if proper ~= nil then
+					if not clans[proper] then clans[proper] = true clanCount += 1 end
+					if string.find(lk, "clan", 1, true) ~= nil or string.find(lk, "surname", 1, true) ~= nil then
+						clanValue = clanValue or proper
+					end
+				elseif not isMasked(v) and string.find(lk, "clan", 1, true) == nil then
+					local lv = string.lower(v)
+					if string.find(lk, "rinnegan", 1, true) ~= nil then
+						if lv == "yes" or lv == "true" then eyeValue = eyeValue or "Rinnegan"
+						elseif CLUE_EYE_VARIANTS[lv] == true or eyeWordIn(lv) then eyeValue = eyeValue or ("Rinnegan " .. v) end
+					elseif eyeWordIn(lv) and (keyEye or #v <= 16) and clueEyeText(v, nil) ~= nil then
+						eyeValue = eyeValue or v
+					end
+				end
+			elseif v == true then
+				if string.find(lk, "rinnegan", 1, true) ~= nil then eyeValue = eyeValue or "Rinnegan"
+				elseif string.find(lk, "byakugan", 1, true) ~= nil then eyeValue = eyeValue or "Byakugan"
+				elseif string.find(lk, "sharingan", 1, true) ~= nil then eyeValue = eyeValue or "Sharingan"
+				elseif string.find(lk, "mangekyo", 1, true) ~= nil then eyeValue = eyeValue or "Mangekyo" end
+			end
+		end
+		for k, v in pairs(obj) do
+			takePair(k, v)
+			if type(v) == "table" and v ~= obj then
+				-- One level down: a gene record nested under Genes, Data or Person.
+				if type(k) == "string" and (string.find(string.lower(k), "clan", 1, true) ~= nil or string.find(string.lower(k), "surname", 1, true) ~= nil) then
+					-- A list of all clans is not one gene record.
+					clanCount += 2
+				end
+				local inner = 0
+				for k2, v2 in pairs(v) do
+					inner += 1
+					if inner > 24 then break end
+					if type(v2) ~= "table" then takePair(k2, v2) end
+				end
+			end
+		end
+		if clanCount > 1 then return nil end
+		-- A gene record carries roll stats (Strength, Health, Chakra, Height or
+		-- PersonId) and at least 3 gene fields; small config tables are skipped.
+		if hits < 3 or not statHit then return nil end
+		if clanValue == nil and eyeValue == nil then return nil end
+		return clanValue, eyeValue, hits
+	end
+
+	local function runGcScan(gcFn)
+		local okG, objects = pcall(gcFn, true)
+		if not okG or type(objects) ~= "table" or #objects == 0 then
+			okG, objects = pcall(gcFn)
+		end
+		if not okG or type(objects) ~= "table" then return nil, false end
+		local best = nil
+		local complete = true
+		local waits = 0
+		local t0 = os.clock()
+		for i = 1, #objects do
+			local obj = objects[i]
+			if type(obj) == "table" and rawget(obj, "__xtraa") ~= true and gcCandidate(obj) then
+				local okR, c, e, score = pcall(geneTableClues, obj)
+				if okR and (c ~= nil or e ~= nil) then
+					-- The clan and the eye always come from one table (one record).
+					local total = score + (c ~= nil and 2 or 0) + (e ~= nil and 2 or 0)
+					if best == nil or total > best.score then
+						best = { clan = c, eyes = e, score = total }
+					end
+					if c ~= nil and e ~= nil and score >= 6 then break end
+				end
+			end
+			if i % 2000 == 0 and os.clock() - t0 > 0.03 then
+				if waits >= 40 then complete = false break end
+				waits += 1
+				task.wait(0.01)
+				t0 = os.clock()
+			end
+		end
+		return best, complete
+	end
+
+	local function startGcScan()
+		if clue.gcRunning or destroyed or Core.destroyed then return end
+		local gcFn = getgc
+		if type(gcFn) ~= "function" then return end
+		clue.gcRunning = true
+		local ok = pcall(task.spawn, function()
+			local okRun, best, complete = pcall(runGcScan, gcFn)
+			-- An incomplete scan keeps the last full result; a full scan with
+			-- no record clears it.
+			if okRun and complete then
+				clue.gcClan = best ~= nil and best.clan or nil
+				clue.gcEyes = best ~= nil and best.eyes or nil
+			end
+			clue.gcRunning = false
+		end)
+		if not ok then clue.gcRunning = false end
+	end
+
+	-- Runs the UI scan at most once a second and the memory scan at most every
+	-- 15 seconds (the memory scan runs in its own thread and never blocks a
+	-- frame). Memory results are dropped when the character changes.
+	local function readClues(ch)
+		if clue.char ~= ch then
+			clue.char = ch
+			clue.gcAt = -100
+			clue.gcClan = nil
+			clue.gcEyes = nil
+		end
+		local now = state.time
+		if now - clue.uiAt >= 1 then
+			clue.uiAt = now
+			pcall(scanUiClues)
+		end
+		if now - clue.gcAt >= 15 then
+			clue.gcAt = now
+			pcall(startGcScan)
+		end
+		return clue
 	end
 
 	local function buildInfo(plr, char)
@@ -9847,6 +10291,7 @@ V3.NinjaEsp = (function()
 		info.eye = attrText(char, "Eye")
 		info.owned = attrText(char, "EyesOwned")
 		info.eyeHints = eyeHints(char)
+		info.eyeClue = attrEyeClue(char, info.eyeHints) or attrEyeClue(plr, info.eyeHints)
 		if sameTeam and vkey ~= nil and vkey ~= "i0" then
 			info.friendly = true
 		else
@@ -10009,6 +10454,7 @@ V3.NinjaEsp = (function()
 
 	function Esp.step(dt)
 		if destroyed or Core.destroyed then return end
+		state.time += math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
 		local s = Settings.state
 		local oreOn = s.ncOreEsp == true
 		local playerOn = s.ncPlayerEsp == true
@@ -10019,7 +10465,6 @@ V3.NinjaEsp = (function()
 			hideLayer()
 			return
 		end
-		state.time += math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
 		local ctx = frameContext()
 		if ctx == nil or ctx.focus == nil then
 			hideLayer()
@@ -10120,24 +10565,56 @@ V3.NinjaEsp = (function()
 		if plr ~= nil then
 			masked = masked or isMasked(attrText(plr, "Surname")) or isMasked(attrText(plr, "Clan"))
 		end
-		local eyes, eyeNone = nil, false
+		local cl = ch ~= nil and readClues(ch) or clue
+		local clan = clanOf(plr, ch)
+		local clanSoft = false
+		if clan == nil then
+			clan = cl.uiClan or cl.gcClan
+			clanSoft = clan ~= nil
+		end
+		local eyes, eyeNone, eyesSoft = nil, false, false
 		local traitsRaw = ch ~= nil and attrText(ch, "Traits") or nil
 		if traitsRaw == nil and plr ~= nil then traitsRaw = attrText(plr, "Traits") end
 		if ch ~= nil then
-			local full = eyeLabel({ eye = attrText(ch, "Eye"), owned = attrText(ch, "EyesOwned"), eyeHints = eyeHints(ch), age = age })
+			local h = eyeHints(ch)
+			local eyeClue = attrEyeClue(ch, h)
+			if eyeClue == nil and plr ~= nil then eyeClue = attrEyeClue(plr, h) end
+			local soft = false
+			if eyeClue == nil then
+				eyeClue = cl.uiEyes or cl.gcEyes
+				soft = eyeClue ~= nil
+			end
+			local full = eyeLabel({ eye = attrText(ch, "Eye"), owned = attrText(ch, "EyesOwned"), eyeHints = h, age = age, eyeClue = eyeClue })
 			if full == "none" then
 				eyeNone = true
 			elseif full ~= "?" then
 				eyes = full
+				eyesSoft = soft
+			end
+		end
+		local traits = traitText(traitsRaw)
+		if traits == nil then traits = cl.uiTrait end
+		-- A ??? trait is a Rinnegan hint only before age 15 (or with unknown age).
+		local ageNum = tonumber(age)
+		local young = ageNum == nil or ageNum < REVEAL_AGE
+		local hiddenTrait = cl.uiHiddenTrait == true and eyes == nil and young
+		if hiddenTrait then
+			if traits == nil then
+				traits = "???"
+			elseif string.find(traits, "???", 1, true) == nil then
+				traits = traits .. ", ???"
 			end
 		end
 		return {
 			age = age,
-			clan = clanOf(plr, ch),
+			clan = clan,
 			clanMasked = masked,
+			clanSoft = clanSoft,
 			eyes = eyes,
 			eyesNone = eyeNone,
-			traits = traitText(traitsRaw),
+			eyesSoft = eyesSoft,
+			traits = traits,
+			hiddenTrait = hiddenTrait,
 			revealAge = REVEAL_AGE,
 		}
 	end
@@ -13999,14 +14476,15 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (433 lines)
+-- MODULE: 35_page_ninja.luau (437 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization ESP
 -- The only cheat page in this build. It holds the ESP switches (ore, players,
 -- bosses and boss spawn alerts), the ESP range, your own stats (village, age,
--- clan, eyes, traits), a Player Labels guide, a Live Readout and ESP notes.
--- Every switch saves to the game profile.
+-- clan, eyes, traits; clan and eyes also from early clues when masked), a Player
+-- Labels guide, a Live Readout and ESP notes. Every switch saves to the game
+-- profile.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -14199,7 +14677,7 @@ do
 
 		Theme.wrapLabel(c, "LabelsTags", "FRIENDLY: same Village, green box. Different village: other Village, pink box. Village ?: no village data.", 14, 258, 302, 26, 8, P.Subtext, false, Theme.LEFT)
 		Theme.divider(c, "LabelsLine", 14, 290, 302, 0.5)
-		Theme.wrapLabel(c, "LabelsFoot", "Clan and Eyes show when the game sends them on your character; the game hides them in its menus until age 15. Labels also show distance and Age. A label moves up at most two rows to clear another; with no room it shows one compact line, then hides.", 14, 298, 302, 50, 8, P.Faint, false, Theme.LEFT)
+		Theme.wrapLabel(c, "LabelsFoot", "Clan and Eyes show from any source the game gives: attributes, the Person window (V) and client data. The game hides them in its menus until age 15; a ??? trait before 15 can be a hidden Rinnegan. Labels also show distance and Age.", 14, 298, 302, 50, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
 
@@ -14337,7 +14815,7 @@ do
 			local clan = own.clan
 			if type(clan) == "string" and clan ~= "" then
 				setText(refs.myClan, clan)
-				setColor(refs.myClan, P.Green)
+				setColor(refs.myClan, own.clanSoft == true and P.Amber or P.Green)
 			elseif young then
 				setText(refs.myClan, hiddenText)
 				setColor(refs.myClan, P.Amber)
@@ -14353,7 +14831,10 @@ do
 			local eyes = own.eyes
 			if type(eyes) == "string" and eyes ~= "" then
 				setText(refs.myEyes, eyes)
-				setColor(refs.myEyes, P.Green)
+				setColor(refs.myEyes, own.eyesSoft == true and P.Amber or P.Green)
+			elseif own.hiddenTrait == true then
+				setText(refs.myEyes, "Maybe Rinnegan (trait ???)")
+				setColor(refs.myEyes, P.Amber)
 			elseif young then
 				setText(refs.myEyes, hiddenText)
 				setColor(refs.myEyes, P.Amber)
