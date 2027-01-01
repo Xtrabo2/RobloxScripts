@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1238 lines)
+-- MODULE: 00_core.luau (1265 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.9",
+		Version = "3.14.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -762,6 +762,33 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.14.0",
+			date = "2027-01-01",
+			name = "Early Stats Update",
+			summary = "Before age 15, your clan and eye now show in Player ESP and in the new Your Stats rows on the Ninja Civilization page when the game sends them.",
+			features = {
+				"Your Stats rows on the Ninja Civilization page: Your village, Your age, Your clan, Your eyes and Your traits, refreshed live. Your clan and eyes show Hidden until 15 while the game masks them.",
+				"Early clan: when Surname reads ???, Player ESP and your stats read the real clan from the Clan attribute (the one the game reroll check reads), other clan attributes and the Traits text.",
+				"Early eyes: before age 15, Stage 1-3 shows 1-3 Tomoe Sharingan even when Eye reads None (from player dumps, not confirmed in game); Eye and EyesOwned are read at any age. Your traits row reads the Traits JSON: body, True Clan, Kage Child, gifts and other fields.",
+			},
+			fixes = {
+				"Player ESP no longer ignores the Clan attribute when Surname reads ???; it shows the real clan before age 15 when the game sends it.",
+				"A masked eye value like ??? now reads as unknown (?) instead of none, so the page can show Hidden until 15.",
+			},
+		},
+		{
+			version = "3.13.10",
+			date = "2027-01-01",
+			name = "Eye Label Fit Update",
+			summary = "Player labels keep long eye names inside the label: a line that is too long drops the power in brackets, so Sasuke Rinnegan (Amenotejikara) shows as Sasuke Rinnegan.",
+			features = {
+				"Player labels measure the Eyes line. When the line is too long, the power in brackets is dropped, and when the line still needs room, the label widens a little (up to 620 pixels); owned eyes drop from the end when even that is not enough.",
+			},
+			fixes = {
+				"Long eye names like Sasuke Rinnegan (Amenotejikara) no longer spill past the player label; the line shows Sasuke Rinnegan when it is tight.",
+			},
+		},
 		{
 			version = "3.13.9",
 			date = "2027-01-01",
@@ -7916,7 +7943,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1862 lines)
+-- MODULE: 16_ninja_esp.luau (2241 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -7974,6 +8001,24 @@ do
 -- Rinnegan (Six Paths). Owner and power words come from the Eye value, the
 -- EyesOwned list and any other eye attribute on the character. A name that
 -- matches no known eye stays as the game writes it.
+-- A player label keeps the Eyes line inside its width: when the full line is
+-- too long, the power in brackets is dropped, so Sasuke Rinnegan
+-- (Amenotejikara) shows as Sasuke Rinnegan. If the line still needs room, the
+-- label widens a little, up to 620 pixels, and owned eyes drop from the end
+-- when even that is not enough. TextService gives the line width; a rough
+-- width estimate covers a client without it. Overflow text is cut with an
+-- ellipsis, so text never draws outside the label.
+-- Early clan and eyes: the game hides Clan and Eyes in its own menus until age
+-- 15 (Surname reads "???"), but the character can already carry the rolled
+-- clan in the Clan attribute (the game's reroll check reads it), other clan
+-- attributes or the Traits text, and the eye in Eye, EyesOwned and Stage.
+-- Player ESP reads all of them. Before age 15 (or when the age is unknown), Stage
+-- 1-3 shows 1-3 Tomoe Sharingan even when Eye reads None (an assumption from
+-- player dumps, not confirmed in game). A masked eye reads as unknown, never
+-- as none. When the game sends nothing, the label keeps "???" and your stats
+-- show Hidden until 15.
+-- Your own stats (village, age, clan, eyes, traits) show on the Ninja page and
+-- refresh live, with the ESP on or off.
 -- Speed: player label text is cached per character and rebuilt only when the
 -- distance or the character info changes. Ore candidates (distance filter and
 -- sort) refresh 10 times a second; each frame only projects the sorted list.
@@ -7996,6 +8041,7 @@ V3.NinjaEsp = (function()
 	local ORE_POOL = 40
 	local BOSS_POOL = 8
 	local INFO_REFRESH = 1.5
+	local REVEAL_AGE = 15
 	local VILLAGE_REFRESH = 5
 	local VILLAGE_RETRY = 1
 	local ORE_RESCAN = 3.0
@@ -8018,6 +8064,9 @@ V3.NinjaEsp = (function()
 	local GUI_ORDER = -1
 	local ORE_LABEL_W, ORE_LABEL_H = 180, 14
 	local PLAYER_LABEL_W, PLAYER_LABEL_H = 440, 30
+	local PLAYER_LABEL_MAX_W = 620
+	local LABEL_TEXT_PAD = 16
+	local LABEL_TEXT_SIZE = 10
 	local LABEL_GAP = 1
 	local STACK_ROWS = 2
 	local ORE_STACK_ROWS = 4
@@ -8092,6 +8141,177 @@ V3.NinjaEsp = (function()
 			if value ~= "" then return value end
 		end
 		return nil
+	end
+
+	-- Early clan, traits and eyes ------------------------------------------------------
+	-- Ninja Civilization hides Clan and Eyes in its own menus until age 15: Surname
+	-- reads "???" and the profile shows "?". The character still carries the rolled
+	-- clan in the Clan attribute (the game reroll check reads it) and can carry the
+	-- eye in Eye, EyesOwned and Stage. clanOf reads all of that. When the game sends
+	-- nothing, the label keeps "???" and the page shows Hidden until 15.
+	local CLAN_LIST = { "Aburame", "Akimichi", "Hyuga", "Inuzuka", "Nara", "Otsutsuki", "Senju", "Uchiha", "Uzumaki" }
+	local CLAN_KEYS = { hyuuga = "Hyuga", ootsutsuki = "Otsutsuki" }
+	for i = 1, #CLAN_LIST do
+		CLAN_KEYS[string.lower(CLAN_LIST[i])] = CLAN_LIST[i]
+	end
+	-- Attributes that never hold a clan name, even when a player uses a clan name
+	-- as a display name.
+	local CLAN_SKIP = {
+		displayname = true, name = true, title = true, eye = true, eyesowned = true,
+		equipped = true, traits = true, village = true, body = true, gifts = true, elements = true,
+	}
+
+	local function clanNorm(text)
+		return string.lower((string.gsub((string.gsub(text, "\u{14C}", "O")), "\u{14D}", "o")))
+	end
+
+	local function isMasked(text)
+		if type(text) ~= "string" then return false end
+		local l = string.lower((string.gsub(text, "^%s*(.-)%s*$", "%1")))
+		return l == "?" or l == "??" or l == "???" or l == "hidden" or l == "unknown"
+	end
+
+	local function clanClean(value)
+		if type(value) ~= "string" then return nil end
+		local clean = (string.gsub(value, "^%s*(.-)%s*$", "%1"))
+		if clean == "" or #clean > 24 or isMasked(clean) or string.sub(clean, 1, 1) == "{" then return nil end
+		local norm = clanNorm(clean)
+		if norm == "none" then return nil end
+		return CLAN_KEYS[norm] or clean
+	end
+
+	-- A Trait string that is exactly a known clan name (for example a "clan"
+	-- field) names the clan. A longer text like "Nara Style" does not.
+	local function clanExact(value)
+		if type(value) ~= "string" then return nil end
+		return CLAN_KEYS[clanNorm((string.gsub(value, "^%s*(.-)%s*$", "%1")))]
+	end
+
+	local function clanFromTraits(raw)
+		if type(raw) ~= "string" or raw == "" then return nil end
+		for value in string.gmatch(raw, '"([^"]*)"') do
+			local proper = clanExact(value)
+			if proper ~= nil then return proper end
+		end
+		return nil
+	end
+
+	-- Other attributes: a clan-named key reads the nine known clans only (so a
+	-- rank like ClanRank = Genin is never a clan), and any string attribute that
+	-- is exactly a known clan name counts too.
+	local function clanScan(inst)
+		if inst == nil then return nil end
+		local ok, attrs = pcall(getAttrs, inst)
+		if not ok or type(attrs) ~= "table" then return nil end
+		for key, value in pairs(attrs) do
+			local name = string.lower(tostring(key))
+			local clanish = name ~= "traits" and (string.find(name, "clan", 1, true) ~= nil or string.find(name, "surname", 1, true) ~= nil
+				or string.find(name, "family", 1, true) ~= nil or string.find(name, "lineage", 1, true) ~= nil)
+			if clanish then
+				local clean = clanClean(value)
+				local proper = clean ~= nil and CLAN_KEYS[clanNorm(clean)] or nil
+				if proper ~= nil then return proper end
+			elseif typeof(value) == "string" and CLAN_SKIP[name] ~= true then
+				local proper = clanExact(value)
+				if proper ~= nil then return proper end
+			end
+		end
+		return nil
+	end
+
+	local function clanFrom(inst)
+		if inst == nil then return nil end
+		local found = clanClean(attrRaw(inst, "Clan")) or clanClean(attrRaw(inst, "Surname"))
+		if found == nil then found = clanScan(inst) end
+		if found == nil then found = clanFromTraits(attrText(inst, "Traits")) end
+		return found
+	end
+
+	local function clanOf(plr, char)
+		return clanFrom(char) or clanFrom(plr)
+	end
+
+	-- Trait text for your own stats: body, True Clan, Kage Child and every other
+	-- field the game puts in the Traits JSON (gifts and so on). Elements is
+	-- skipped because it holds all five elements for everyone. Without
+	-- JSONDecode, the known fields are read by pattern.
+	local httpService = nil
+
+	local function getHttpService()
+		return game:GetService("HttpService")
+	end
+
+	local function jsonDecode(svc, text)
+		return svc:JSONDecode(text)
+	end
+
+	local function decodeTraits(raw)
+		if type(raw) ~= "string" or raw == "" then return nil end
+		if httpService == nil then
+			local ok, svc = pcall(getHttpService)
+			httpService = (ok and svc ~= nil) and svc or false
+		end
+		if not httpService then return nil end
+		local ok, data = pcall(jsonDecode, httpService, raw)
+		if ok and type(data) == "table" then return data end
+		return nil
+	end
+
+	local function prettyKey(key)
+		local text = (string.gsub(tostring(key), "(%l)(%u)", "%1 %2"))
+		return (string.gsub(text, "^%l", string.upper))
+	end
+
+	local function traitText(raw)
+		if type(raw) ~= "string" or raw == "" then return nil end
+		local data = decodeTraits(raw)
+		local parts = {}
+		if data ~= nil then
+			if type(data.body) == "string" and data.body ~= "" and string.lower(data.body) ~= "none" then parts[#parts + 1] = data.body end
+			if data.trueClan == true then parts[#parts + 1] = "True Clan" end
+			if data.kageChild == true then parts[#parts + 1] = "Kage Child" end
+			local keys = {}
+			for k in pairs(data) do
+				local name = tostring(k)
+				if name ~= "body" and name ~= "trueClan" and name ~= "kageChild" and name ~= "elements" then keys[#keys + 1] = name end
+			end
+			table.sort(keys)
+			for _, name in ipairs(keys) do
+				local v = data[name]
+				if v == true then
+					parts[#parts + 1] = prettyKey(name)
+				elseif type(v) == "string" and v ~= "" and string.lower(v) ~= "none" then
+					parts[#parts + 1] = v
+				elseif type(v) == "number" and v ~= 0 then
+					parts[#parts + 1] = prettyKey(name) .. " " .. tostring(math.floor(v * 100 + 0.5) / 100)
+				elseif type(v) == "table" then
+					local items = {}
+					for _, x in ipairs(v) do
+						if type(x) ~= "table" then items[#items + 1] = tostring(x) end
+					end
+					if #items > 0 then parts[#parts + 1] = prettyKey(name) .. " " .. table.concat(items, "/") end
+				end
+			end
+		else
+			local body = string.match(raw, '"body"%s*:%s*"([^"]*)"')
+			if body ~= nil and body ~= "" and string.lower(body) ~= "none" then parts[#parts + 1] = body end
+			if string.match(raw, '"trueClan"%s*:%s*true') ~= nil then parts[#parts + 1] = "True Clan" end
+			if string.match(raw, '"kageChild"%s*:%s*true') ~= nil then parts[#parts + 1] = "Kage Child" end
+			local gift = string.match(raw, '"gifts"%s*:%s*"([^"]*)"')
+			if gift ~= nil and gift ~= "" and string.lower(gift) ~= "none" then parts[#parts + 1] = gift end
+			local list = string.match(raw, '"gifts"%s*:%s*%[([^%]]*)%]')
+			if list ~= nil then
+				for item in string.gmatch(list, '"([^"]*)"') do
+					if item ~= "" and string.lower(item) ~= "none" then parts[#parts + 1] = item end
+				end
+			end
+		end
+		if #parts == 0 then
+			local text = (string.gsub(raw, "^%s*(.-)%s*$", "%1"))
+			if text ~= "" and string.sub(text, 1, 1) ~= "{" and #text <= 60 then return text end
+			return nil
+		end
+		return table.concat(parts, ", ")
 	end
 
 	local function objectPosition(inst)
@@ -8398,6 +8618,9 @@ V3.NinjaEsp = (function()
 		box.Visible = false
 		local boxStroke = Theme.stroke(box, IRON_COLOR, 0.1, 1.2)
 		local label = makeLabel(layer, prefix .. "Label" .. index, labelWidth, labelHeight, IRON_COLOR, LABEL_ZINDEX)
+		-- Player labels can still cut a rare over-long line with an ellipsis, so text
+		-- never draws outside the label.
+		if prefix == "Player" then label.TextTruncate = Enum.TextTruncate.AtEnd end
 		entry = {
 			box = box, boxStroke = boxStroke, label = label,
 			x = -1, y = -1, w = -1, h = -1, lx = -1, ly = -1, lw = -1, lh = -1, text = "", color = nil,
@@ -9323,6 +9546,50 @@ V3.NinjaEsp = (function()
 		return key, text, named
 	end
 
+	-- Label text width ----------------------------------------------------------------
+	-- The player label has fixed height for its two lines. Roblox TextService gives
+	-- the exact width of one line when it is there; without it, a rough width for
+	-- each character (GothamBold at size 10) keeps the text inside the label.
+	local textService = nil
+
+	local function getTextService()
+		return game:GetService("TextService")
+	end
+
+	local function getTextSize(svc, text, size, font, bounds)
+		return svc:GetTextSize(text, size, font, bounds)
+	end
+
+	local function estimateWidth(text)
+		local w = 0
+		for i = 1, #text do
+			local b = string.byte(text, i)
+			if b == 32 then w += 3
+			elseif b == 124 then w += 3.4
+			elseif b == 105 or b == 108 or b == 73 or b == 46 or b == 44 or b == 58 or b == 39 or b == 33 then w += 3.3
+			elseif b == 109 or b == 119 or b == 77 or b == 87 then w += 9
+			elseif b >= 65 and b <= 90 then w += 6.8
+			elseif b >= 48 and b <= 57 then w += 6.4
+			elseif b == 40 or b == 41 or b == 102 or b == 116 or b == 114 or b == 106 then w += 4.2
+			else w += 5.8
+			end
+		end
+		return w * 1.1
+	end
+
+	local function lineWidth(text)
+		if textService == nil then
+			local ok, svc = pcall(getTextService)
+			textService = (ok and svc ~= nil) and svc or false
+		end
+		if textService then
+			local ok, size = pcall(getTextSize, textService, text, LABEL_TEXT_SIZE, Theme.FONT_BOLD, Vector2.new(10000, 10000))
+			if ok and typeof(size) == "Vector2" then return size.X end
+			textService = false
+		end
+		return estimateWidth(text)
+	end
+
 	-- Eye names ----------------------------------------------------------------------
 	-- Attribute names that can hold the Sharingan tomoe level. Player dumps show
 	-- Stage 0 with no eye and Stage 1 with a Sharingan, so Stage 1-3 is read as
@@ -9338,7 +9605,7 @@ V3.NinjaEsp = (function()
 	local function eyeClean(text)
 		if type(text) ~= "string" then return nil end
 		local clean = string.gsub(text, "^%s*(.-)%s*$", "%1")
-		if clean == "" or clean == "???" or string.lower(clean) == "none" then return nil end
+		if clean == "" or isMasked(clean) or string.lower(clean) == "none" then return nil end
 		return clean
 	end
 
@@ -9366,11 +9633,13 @@ V3.NinjaEsp = (function()
 		return nil
 	end
 
+	-- Returns the base name and the power in brackets. eyeLabel shows the power
+	-- only when the player label line has room for it.
 	local function rinneganName(search)
-		if eyeHas(search, { "madara", "limbo", "shattered heaven" }) then return "Madara Rinnegan (Limbo)" end
-		if eyeHas(search, { "sasuke", "amenotejikara" }) then return "Sasuke Rinnegan (Amenotejikara)" end
-		if eyeHas(search, { "pain", "six path", "sixpath" }) then return "Pain Rinnegan (Six Paths)" end
-		return nil
+		if eyeHas(search, { "madara", "limbo", "shattered heaven" }) then return "Madara Rinnegan", "Limbo" end
+		if eyeHas(search, { "sasuke", "amenotejikara" }) then return "Sasuke Rinnegan", "Amenotejikara" end
+		if eyeHas(search, { "pain", "six path", "sixpath" }) then return "Pain Rinnegan", "Six Paths" end
+		return nil, nil
 	end
 
 	local function eyeSearch(base, one, two)
@@ -9379,10 +9648,11 @@ V3.NinjaEsp = (function()
 		return base
 	end
 
-	-- Turns one eye name into the shown text. Returns the name, the eye family
-	-- and whether the name is exact (has more than the family name). h holds the
-	-- character's eye stage and hint text: h.g for any eye attribute, h.m for
-	-- Mangekyo or Sharingan attributes, h.r for Rinnegan attributes.
+	-- Turns one eye name into the shown text. Returns the name, the eye family,
+	-- whether the name is exact (has more than the family name) and the short
+	-- name without the power in brackets. h holds the character's eye stage and
+	-- hint text: h.g for any eye attribute, h.m for Mangekyo or Sharingan
+	-- attributes, h.r for Rinnegan attributes.
 	local function parseEye(raw, h)
 		local clean = eyeClean(raw)
 		if clean == nil then return nil end
@@ -9403,9 +9673,9 @@ V3.NinjaEsp = (function()
 			return "Mangekyo", "mangekyo", false
 		end
 		if eyeHas(l, RINNEGAN_WORDS) or l == "madara" or l == "pain" then
-			local name = rinneganName(eyeSearch(l, g, r))
-			if name ~= nil then return name, "rinnegan", true end
-			return "Rinnegan", "rinnegan", false
+			local base, power = rinneganName(eyeSearch(l, g, r))
+			if base ~= nil then return base .. " (" .. power .. ")", "rinnegan", true, base end
+			return "Rinnegan", "rinnegan", false, "Rinnegan"
 		end
 		if string.find(l, "sharingan", 1, true) ~= nil or string.find(l, "tomoe", 1, true) ~= nil then
 			local n = tomoeCount(eyeSearch(l, g, m), stage)
@@ -9457,36 +9727,100 @@ V3.NinjaEsp = (function()
 		return h
 	end
 
-	local function eyeLabel(info)
+	-- Stage 1-3 alone (Eye reads None or no eye name yet) is a Sharingan at that
+	-- tomoe level: the dumps show Stage 1 with a Sharingan and Stage 0 with no eye
+	-- (an assumption, not confirmed in game). It counts only before age 15 or when
+	-- the age is unknown, so it never overrides an explicit Eye at age 15 and up.
+	local function stageEye(h)
+		local stage = h ~= nil and tonumber(h.stage) or nil
+		if stage ~= nil and stage >= 1 and stage <= 3 then
+			local name = tostring(math.floor(stage)) .. " Tomoe Sharingan"
+			return name, "sharingan", true
+		end
+		return nil
+	end
+
+	local function stageAllowed(info)
+		local age = tonumber(info.age)
+		return age == nil or age < REVEAL_AGE
+	end
+
+	-- True when the eye data holds the game mask ("???" and so on) instead of a
+	-- real eye name. A masked eye is unknown ("?"), never "none".
+	local function maskedEye(info)
+		if isMasked(info.eye) then return true end
+		if type(info.owned) == "string" then
+			for item in string.gmatch(info.owned, "[^,]+") do
+				if isMasked(item) then return true end
+			end
+		end
+		return false
+	end
+
+	-- Splits the eye text into the equipped eye (full and short, without the
+	-- power in brackets) and the owned extras (full and short lists).
+	local function eyeParts(info)
 		local eye = info.eye
-		if eye == nil and info.owned == nil then return "?" end
 		local h = info.eyeHints
-		local equipped, eqFamily, eqExact = parseEye(eye, h)
-		local extras = {}
+		if eye == nil and info.owned == nil then
+			if stageAllowed(info) then
+				local sName = stageEye(h)
+				if sName ~= nil then return sName, sName, {}, {} end
+			end
+			return "?", "?", {}, {}
+		end
+		local equipped, eqFamily, eqExact, eqShort = parseEye(eye, h)
+		local extras, extrasShort = {}, {}
 		if info.owned ~= nil then
 			for item in string.gmatch(info.owned, "[^,]+") do
-				local name, family, exact = parseEye(item, h)
+				local name, family, exact, short = parseEye(item, h)
 				if name ~= nil then
 					if equipped == nil then
-						equipped, eqFamily, eqExact = name, family, exact
+						equipped, eqFamily, eqExact, eqShort = name, family, exact, short
 					elseif family ~= nil and family == eqFamily and not exact then
 						-- The family name of an eye that is already shown: skip it.
 					elseif family ~= nil and family == eqFamily and not eqExact then
 						-- The equipped eye is only the family name; this entry names the exact eye.
-						equipped, eqExact = name, true
+						equipped, eqExact, eqShort = name, true, short
 					elseif name ~= equipped then
 						local dup = false
 						for i = 1, #extras do
 							if extras[i] == name then dup = true break end
 						end
-						if not dup then extras[#extras + 1] = name end
+						if not dup then
+							extras[#extras + 1] = name
+							extrasShort[#extrasShort + 1] = short or name
+						end
 					end
 				end
 			end
 		end
-		if equipped == nil then return #extras > 0 and table.concat(extras, ", ") or "none" end
-		if #extras > 0 then return equipped .. " +" .. table.concat(extras, ", ") end
-		return equipped
+		if equipped == nil then
+			if stageAllowed(info) then
+				local sName = stageEye(h)
+				if sName ~= nil then equipped, eqShort = sName, sName end
+			end
+		end
+		if equipped == nil and #extras == 0 and maskedEye(info) then
+			return "?", "?", {}, {}
+		end
+		return equipped, eqShort or equipped, extras, extrasShort
+	end
+
+	-- Joins an equipped eye and the first count owned extras into the shown text.
+	local function eyeText(primary, extras, count)
+		if primary == nil then
+			if count == 0 then return "none" end
+			return table.concat(extras, ", ", 1, count)
+		end
+		if count == 0 then return primary end
+		return primary .. " +" .. table.concat(extras, ", ", 1, count)
+	end
+
+	-- Returns the full eye text and a short text without the power in brackets.
+	local function eyeLabel(info)
+		local full, short, extras, extrasShort = eyeParts(info)
+		return eyeText(full, extras, #extras), eyeText(short, extrasShort, #extrasShort)
 	end
 
 	local function buildInfo(plr, char)
@@ -9500,7 +9834,7 @@ V3.NinjaEsp = (function()
 		info.title = info.name
 		local age = tonumber(attrRaw(char, "Age"))
 		info.age = age ~= nil and math.floor(age) or nil
-		info.clan = attrText(char, "Surname") or attrText(char, "Clan")
+		info.clan = clanOf(plr, char) or attrText(char, "Surname") or attrText(char, "Clan")
 		local mineKey, mineText, mineNamed = localVillageNow()
 		local vkey, vtext, vnamed = villageOf(plr, char, state.villageNames)
 		local theirTeam = playerTeam(plr)
@@ -9528,7 +9862,32 @@ V3.NinjaEsp = (function()
 			info.tag = nil
 			info.color = nil
 		end
-		info.line2 = "Village " .. (info.village or "?") .. "  |  Age " .. (info.age ~= nil and tostring(info.age) or "?") .. "  |  Clan " .. (info.clan or "?") .. "  |  Eyes " .. eyeLabel(info)
+		-- The label starts at 440 px and widens for a long display name, up to 620.
+		local titleW = lineWidth((info.name or "") .. "  |  3000 st  |  Different village")
+		local baseW = math.clamp(math.ceil(titleW) + LABEL_TEXT_PAD, PLAYER_LABEL_W, PLAYER_LABEL_MAX_W)
+		local eyePrefix = "Village " .. (info.village or "?") .. "  |  Age " .. (info.age ~= nil and tostring(info.age) or "?") .. "  |  Clan " .. (info.clan or "?") .. "  |  Eyes "
+		local usable = baseW - LABEL_TEXT_PAD
+		local maxUsable = PLAYER_LABEL_MAX_W - LABEL_TEXT_PAD
+		local primaryFull, primaryShort, extrasFull, extrasShort = eyeParts(info)
+		local count = #extrasFull
+		local primary, extras = primaryFull, extrasFull
+		local line = eyePrefix .. eyeText(primary, extras, count)
+		local width = lineWidth(line)
+		if width > usable and primaryShort ~= primaryFull then
+			-- The line is too long: drop the power in brackets.
+			primary, extras = primaryShort, extrasShort
+			line = eyePrefix .. eyeText(primary, extras, count)
+			width = lineWidth(line)
+		end
+		-- Still too long for the widest label: drop owned eyes from the end.
+		while width > maxUsable and count > 0 do
+			count -= 1
+			line = eyePrefix .. eyeText(primary, extras, count)
+			width = lineWidth(line)
+		end
+		info.line2 = line
+		local needW = math.max(baseW, math.ceil(width) + LABEL_TEXT_PAD)
+		info.labelW = math.clamp(needW, PLAYER_LABEL_W, PLAYER_LABEL_MAX_W)
 		local head = findHead(char)
 		if head ~= nil then
 			local okSize, size = pcall(readSize, head)
@@ -9625,7 +9984,8 @@ V3.NinjaEsp = (function()
 											queueBox(entry, left, top, bw, bh, distSq)
 											local dist = math.floor(math.sqrt(distSq) + 0.5)
 											local labelText = labelFor(info, dist)
-											queueLabel(entry, math.floor(cx - PLAYER_LABEL_W * 0.5), top - PLAYER_LABEL_H - 2, PLAYER_LABEL_W, PLAYER_LABEL_H, labelText, info.color or P.SoftWhite, distSq, STACK_ROWS, info.line1, info.compactW, cx)
+											local labelW = info.labelW or PLAYER_LABEL_W
+											queueLabel(entry, math.floor(cx - labelW * 0.5), top - PLAYER_LABEL_H - 2, labelW, PLAYER_LABEL_H, labelText, info.color or P.SoftWhite, distSq, STACK_ROWS, info.line1, info.compactW, cx)
 										end
 									end
 								end
@@ -9737,6 +10097,51 @@ V3.NinjaEsp = (function()
 		return true
 	end
 
+	-- Your own stats for the Ninja page. Works with the ESP off: it reads the
+	-- local character directly. clan is the real clan (nil when the game sends
+	-- nothing), eyes is the exact eye text (nil when none or unknown) and traits
+	-- is the Trait list text. The page shows Hidden until 15 while age is under
+	-- 15 and the value is nil.
+	function Esp.ownStats()
+		local ch = nil
+		if localPlayer ~= nil then
+			local ok, c = pcall(playerChar, localPlayer)
+			if ok then ch = c end
+		end
+		local plr = localPlayer
+		local age = nil
+		if ch ~= nil then age = tonumber(attrRaw(ch, "Age")) end
+		if age == nil and plr ~= nil then age = tonumber(attrRaw(plr, "Age")) end
+		if age ~= nil then age = math.floor(age) end
+		local masked = false
+		if ch ~= nil then
+			masked = isMasked(attrText(ch, "Surname")) or isMasked(attrText(ch, "Clan"))
+		end
+		if plr ~= nil then
+			masked = masked or isMasked(attrText(plr, "Surname")) or isMasked(attrText(plr, "Clan"))
+		end
+		local eyes, eyeNone = nil, false
+		local traitsRaw = ch ~= nil and attrText(ch, "Traits") or nil
+		if traitsRaw == nil and plr ~= nil then traitsRaw = attrText(plr, "Traits") end
+		if ch ~= nil then
+			local full = eyeLabel({ eye = attrText(ch, "Eye"), owned = attrText(ch, "EyesOwned"), eyeHints = eyeHints(ch), age = age })
+			if full == "none" then
+				eyeNone = true
+			elseif full ~= "?" then
+				eyes = full
+			end
+		end
+		return {
+			age = age,
+			clan = clanOf(plr, ch),
+			clanMasked = masked,
+			eyes = eyes,
+			eyesNone = eyeNone,
+			traits = traitText(traitsRaw),
+			revealAge = REVEAL_AGE,
+		}
+	end
+
 	function Esp.getState()
 		local s = Settings.state
 		local _, myVillage, named = localVillageNow()
@@ -9755,6 +10160,7 @@ V3.NinjaEsp = (function()
 			rocks = #state.rocks,
 			range = s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange,
 			myVillage = myVillage,
+			own = Esp.ownStats(),
 		}
 	end
 
@@ -13593,13 +13999,14 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (374 lines)
+-- MODULE: 35_page_ninja.luau (433 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization ESP
 -- The only cheat page in this build. It holds the ESP switches (ore, players,
--- bosses and boss spawn alerts), the ESP range, a Player Labels guide with your
--- village, a Live Readout and ESP notes. Every switch saves to the game profile.
+-- bosses and boss spawn alerts), the ESP range, your own stats (village, age,
+-- clan, eyes, traits), a Player Labels guide, a Live Readout and ESP notes.
+-- Every switch saves to the game profile.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -13630,6 +14037,16 @@ do
 		local row = Ui.rowShell(parent, name, x, y, width, 26, { radius = 7, transparency = 0.6, strokeTransparency = 0.7 })
 		Theme.label(row, "Label", string.upper(label), 10, 0, 104, 26, 7, P.Muted, true)
 		local value = Theme.label(row, "Value", initial or "--", 110, 0, width - 120, 26, 9, P.Text, true, Theme.RIGHT)
+		value.TextTruncate = Enum.TextTruncate.AtEnd
+		return row, value
+	end
+
+	-- Own-stat row: a narrower label column leaves more room for eye names
+	-- like Madara Rinnegan (Limbo) +Byakugan.
+	local function statRow(parent, name, x, y, width, label, initial)
+		local row = Ui.rowShell(parent, name, x, y, width, 26, { radius = 7, transparency = 0.6, strokeTransparency = 0.7 })
+		Theme.label(row, "Label", string.upper(label), 10, 0, 80, 26, 7, P.Muted, true)
+		local value = Theme.label(row, "Value", initial or "--", 88, 0, width - 98, 26, 9, P.Text, true, Theme.RIGHT)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		return row, value
 	end
@@ -13759,13 +14176,20 @@ do
 	end
 
 	local function buildLabelsCard(page, refs)
-		local c = card(page, "NinjaLabelsCard", 0, 270, 330, 390, "Player Labels", "players")
-		local _, myVillage = infoRow(c, "YourVillageRow", 10, 44, 310, "Your village", "?")
-		refs.myVillage = myVillage
+		local c = card(page, "NinjaLabelsCard", 0, 270, 330, 390, "Your Stats and Labels", "players")
+		-- Your own stats: the game masks clan and eyes until age 15, so these rows
+		-- show the real value when the character carries it and Hidden until 15
+		-- while the game sends nothing.
+		local _, myVillage = statRow(c, "YourVillageRow", 10, 44, 310, "Your village", "?")
+		local _, myAge = statRow(c, "YourAgeRow", 10, 72, 310, "Your age", "?")
+		local _, myClan = statRow(c, "YourClanRow", 10, 100, 310, "Your clan", "?")
+		local _, myEyes = statRow(c, "YourEyesRow", 10, 128, 310, "Your eyes", "?")
+		local _, myTraits = statRow(c, "YourTraitsRow", 10, 156, 310, "Your traits", "?")
+		refs.myVillage, refs.myAge, refs.myClan, refs.myEyes, refs.myTraits = myVillage, myAge, myClan, myEyes, myTraits
 
 		-- Sample label, same two lines the ESP draws above a player box.
-		Theme.label(c, "SampleTitle", "SAMPLE LABEL", 14, 80, 200, 12, 7, P.Muted, true)
-		local sample = Theme.frame(c, "LabelSample", 10, 96, 310, 46, P.MidnightDeep, 8, 0.15, 3)
+		Theme.label(c, "SampleTitle", "SAMPLE LABEL", 14, 190, 200, 12, 7, P.Muted, true)
+		local sample = Theme.frame(c, "LabelSample", 10, 204, 310, 46, P.MidnightDeep, 8, 0.15, 3)
 		Theme.stroke(sample, P.LineSoft, 0.4, 1)
 		Theme.label(sample, "SampleLine1", "Player  |  24 st  |  FRIENDLY", 6, 4, 298, 18, 9, P.Green, true, Theme.CENTER, 4)
 		-- Same eye text the ESP draws for a 1 Tomoe Sharingan.
@@ -13773,19 +14197,9 @@ do
 		local sampleLine2 = Theme.label(sample, "SampleLine2", "Village Leaf  |  Age 27  |  Clan Uchiha  |  Eyes " .. tostring(sampleEye), 6, 23, 298, 18, 8, P.Subtext, false, Theme.CENTER, 4)
 		sampleLine2.TextTruncate = Enum.TextTruncate.AtEnd
 
-		local notes = {
-			{ "FRIENDLY", P.Green, "The player has the same Village as you. The box and the label turn green." },
-			{ "Different village", P.Amber, "The player has another Village. The box stays pink and the label says Different village." },
-			{ "Village ?", P.Muted, "The game did not share a village for that player, or your own village is unknown." },
-		}
-		local y = 154
-		for _, note in ipairs(notes) do
-			Theme.frame(c, "NoteDot_" .. note[1], 14, y + 4, 5, 5, note[2], 2.5, 0, 3)
-			local text = Theme.wrapLabel(c, "NoteText_" .. note[1], note[1] .. ": " .. note[3], 26, y, 294, 40, 8, P.Subtext, false, Theme.LEFT)
-			y += 44
-		end
-		Theme.divider(c, "LabelsLine", 14, y + 2, 302, 0.5)
-		Theme.wrapLabel(c, "LabelsFoot", "Every player label also shows name, distance, Age, Clan and Eyes. A label moves up at most two rows to clear another label. If there is still no room, it shows name, distance and the friendly tag on one line, then hides.", 14, y + 12, 302, 46, 8, P.Faint, false, Theme.LEFT)
+		Theme.wrapLabel(c, "LabelsTags", "FRIENDLY: same Village, green box. Different village: other Village, pink box. Village ?: no village data.", 14, 258, 302, 26, 8, P.Subtext, false, Theme.LEFT)
+		Theme.divider(c, "LabelsLine", 14, 290, 302, 0.5)
+		Theme.wrapLabel(c, "LabelsFoot", "Clan and Eyes show when the game sends them on your character; the game hides them in its menus until age 15. Labels also show distance and Age. A label moves up at most two rows to clear another; with no room it shows one compact line, then hides.", 14, 298, 302, 50, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
 
@@ -13821,7 +14235,7 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range with Village, Age, Clan and Eyes. Eyes show the exact eye, like 1 Tomoe Sharingan, Itachi Mangekyo or Madara Rinnegan (Limbo). Streaming can hide far players." },
+			{ "Players", "Player ESP shows Village, Age, Clan and Eyes up to the ESP range. Eyes show the exact eye, like 1 Tomoe Sharingan, Madara Rinnegan (Limbo); long lines drop the power in brackets. Streaming hides far players." },
 			{ "Bosses", "Boss ESP shows Madara, Kisame, Zabuza and One-Tail with health and distance. An out-of-view boss gets an edge tag. Spawn alerts give the name, distance and their own sound." },
 			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up to clear another, then shows one compact line or hides." },
 			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script." },
@@ -13909,6 +14323,57 @@ do
 		if refs.myVillage ~= nil then
 			setText(refs.myVillage, (type(village) == "string" and village ~= "") and village or "Not found")
 			setColor(refs.myVillage, (type(village) == "string" and village ~= "") and P.Green or P.Muted)
+		end
+		local own = type(st.own) == "table" and st.own or {}
+		local revealAge = tonumber(own.revealAge) or 15
+		local young = type(own.age) == "number" and own.age < revealAge
+		local hiddenText = "Hidden until " .. tostring(revealAge)
+		if refs.myAge ~= nil then
+			local knownAge = type(own.age) == "number"
+			setText(refs.myAge, knownAge and tostring(own.age) or "?")
+			setColor(refs.myAge, knownAge and P.Text or P.Muted)
+		end
+		if refs.myClan ~= nil then
+			local clan = own.clan
+			if type(clan) == "string" and clan ~= "" then
+				setText(refs.myClan, clan)
+				setColor(refs.myClan, P.Green)
+			elseif young then
+				setText(refs.myClan, hiddenText)
+				setColor(refs.myClan, P.Amber)
+			elseif own.clanMasked == true then
+				setText(refs.myClan, "Hidden")
+				setColor(refs.myClan, P.Amber)
+			else
+				setText(refs.myClan, "?")
+				setColor(refs.myClan, P.Muted)
+			end
+		end
+		if refs.myEyes ~= nil then
+			local eyes = own.eyes
+			if type(eyes) == "string" and eyes ~= "" then
+				setText(refs.myEyes, eyes)
+				setColor(refs.myEyes, P.Green)
+			elseif young then
+				setText(refs.myEyes, hiddenText)
+				setColor(refs.myEyes, P.Amber)
+			elseif own.eyesNone == true then
+				setText(refs.myEyes, "none")
+				setColor(refs.myEyes, P.Muted)
+			else
+				setText(refs.myEyes, "?")
+				setColor(refs.myEyes, P.Muted)
+			end
+		end
+		if refs.myTraits ~= nil then
+			local traits = own.traits
+			if type(traits) == "string" and traits ~= "" then
+				setText(refs.myTraits, traits)
+				setColor(refs.myTraits, P.Text)
+			else
+				setText(refs.myTraits, "?")
+				setColor(refs.myTraits, P.Muted)
+			end
 		end
 
 		local r = refs.readout
