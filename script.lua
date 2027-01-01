@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1193 lines)
+-- MODULE: 00_core.luau (1225 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.6",
+		Version = "3.13.8",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -646,7 +646,7 @@ V3.Core = (function()
 		ncPlayerEsp = true,
 		ncBossEsp = true,
 		ncBossAlert = true,
-		ncEspRange = 1400,
+		ncEspRange = 3000,
 	}
 
 	Core.GLOBAL_KEYS = {}
@@ -762,6 +762,38 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.13.8",
+			date = "2027-01-01",
+			name = "Full ESP Range Update",
+			summary = "The ESP range now starts at 3000 studs, the top of the range slider. Player ESP and Ore ESP use the full range, and profiles still on the old 1400-stud default move up to 3000 once.",
+			features = {
+				"Default ESP range is now 3000 studs (was 1400), so a fresh profile and Reset ESP Settings cover the full 3000-stud range.",
+				"Saved profiles from versions before 3.13.8 that still use the old 1400-stud default move up to 3000 once. Any other saved range stays the same.",
+			},
+			fixes = {
+				"Player ESP no longer stops near 1400 studs on profiles that used the old default range; the default range is now 3000 studs.",
+			},
+		},
+		{
+			version = "3.13.7",
+			date = "2027-01-01",
+			name = "Interface Revamp Update",
+			summary = "A visual revamp across every page: glass highlights on panels, a gradient accent line under each page header, one shared card header style, sharper switches and sliders, and a framed sidebar. Several small layout bugs are fixed too.",
+			features = {
+				"Visual polish: soft glass highlight on panels, gradient accent line under every page header, larger page titles, richer header pills, a framed sidebar card, and cobalt rings on switches and sliders.",
+				"One shared card header on every page, including the Overview cards, Sound Effects and Ninja Civilization, so badges, titles and subtitles line up.",
+				"Sound Effects page: the alert sound map now uses tidy rows and a saved-status row sits at the bottom of the Master Control card.",
+			},
+			fixes = {
+				"Search boxes on Overview and Games Hub: the search icon no longer overlaps the placeholder or typed text.",
+				"Text boxes now show the focus border when clicked, even with no live search action (custom game name, Place ID, profile note and config fields). Segmented controls and progress bars now draw their border too.",
+				"ESP Notes card on Ninja Civilization: the last note no longer runs under the footer note.",
+				"Keybind Manager: the capture status line no longer touches the Cancel Capture button.",
+				"Profile notes now stop at 90 characters while typing, with a live character counter beside the box.",
+				"Client Status card: the Ready label and the status line no longer share the same rows.",
+			},
+		},
 		{
 			version = "3.13.6",
 			date = "2027-01-01",
@@ -1278,7 +1310,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 01_branding.luau (1629 lines)
+-- MODULE: 01_branding.luau (1678 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Branding and Interface Components
@@ -1429,6 +1461,15 @@ V3.Theme = (function()
 		Theme.corner(panel, opts.radius == nil and 14 or opts.radius)
 		Theme.gradient(panel, opts.top or P.PanelTop, opts.bottom or P.PanelBottom, 90)
 		Theme.stroke(panel, opts.strokeColor or P.Line, opts.strokeTransparency == nil and 0.45 or opts.strokeTransparency, opts.strokeThickness or 1)
+		-- Soft glass highlight along the top edge of larger panels.
+		if opts.sheen ~= false and width and height and width >= 120 and height >= 48 then
+			local sheen = Theme.frame(panel, "Sheen", 16, 0, width - 32, 1, P.SoftWhite, 0, 0, 1)
+			Theme.transparencyGradient(sheen, {
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(0.5, 0.78),
+				NumberSequenceKeypoint.new(1, 1),
+			}, 0)
+		end
 		if opts.zindex then
 			panel.ZIndex = opts.zindex
 		end
@@ -1440,19 +1481,27 @@ V3.Theme = (function()
 		local card = Theme.panel(parent, name, x, y, width, height, opts)
 		local headerH = 0
 		if title ~= nil then
-			headerH = subtitle and 52 or 42
-			local badgeSize = opts.badgeSize or 26
+			headerH = subtitle and 46 or 42
+			-- Same geometry as Ui.panelHead: badge 28 at (14, 11), title at x=50,
+			-- y=8 with a subtitle or vertically centred without one, subtitle at y=25.
+			local badgeSize = opts.badgeSize or 28
+			local badgeY = 11
 			if opts.icon then
-				local badge = Theme.frame(card, "HeaderBadge", 14, math.floor((headerH - badgeSize) / 2), badgeSize, badgeSize, P.Tile, 8)
+				local badge = Theme.frame(card, "HeaderBadge", 14, badgeY, badgeSize, badgeSize, P.Tile, 8, 0, 3)
 				Theme.stroke(badge, P.Line, 0.35)
-				Theme.icon(badge, opts.icon, math.floor((badgeSize - 15) / 2), math.floor((badgeSize - 15) / 2), 15, opts.iconColor or P.CobaltSoft, "Icon_" .. tostring(opts.icon))
-				Theme.label(card, "Title", title, 14 + badgeSize + 10, subtitle and 8 or 10, width - (14 + badgeSize + 10) - 18, 20, opts.titleSize or 14, P.Text, true)
+				local iconSize = math.max(10, badgeSize - 12)
+				local iconPad = math.floor((badgeSize - iconSize) / 2)
+				Theme.icon(badge, opts.icon, iconPad, iconPad, iconSize, opts.iconColor or P.CobaltSoft, "Icon_" .. tostring(opts.icon))
+				local textX = 14 + badgeSize + 8
+				local titleY = subtitle and 8 or (badgeY + math.floor((badgeSize - 18) / 2))
+				local titleLabel = Theme.label(card, "Title", title, textX, titleY, width - textX - 18, 18, opts.titleSize or 12, P.Text, true, Theme.LEFT, 3)
+				titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
 			else
-				Theme.label(card, "Title", title, 16, subtitle and 9 or 11, width - 32, 20, opts.titleSize or 14, P.Text, true)
+				Theme.label(card, "Title", title, 16, subtitle and 8 or 11, width - 32, 20, opts.titleSize or 12, P.Text, true)
 			end
 			if subtitle then
-				local subX = opts.icon and (14 + badgeSize + 10) or 16
-				local sub = Theme.label(card, "Subtitle", subtitle, subX, 27, width - subX - 18, 14, 9, P.Muted, false)
+				local subX = opts.icon and (14 + badgeSize + 8) or 16
+				local sub = Theme.label(card, "Subtitle", subtitle, subX, 25, width - subX - 18, 14, 8, P.Muted, false)
 				sub.TextTruncate = Enum.TextTruncate.AtEnd
 			end
 			if opts.right then
@@ -2136,10 +2185,12 @@ V3.Theme = (function()
 			Position = UDim2.fromOffset((x or 0) - 4, (y or 0) - 3),
 			Size = UDim2.fromOffset(54, 32),
 		})
-		local track = Theme.frame(button, "Track", 5, 5, 44, 22, P.TrackOff, 11, 0, 1, P.Line, 0.45)
+		local track = Theme.frame(button, "Track", 5, 5, 44, 22, P.TrackOff, 11, 0, 1)
+		local trackStroke = Theme.stroke(track, P.Line, 0.45, 1)
 		local trackGradient = Theme.gradient(track, P.Cobalt, P.CobaltBright, 0)
 		trackGradient.Enabled = false
-		local knob = Theme.frame(track, "Knob", 3, 3, 16, 16, P.SoftWhite, 8, 0, 2, P.Midnight, 0.55)
+		local knob = Theme.frame(track, "Knob", 3, 3, 16, 16, P.SoftWhite, 8, 0, 2)
+		Theme.stroke(knob, P.Midnight, 0.55, 1)
 		local toggle = {
 			Value = value == true,
 			OnChanged = onChange,
@@ -2157,6 +2208,7 @@ V3.Theme = (function()
 			track.BackgroundColor3 = on and P.Cobalt or P.TrackOff
 			Theme.animate(track, duration, { BackgroundColor3 = on and P.Cobalt or P.TrackOff })
 			Theme.animate(knob, duration, { Position = on and UDim2.fromOffset(25, 3) or UDim2.fromOffset(3, 3), BackgroundColor3 = on and P.SoftWhite or P.Silver })
+			Theme.animate(trackStroke, duration, { Color = on and P.CobaltSoft or P.Line, Transparency = on and 0.2 or 0.45 })
 			-- Disabled style for switches that cannot change right now.
 			button.Active = not self.Disabled
 		end
@@ -2249,10 +2301,12 @@ V3.Theme = (function()
 		local trackW = math.max(40, width - valueW - 2)
 		local inset = 7
 		local travel = math.max(8, trackW - inset * 2)
-		local track = Theme.frame(holder, "Track", inset, 13, trackW - inset * 2, 4, P.TrackOff, 2, 0, 1, P.Line, 0.55)
+		local track = Theme.frame(holder, "Track", inset, 13, trackW - inset * 2, 4, P.TrackOff, 2, 0, 1)
+		Theme.stroke(track, P.Line, 0.55, 1)
 		local fill = Theme.frame(track, "Fill", 0, 0, 0, 4, P.Cobalt, 2, 0, 2)
 		Theme.gradient(fill, P.Cobalt, P.CobaltBright, 0)
-		local knob = Theme.frame(holder, "Knob", 7, 8, 14, 14, P.SoftWhite, 7, 0, 3, P.Cobalt, 0.1)
+		local knob = Theme.frame(holder, "Knob", 7, 8, 14, 14, P.SoftWhite, 7, 0, 3)
+		Theme.stroke(knob, P.Cobalt, 0.1, 1)
 		local valueLabel = Theme.label(holder, "Value", "", trackW + 2, 0, valueW - 2, 30, 10, P.Text, true, Theme.RIGHT)
 
 		local slider = {
@@ -2330,7 +2384,8 @@ V3.Theme = (function()
 
 	-- Stepper ---------------------------------------------------------------------
 	function Theme.stepper(parent, x, y, width, height, value, minValue, maxValue, step, format, onChange, name)
-		local holder = Theme.frame(parent, name or "Stepper", x or 0, y or 0, width, height or 34, P.Field, 8, 0, 1, P.Line, 0.3)
+		local holder = Theme.frame(parent, name or "Stepper", x or 0, y or 0, width, height or 34, P.Field, 8, 0, 1)
+		Theme.stroke(holder, P.Line, 0.3, 1)
 		local btnW = 28
 		local stepper
 
@@ -2427,7 +2482,8 @@ V3.Theme = (function()
 	function Theme.segmented(parent, x, y, width, height, options, value, onChange, name, opts)
 		opts = opts or {}
 		height = height or 30
-		local holder = Theme.frame(parent, name or "Segmented", x or 0, y or 0, width, height, P.Field, 8, 0, 1, P.Line, 0.3)
+		local holder = Theme.frame(parent, name or "Segmented", x or 0, y or 0, width, height, P.Field, 8, 0, 1)
+		Theme.stroke(holder, P.Line, 0.3, 1)
 		local count = #options
 		local gap = 3
 		local buttonW = (width - 6 - gap * (count - 1)) / count
@@ -2522,7 +2578,8 @@ V3.Theme = (function()
 	function Theme.dropdown(parent, name, x, y, width, height, options, value, onChange, opts)
 		opts = opts or {}
 		height = height or 32
-		local holder = Theme.frame(parent, name or "Dropdown", x or 0, y or 0, width, height, P.Field, 8, 0, 1, P.Line, 0.3)
+		local holder = Theme.frame(parent, name or "Dropdown", x or 0, y or 0, width, height, P.Field, 8, 0, 1)
+		local stroke = Theme.stroke(holder, P.Line, 0.3, 1)
 		holder.ClipsDescendants = false
 		local button = new("TextButton", holder, {
 			Name = "Button",
@@ -2550,7 +2607,6 @@ V3.Theme = (function()
 		menu.ClipsDescendants = false
 		menu.Visible = false
 		local rowHeight = opts.optionHeight or 28
-		local stroke = holder:FindFirstChildOfClass("UIStroke")
 		local dropdown = { Value = value, Options = {}, OnChanged = onChange, Holder = holder, Button = button, Label = label, Menu = menu, RowHeight = rowHeight }
 
 		local function optionParts(option)
@@ -2800,7 +2856,16 @@ V3.Theme = (function()
 	-- Text box --------------------------------------------------------------------
 	function Theme.textbox(parent, name, x, y, width, height, placeholder, initial, onChanged, opts)
 		opts = opts or {}
-		local holder = Theme.frame(parent, name .. "Holder", x or 0, y or 0, width, height or 34, opts.fieldColor or P.Field, opts.radius or 8, 0, 1, P.Line, 0.3)
+		local holder = Theme.frame(parent, name .. "Holder", x or 0, y or 0, width, height or 34, opts.fieldColor or P.Field, opts.radius or 8, 0, 1)
+		local stroke = Theme.stroke(holder, P.Line, 0.3, 1)
+		local leftPad = 10
+		if opts.icon then
+			local iconSize = opts.iconSize or 14
+			local iconX = opts.iconX or 10
+			local icon = Theme.icon(holder, opts.icon, iconX, math.floor(((height or 34) - iconSize) / 2), iconSize, opts.iconColor or P.Muted, "Icon_" .. tostring(opts.icon))
+			icon.ZIndex = 2
+			leftPad = iconX + iconSize + 7
+		end
 		local box = new("TextBox", holder, {
 			Name = name,
 			Text = initial or "",
@@ -2816,38 +2881,53 @@ V3.Theme = (function()
 			ClearTextOnFocus = false,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(10, 0),
-			Size = UDim2.new(1, -20, 1, 0),
+			Position = UDim2.fromOffset(leftPad, 0),
+			Size = UDim2.new(1, -leftPad - 10, 1, 0),
 			Active = true,
 		})
 		local isFocused = false
 		local function styleFocus(focused)
 			isFocused = focused
-			local st = holder:FindFirstChildOfClass("UIStroke")
 			Theme.animate(holder, 0.12, { BackgroundColor3 = focused and P.Tile or (opts.fieldColor or P.Field) })
-			if st then
-				Theme.animate(st, 0.12, { Color = focused and P.CobaltBright or P.Line, Transparency = focused and 0.1 or 0.3 })
+			Theme.animate(stroke, 0.12, { Color = focused and P.CobaltBright or P.Line, Transparency = focused and 0.1 or 0.3 })
+		end
+		local function trimText()
+			if opts.maxLength and #box.Text > opts.maxLength then
+				box.Text = string.sub(box.Text, 1, opts.maxLength)
 			end
 		end
-		if onChanged then
-			box.Focused:Connect(function()
-				if not Core.destroyed then
-					styleFocus(true)
-				end
-			end)
-			box.FocusLost:Connect(function(enterPressed)
-				if not Core.destroyed then
-					styleFocus(false)
-					onChanged(box.Text, enterPressed == true)
-				end
-			end)
-			if opts.live then
-				box:GetPropertyChangedSignal("Text"):Connect(function()
-					if not Core.destroyed and isFocused then
-						onChanged(box.Text, false)
-					end
-				end)
+		box.Focused:Connect(function()
+			if not Core.destroyed then
+				styleFocus(true)
 			end
+		end)
+		box.FocusLost:Connect(function(enterPressed)
+			if Core.destroyed then
+				return
+			end
+			styleFocus(false)
+			trimText()
+			if opts.onText then
+				opts.onText(box.Text)
+			end
+			if onChanged then
+				onChanged(box.Text, enterPressed == true)
+			end
+		end)
+		-- Live search sends every change; maxLength and onText also work without it.
+		if opts.maxLength or opts.onText or (onChanged and opts.live) then
+			box:GetPropertyChangedSignal("Text"):Connect(function()
+				if Core.destroyed then
+					return
+				end
+				trimText()
+				if opts.onText then
+					opts.onText(box.Text)
+				end
+				if onChanged and opts.live and isFocused then
+					onChanged(box.Text, false)
+				end
+			end)
 		end
 		Theme.setMeta(box, "holder", holder)
 		return box
@@ -2864,7 +2944,8 @@ V3.Theme = (function()
 
 	-- Progress bar / sparkline ----------------------------------------------------
 	function Theme.progressBar(parent, name, x, y, width, height, color, value)
-		local root = Theme.frame(parent, name or "Progress", x or 0, y or 0, width, height or 6, P.TrackOff, math.floor((height or 6) / 2), 0, 1, P.Line, 0.7)
+		local root = Theme.frame(parent, name or "Progress", x or 0, y or 0, width, height or 6, P.TrackOff, math.floor((height or 6) / 2), 0, 1)
+		Theme.stroke(root, P.Line, 0.7, 1)
 		root:SetAttribute("KeepColor", true)
 		local fill = Theme.frame(root, "Fill", 0, 0, 0, height or 6, color or P.Cobalt, math.floor((height or 6) / 2), 0, 2)
 		local gradient = Theme.gradient(fill, color or P.Cobalt, P.CobaltBright, 0)
@@ -3579,7 +3660,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 05_settings.luau (823 lines)
+-- MODULE: 05_settings.luau (834 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Settings and Game Profiles
@@ -3736,7 +3817,7 @@ V3.Settings = (function()
 		return result
 	end
 
-	local function parseGames(text, addRange)
+	local function parseGames(text, addRange, rangeToDefault)
 		if type(text) ~= "string" then
 			return false
 		end
@@ -3745,6 +3826,7 @@ V3.Settings = (function()
 		local inBlock = false
 		local seen = {}
 		local headerCurrent = nil
+		local rangeMigrated = false
 		local function finishBlock()
 			if not block then
 				return
@@ -3767,6 +3849,11 @@ V3.Settings = (function()
 						if value ~= nil then
 							if addRange and key == "ncEspRange" and type(value) == "number" then
 								value = Core.coerce(key, value + 1000)
+							end
+							-- 3.13.8: the old 1400-stud default moves up to the new 3000-stud default once.
+							if rangeToDefault and key == "ncEspRange" and value == 1400 then
+								value = Core.coerce(key, Core.GAME_DEFAULTS.ncEspRange)
+								rangeMigrated = true
 							end
 							profile.settings[key] = value
 						end
@@ -3823,7 +3910,7 @@ V3.Settings = (function()
 			finishBlock()
 		end
 		Settings.library = blocks
-		return #blocks > 0, headerCurrent
+		return #blocks > 0, headerCurrent, rangeMigrated
 	end
 
 	local function seedLibrary()
@@ -4356,7 +4443,11 @@ V3.Settings = (function()
 		return false
 	end
 	local rangeBoost = savedVersion ~= nil and versionOlder(savedVersion, "3.13.3")
-	local loadedLibrary, headerCurrent = parseGames(Core.readFile(Core.Info.GamesFile), rangeBoost)
+	-- 3.13.8: the default ESP range is now 3000 studs. Saved ranges from older
+	-- versions (or from a save file with no version line) that are still on the
+	-- old 1400-stud default move up to 3000 once.
+	local rangeToDefault = savedVersion == nil or versionOlder(savedVersion, "3.13.8")
+	local loadedLibrary, headerCurrent, rangeMigrated = parseGames(Core.readFile(Core.Info.GamesFile), rangeBoost, rangeToDefault)
 	if not loadedLibrary then
 		seedLibrary()
 	end
@@ -4397,9 +4488,10 @@ V3.Settings = (function()
 	Settings.uiSelectedGameId = Settings.currentGameId
 	initialized = true
 
-	-- Save the fresh or upgraded profile list once if there was no file yet
-	-- or an older version's saved ESP range was boosted.
-	if not loadedLibrary or rangeBoost then
+	-- Save the fresh or upgraded profile list once if there was no file yet,
+	-- an older version's saved ESP range was boosted, or an old 1400-stud
+	-- default range moved up to 3000.
+	if not loadedLibrary or rangeBoost or rangeMigrated then
 		persistFiles()
 	end
 
@@ -5366,7 +5458,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 10_navigation.luau (590 lines)
+-- MODULE: 10_navigation.luau (595 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Navigation and Page Router
@@ -5755,7 +5847,12 @@ V3.Nav = (function()
 	end
 
 	function Nav.buildSidebar(parent)
-		local root = Theme.frame(parent, "Sidebar", 0, 0, 226, 668, P.Black, 0, 1, 2)
+		local root = Theme.panel(parent, "Sidebar", 0, 0, 226, 668, {
+			radius = 14,
+			top = Color3.fromRGB(12, 16, 29),
+			bottom = Color3.fromRGB(6, 8, 15),
+			strokeTransparency = 0.55,
+		})
 		root.Active = false
 		-- Top brand block.
 		Theme.logo(root, 83, 10, 60, "SidebarLogo", { glow = true })
@@ -5962,7 +6059,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 11_shell.luau (1056 lines)
+-- MODULE: 11_shell.luau (1062 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Application Shell
@@ -6452,6 +6549,12 @@ V3.Shell = (function()
 		Theme.corner(window, 18)
 		Theme.stroke(window, P.Line, 0.15, 1.2)
 		Theme.gradient(window, Color3.fromRGB(8, 12, 20), P.Midnight, 90)
+		local windowSheen = Theme.frame(window, "WindowSheen", 24, 0, 1212, 1, P.SoftWhite, 0, 0, 2)
+		Theme.transparencyGradient(windowSheen, {
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0.78),
+			NumberSequenceKeypoint.new(1, 1),
+		}, 0)
 		windowScale = new("UIScale", window, { Scale = 1 })
 		Shell.window = window
 
@@ -7024,7 +7127,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 12_ui_helpers.luau (555 lines)
+-- MODULE: 12_ui_helpers.luau (596 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Shared UI Helpers
@@ -7096,23 +7199,23 @@ V3.Ui = (function()
 		local root = Theme.frame(parent, "PageHeader", 0, 0, Ui.W, 54, P.Black, 0, 1, 2)
 		local textX = 2
 		if opts.icon then
-			local badge = Theme.frame(root, "HeaderIcon", 0, 3, 34, 34, P.Tile, 9, 0, 3)
-			Theme.stroke(badge, P.Line, 0.35, 1)
-			Theme.icon(badge, opts.icon, 8, 8, 18, opts.iconColor or P.CobaltSoft, "Icon_" .. tostring(opts.icon))
-			textX = 44
+			local badge = Theme.frame(root, "HeaderIcon", 0, 2, 36, 36, P.Tile, 10, 0, 3)
+			Theme.stroke(badge, P.Line, 0.3, 1)
+			Theme.icon(badge, opts.icon, 9, 9, 18, opts.iconColor or P.CobaltSoft, "Icon_" .. tostring(opts.icon))
+			textX = 48
 		end
-		local titleLabel = Theme.label(root, "Title", title or "", textX, 0, 720 - textX, 27, 17, P.Text, true, Theme.LEFT, 3)
+		local titleLabel = Theme.label(root, "Title", title or "", textX, -1, 720 - textX, 27, 18, P.Text, true, Theme.LEFT, 3)
 		titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
 		if subtitle then
-			local sub = Theme.label(root, "Subtitle", subtitle, textX + 1, 27, 760 - textX, 17, 9, P.Muted, false, Theme.LEFT, 3)
+			local sub = Theme.label(root, "Subtitle", subtitle, textX + 1, 26, 760 - textX, 17, 9, P.Muted, false, Theme.LEFT, 3)
 			sub.TextTruncate = Enum.TextTruncate.AtEnd
 		end
 		if opts.pill then
 			local width = opts.pill.width or 132
-			local pill, pillText = Theme.pill(root, "HeaderPill", Ui.W - width - 2, 13, width, 24, opts.pill.text or "", opts.pill.color or P.CobaltSoft, {
-				background = P.Tile,
+			local pill, pillText = Theme.pill(root, "HeaderPill", Ui.W - width - 2, 14, width, 26, opts.pill.text or "", opts.pill.color or P.CobaltSoft, {
+				background = P.CobaltDeep,
 				backgroundTransparency = 0.25,
-				strokeTransparency = 0.45,
+				strokeTransparency = 0.35,
 				textSize = 9,
 			})
 			pill.ZIndex = 4
@@ -7131,7 +7234,13 @@ V3.Ui = (function()
 			pill.ZIndex = 4
 			pillText.ZIndex = 5
 		end
-		Theme.divider(root, "HeaderLine", 0, 53, Ui.W, 0.55)
+		local line = Theme.divider(root, "HeaderLine", 0, 53, Ui.W, 0.55)
+		Theme.sequenceGradient(line, {
+			ColorSequenceKeypoint.new(0, P.Line),
+			ColorSequenceKeypoint.new(0.22, P.Cobalt),
+			ColorSequenceKeypoint.new(0.55, P.Line),
+			ColorSequenceKeypoint.new(1, P.Line),
+		}, 0)
 		return root, titleLabel
 	end
 
@@ -7142,6 +7251,40 @@ V3.Ui = (function()
 
 	function Ui.panel(parent, name, x, y, width, height, opts)
 		return Theme.panel(parent, name, x, y, width, height, opts)
+	end
+
+	-- Standard card header for panels that lay out their own content. Every page
+	-- uses this so badges, titles and subtitles line up the same way.
+	-- opts: badgeSize, badgeY, titleY, titleSize, titleWidth, subY, subWidth, iconName, iconColor
+	function Ui.panelHead(panel, title, subtitle, iconKind, opts)
+		opts = opts or {}
+		local badgeSize = opts.badgeSize or 28
+		local badgeY = opts.badgeY or 11
+		local badge = Theme.frame(panel, "Icon", 14, badgeY, badgeSize, badgeSize, P.Tile, 8, 0, 3)
+		Theme.stroke(badge, P.Line, 0.35, 1)
+		local iconSize = opts.iconSize or (badgeSize - 12)
+		Theme.icon(badge, iconKind or "dot", math.floor((badgeSize - iconSize) / 2), math.floor((badgeSize - iconSize) / 2), iconSize, opts.iconColor or P.CobaltSoft, "Icon_" .. tostring(opts.iconName or iconKind))
+		local textX = 14 + badgeSize + 8
+		local titleY = opts.titleY or (subtitle ~= nil and 8 or (badgeY + math.floor((badgeSize - 18) / 2)))
+		local titleLabel = Theme.label(panel, "Title", title or "", textX, titleY, opts.titleWidth or 260, 18, opts.titleSize or 12, P.Text, true, Theme.LEFT, 3)
+		titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		local subLabel = nil
+		if subtitle ~= nil then
+			subLabel = Theme.label(panel, "Sub", subtitle, textX, opts.subY or (titleY + 17), opts.subWidth or 360, 14, 8, P.Muted, false, Theme.LEFT, 3)
+			subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		end
+		return badge, titleLabel, subLabel
+	end
+
+	-- Search field: dark text box with a search icon and room for the placeholder.
+	function Ui.searchBox(parent, name, x, y, width, height, placeholder, onChanged, opts)
+		opts = opts or {}
+		return Theme.textbox(parent, name, x, y, width, height, placeholder, "", onChanged, {
+			textSize = opts.textSize or 9,
+			live = true,
+			icon = "search",
+			iconSize = opts.iconSize or 13,
+		})
 	end
 
 	-- Scroll area ----------------------------------------------------------------------
@@ -7200,11 +7343,11 @@ V3.Ui = (function()
 		local height = opts.height or 52
 		local row = Ui.rowShell(parent, "Row_" .. key, x, y, width, height, opts)
 		local textW = width - (opts.textPad or 84)
-		local titleLabel = Theme.label(row, "Title", title, 14, desc and 8 or 0, textW, desc and 18 or height, 10, P.Text, true)
-		titleLabel.TextYAlignment = desc and Enum.TextYAlignment.Center or Enum.TextYAlignment.Center
+		local titleY = desc and math.max(3, math.floor((height - 32) / 2)) or 0
+		local titleLabel = Theme.label(row, "Title", title, 14, titleY, textW, desc and 17 or height, 10, P.Text, true)
 		local descLabel = nil
 		if desc then
-			descLabel = Theme.label(row, "Desc", desc, 14, 26, textW, 16, 8, P.Muted, false)
+			descLabel = Theme.label(row, "Desc", desc, 14, titleY + 17, textW, 15, 8, P.Muted, false)
 			descLabel.TextTruncate = Enum.TextTruncate.AtEnd
 		end
 		local toggle = Ui.bindToggle(row, key, width - 56, math.floor((height - 32) / 2), opts.onChange, opts)
@@ -7379,6 +7522,7 @@ V3.Ui = (function()
 			top = P.PanelTop,
 			bottom = P.PanelBottom,
 			strokeTransparency = 0.4,
+			sheen = false,
 		})
 		Theme.frame(tile, "AccentLine", 12, 0, math.min(54, width - 24), 2, accent, 1, 0.15, 2)
 		local textX = 14
@@ -7391,7 +7535,7 @@ V3.Ui = (function()
 		local label = Theme.label(tile, "Label", string.upper(tostring(opts.label or "")), textX, 9, width - textX - 12, 13, 8, P.Muted, true, Theme.LEFT, 2)
 		label.TextTruncate = Enum.TextTruncate.AtEnd
 		local hasSub = opts.sub ~= nil and tostring(opts.sub) ~= ""
-		local valueTop = opts.icon and 22 or 22
+		local valueTop = 22
 		local valueHeight = math.max(18, height - valueTop - (hasSub and 21 or 5))
 		local value = Theme.label(tile, "Value", tostring(opts.value ~= nil and opts.value or "--"), textX, valueTop, width - textX - 12, valueHeight, opts.valueSize or 21, P.Text, true, Theme.LEFT, 2)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
@@ -9464,7 +9608,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 20_page_overview.luau (607 lines)
+-- MODULE: 20_page_overview.luau (605 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Overview
@@ -9571,11 +9715,14 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			Theme.label(status, "StatusTitle", "Client Status", 16, 12, 180, 20, 13, P.Text, true)
-			local readyDot = Theme.frame(status, "ReadyDot", 17, 41, 9, 9, P.Green, 4.5, 0, 2)
-			local readyGlow = Theme.frame(status, "ReadyGlow", 13, 37, 17, 17, P.Green, 8.5, 0.82, 1)
-			Theme.label(status, "ReadyText", "Ready", 32, 34, 120, 22, 12, P.Green, true)
-			local statusDetail = Theme.label(status, "StatusDetail", "Interface loaded", 32, 53, 276, 14, 8, P.Muted, false, Theme.LEFT, 2)
+			local statusBadge = Theme.frame(status, "StatusIcon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
+			Theme.stroke(statusBadge, P.Line, 0.35, 1)
+			Theme.icon(statusBadge, "shield", 6, 6, 16, P.CobaltSoft, "Icon_status")
+			Theme.label(status, "StatusTitle", "Client Status", 50, 8, 240, 18, 12, P.Text, true, Theme.LEFT, 3)
+			local readyDot = Theme.frame(status, "ReadyDot", 17, 46, 9, 9, P.Green, 4.5, 0, 2)
+			local readyGlow = Theme.frame(status, "ReadyGlow", 13, 42, 17, 17, P.Green, 8.5, 0.82, 1)
+			Theme.label(status, "ReadyText", "Ready", 32, 39, 120, 21, 12, P.Green, true)
+			local statusDetail = Theme.label(status, "StatusDetail", "Interface loaded", 32, 60, 276, 14, 8, P.Muted, false, Theme.LEFT, 2)
 			refs.statusDetail = statusDetail
 			refs.readyDot = readyDot
 			Theme.label(status, "VersionLabel", "VERSION", 16, 78, 130, 12, 8, P.Muted, true)
@@ -9611,24 +9758,19 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local hubBadge = Theme.frame(hub, "HubIcon", 14, 12, 30, 30, P.Tile, 8, 0, 3)
+			local hubBadge = Theme.frame(hub, "HubIcon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
 			Theme.stroke(hubBadge, P.Line, 0.35, 1)
-			Theme.icon(hubBadge, "games", 7, 7, 16, P.CobaltSoft, "Icon_games")
-			Theme.label(hub, "HubTitle", "Games Hub", 52, 9, 180, 20, 13, P.Text, true)
-			local hubSub = Theme.label(hub, "HubSub", "Your Roblox game library", 52, 26, 220, 14, 8, P.Muted, false)
+			Theme.icon(hubBadge, "games", 6, 6, 16, P.CobaltSoft, "Icon_games")
+			Theme.label(hub, "HubTitle", "Games Hub", 50, 8, 180, 18, 12, P.Text, true)
+			local hubSub = Theme.label(hub, "HubSub", "Your Roblox game library", 50, 25, 220, 14, 8, P.Muted, false)
 			hubSub.TextTruncate = Enum.TextTruncate.AtEnd
 			local searchState = { query = "" }
-			local searchBox = Theme.textbox(hub, "HubSearch", 365, 12, 190, 28, "Search games...", "", function(text)
+			Ui.searchBox(hub, "HubSearch", 365, 12, 190, 28, "Search games...", function(text)
 				searchState.query = tostring(text or "")
 				if refs.refreshGames then
 					refs.refreshGames()
 				end
-			end, { textSize = 9, live = true })
-			local searchIcon = Theme.icon(searchBox, "search", 5, 7, 13, P.Muted, "Icon_search")
-			searchIcon.ZIndex = 5
-			searchBox.TextXAlignment = Theme.LEFT
-			searchBox.Position = UDim2.fromOffset(26, 0)
-			searchBox.Size = UDim2.new(1, -34, 1, 0)
+			end, { textSize = 9 })
 			Theme.button(hub, "Button_viewAllGames", 566, 12, 86, 28, "View All \u{2192}", "secondary", function()
 				Nav.select("games")
 			end, { textSize = 9, radius = 8, sound = "tab" })
@@ -9762,11 +9904,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local upBadge = Theme.frame(updates, "UpdatesIcon", 14, 12, 30, 30, P.Tile, 8, 0, 3)
+			local upBadge = Theme.frame(updates, "UpdatesIcon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
 			Theme.stroke(upBadge, P.Line, 0.35, 1)
-			Theme.icon(upBadge, "history", 7, 7, 16, P.CobaltSoft, "Icon_history")
-			Theme.label(updates, "UpdatesTitle", "Latest Updates", 52, 8, 170, 20, 12, P.Text, true)
-			local upSub = Theme.label(updates, "UpdatesSub", "Release timeline", 52, 25, 160, 14, 8, P.Muted, false)
+			Theme.icon(upBadge, "history", 6, 6, 16, P.CobaltSoft, "Icon_history")
+			Theme.label(updates, "UpdatesTitle", "Latest Updates", 50, 8, 170, 18, 12, P.Text, true)
+			local upSub = Theme.label(updates, "UpdatesSub", "Release timeline", 50, 25, 160, 14, 8, P.Muted, false)
 			Theme.button(updates, "Button_viewHistory", 230, 12, 82, 26, "View All \u{2192}", "ghost", function()
 				Nav.select("history")
 			end, { textSize = 8, radius = 7, sound = "tab" })
@@ -9798,11 +9940,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local quickBadge = Theme.frame(quick, "QuickIcon", 14, 10, 30, 30, P.Tile, 8, 0, 3)
+			local quickBadge = Theme.frame(quick, "QuickIcon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
 			Theme.stroke(quickBadge, P.Line, 0.35, 1)
-			Theme.icon(quickBadge, "misc", 7, 7, 16, P.CobaltSoft, "Icon_quick")
-			Theme.label(quick, "QuickTitle", "Quick Tools", 52, 7, 180, 20, 13, P.Text, true)
-			Theme.label(quick, "QuickSub", "Jump right into the action", 52, 24, 260, 14, 8, P.Muted, false)
+			Theme.icon(quickBadge, "misc", 6, 6, 16, P.CobaltSoft, "Icon_quick")
+			Theme.label(quick, "QuickTitle", "Quick Tools", 50, 8, 180, 18, 12, P.Text, true)
+			Theme.label(quick, "QuickSub", "Jump right into the action", 50, 25, 260, 14, 8, P.Muted, false)
 			local toolsHost = Theme.frame(quick, "ToolsHost", 0, 46, 666, 184, P.Black, 0, 1, 3)
 			local activityHost = Theme.frame(quick, "ActivityHost", 0, 46, 666, 184, P.Black, 0, 1, 3)
 			activityHost.Visible = false
@@ -9923,11 +10065,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local sysBadge = Theme.frame(system, "SysIcon", 14, 12, 30, 30, P.Tile, 8, 0, 3)
+			local sysBadge = Theme.frame(system, "SysIcon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
 			Theme.stroke(sysBadge, P.Line, 0.35, 1)
-			Theme.icon(sysBadge, "performance", 7, 7, 16, P.CobaltSoft, "Icon_performance")
-			Theme.label(system, "SysTitle", "System Information", 52, 9, 220, 20, 12, P.Text, true)
-			Theme.label(system, "SysSub", "Live session and environment", 52, 26, 220, 14, 8, P.Muted, false)
+			Theme.icon(sysBadge, "performance", 6, 6, 16, P.CobaltSoft, "Icon_performance")
+			Theme.label(system, "SysTitle", "System Information", 50, 8, 220, 18, 12, P.Text, true)
+			Theme.label(system, "SysSub", "Live session and environment", 50, 25, 220, 14, 8, P.Muted, false)
 			local rows = {
 				{ key = "platform", label = "Platform" },
 				{ key = "place", label = "Place ID" },
@@ -10077,7 +10219,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 21_page_games.luau (663 lines)
+-- MODULE: 21_page_games.luau (668 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Games Hub
@@ -10189,14 +10331,10 @@ do
 				refs.refreshLibrary()
 			end, "LibraryFilter", { textSize = 9 })
 
-			local searchBox = Theme.textbox(library, "LibrarySearch", 244, 12, 182, 28, "Search library...", "", function(text)
+			Ui.searchBox(library, "LibrarySearch", 244, 12, 182, 28, "Search library...", function(text)
 				filterState.query = tostring(text or "")
 				refs.refreshLibrary()
-			end, { textSize = 9, live = true })
-			local searchIcon = Theme.icon(searchBox, "search", 5, 7, 13, P.Muted, "Icon_search")
-			searchIcon.ZIndex = 5
-			searchBox.Position = UDim2.fromOffset(26, 0)
-			searchBox.Size = UDim2.new(1, -34, 1, 0)
+			end, { textSize = 9 })
 			Theme.button(library, "Button_addGame", 436, 12, 148, 28, "+  Add Custom Game", "primary", function()
 				refs.openAddDialog()
 			end, { textSize = 9, radius = 8, sound = "click" })
@@ -10557,12 +10695,21 @@ do
 
 				-- Profile note.
 				Theme.label(inspectorBody, "NoteLabel", "PROFILE NOTE", 14, 242, 200, 13, 8, P.Muted, true)
+				local noteCount = Theme.label(inspectorBody, "NoteCount", tostring(#(profile.note or "")) .. " / 90", 272, 242, 112, 13, 8, P.Muted, true, Theme.RIGHT)
 				Theme.textbox(inspectorBody, "ProfileNote", 12, 258, 372, 32, "Add a short note for this game...", profile.note or "", function(text)
 					if Core.destroyed then
 						return
 					end
 					Settings.setNote(profile.id, text)
-				end, { textSize = 9, maxLength = 90 })
+				end, {
+					textSize = 9,
+					maxLength = 90,
+					onText = function(text)
+						if not Core.destroyed and noteCount.Parent ~= nil then
+							noteCount.Text = tostring(#text) .. " / 90"
+						end
+					end,
+				})
 
 				-- ESP snapshot.
 				Theme.label(inspectorBody, "SnapshotLabel", "ESP SNAPSHOT", 14, 300, 200, 13, 8, P.Muted, true)
@@ -10746,7 +10893,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 27_page_keybinds.luau (291 lines)
+-- MODULE: 27_page_keybinds.luau (288 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Keybind Manager
@@ -10779,11 +10926,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local lIcon = Theme.frame(listCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(lIcon, P.Line, 0.35, 1)
-			Theme.icon(lIcon, "keybinds", 6, 6, 16, P.CobaltSoft, "Icon_keyList")
-			Theme.label(listCard, "Title", "Shortcuts", 50, 8, 260, 18, 12, P.Text, true)
-			local countLabel = Theme.label(listCard, "Sub", "", 50, 25, 360, 14, 8, P.Muted, false)
+			local _, _, countLabel = Ui.panelHead(listCard, "Shortcuts", "", "keybinds", {
+				subWidth = 360,
+				iconName = "keyList",
+			})
 			refs.countLabel = countLabel
 			Ui.keycap(listCard, "LegendKey_Click", 456, 12, 46, "Click", { height = 22, textSize = 8, color = P.Cobalt })
 			Theme.label(listCard, "Legend1", "then press a key", 508, 12, 118, 22, 8, P.Muted, false)
@@ -10887,11 +11033,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local gIcon = Theme.frame(guide, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(gIcon, P.Line, 0.35, 1)
-			Theme.icon(gIcon, "keybinds", 6, 6, 16, P.CobaltSoft, "Icon_guide")
-			Theme.label(guide, "Title", "Capture Guide", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(guide, "Sub", "How to change a shortcut", 50, 25, 260, 14, 8, P.Muted, false)
+			Ui.panelHead(guide, "Capture Guide", "How to change a shortcut", "keybinds", {
+				subWidth = 260,
+				iconName = "guide",
+			})
 			local steps = {
 				{ "1", "Click the key button on a shortcut row." },
 				{ "2", "Press the new key. It is saved at once." },
@@ -10917,10 +11062,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local rIcon = Theme.frame(resetCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(rIcon, P.Line, 0.35, 1)
-			Theme.icon(rIcon, "settings", 6, 6, 16, P.CobaltSoft, "Icon_resetKey")
-			Theme.label(resetCard, "Title", "Reset & Status", 50, 8, 260, 18, 12, P.Text, true)
+			Ui.panelHead(resetCard, "Reset & Status", nil, "settings", {
+				titleWidth = 260,
+				iconName = "resetKey",
+			})
 			Theme.label(resetCard, "KeyLabel", "ACTIVE WINDOW KEY", 16, 48, 160, 12, 8, P.Muted, true)
 			Theme.label(resetCard, "OpenLabel", "Open GUI", 16, 64, 120, 18, 9, P.Subtext, false)
 			local openKey = Theme.frame(resetCard, "OpenKeycap", 16, 86, 156, 44, P.Tile, 10, 0, 3)
@@ -10975,12 +11120,11 @@ do
 				openKeyLabel.Text = Keybinds.keyText(Keybinds.get("open"))
 				openKeyLabel.TextColor3 = Keybinds.get("open") and P.CobaltSoft or P.Muted
 				if capture then
-					captureStatus.Text = "Waiting for " .. Keybinds.keyText(nil)
 					captureStatus.Text = "Listening for: " .. Keybinds.titleFor(capture.action)
 					captureStatus.TextColor3 = P.CobaltBright
 					captureStatus.TextXAlignment = Theme.RIGHT
-					captureStatus.Position = UDim2.fromOffset(16, 174)
-					captureStatus.Size = UDim2.fromOffset(320, 14)
+					captureStatus.Position = UDim2.fromOffset(16, 177)
+					captureStatus.Size = UDim2.fromOffset(320, 12)
 					cancelButton.TextColor3 = P.Text
 				else
 					captureStatus.Text = "No capture in progress"
@@ -11043,7 +11187,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 28_page_configs.luau (579 lines)
+-- MODULE: 28_page_configs.luau (578 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Configuration Manager
@@ -11096,12 +11240,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local lIcon = Theme.frame(library, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(lIcon, P.Line, 0.35, 1)
-			Theme.icon(lIcon, "configs", 6, 6, 16, P.CobaltSoft, "Icon_library")
-			Theme.label(library, "Title", "Configurations", 50, 7, 180, 18, 12, P.Text, true)
-			local librarySub = Theme.label(library, "Sub", "", 50, 24, 180, 14, 8, P.Muted, false)
-			librarySub.TextTruncate = Enum.TextTruncate.AtEnd
+			local _, _, librarySub = Ui.panelHead(library, "Configurations", "", "configs", {
+				titleWidth = 180,
+				subWidth = 180,
+				iconName = "library",
+			})
 			refs.librarySub = librarySub
 			Theme.button(library, "Button_newConfig", 240, 11, 76, 26, "New", "primary", function()
 				if not Core.destroyed then
@@ -11386,7 +11529,7 @@ do
 				local dIcon2 = Theme.frame(detailBody, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
 				Theme.stroke(dIcon2, P.Line, 0.35, 1)
 				Theme.icon(dIcon2, "configs", 6, 6, 16, P.CobaltSoft, "Icon_detail")
-				local nameLabel = Theme.label(detailBody, "SelectedName", profile.name, 50, 7, 250, 18, 12, P.Text, true)
+				local nameLabel = Theme.label(detailBody, "SelectedName", profile.name, 50, 8, 250, 18, 12, P.Text, true)
 				nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
 				local isActive = Configs.activeName() == profile.name
 				local pill, pillLabel = Theme.pill(detailBody, "SelectedTag", 302, 8, 76, 20, isActive and "ACTIVE" or "LIBRARY", isActive and P.CobaltSoft or P.Muted, {
@@ -11666,11 +11809,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local lIcon = Theme.frame(listCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(lIcon, P.Line, 0.35, 1)
-			Theme.icon(lIcon, "errors", 6, 6, 16, P.CobaltSoft, "Icon_errorList")
-			Theme.label(listCard, "Title", "Session Issues", 50, 7, 260, 18, 12, P.Text, true)
-			local listSub = Theme.label(listCard, "Sub", "Newest first", 50, 24, 360, 14, 8, P.Muted, false)
+			local _, _, listSub = Ui.panelHead(listCard, "Session Issues", "Newest first", "errors", {
+				subWidth = 360,
+				iconName = "errorList",
+			})
 			refs.listSub = listSub
 
 			local FILTERS = {
@@ -11733,11 +11875,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local dIcon = Theme.frame(detailCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(dIcon, P.Line, 0.35, 1)
-			Theme.icon(dIcon, "about", 6, 6, 16, P.CobaltSoft, "Icon_errorDetail")
-			Theme.label(detailCard, "Title", "Issue Details", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(detailCard, "Sub", "What happened and what to try", 50, 25, 260, 14, 8, P.Muted, false)
+			Ui.panelHead(detailCard, "Issue Details", "What happened and what to try", "about", {
+				subWidth = 260,
+				iconName = "errorDetail",
+			})
 			local detailScroll = Ui.scroll(detailCard, "ErrorDetailScroll", 12, 46, 304, 332)
 			refs.detailScroll = detailScroll
 
@@ -11748,10 +11889,12 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local mIcon = Theme.frame(maint, "Icon", 14, 10, 26, 26, P.Tile, 7, 0, 3)
-			Theme.stroke(mIcon, P.Line, 0.35, 1)
-			Theme.icon(mIcon, "settings", 6, 6, 14, P.CobaltSoft, "Icon_errorMaint")
-			Theme.label(maint, "Title", "Maintenance", 48, 12, 260, 18, 12, P.Text, true)
+			Ui.panelHead(maint, "Maintenance", nil, "settings", {
+				badgeSize = 26,
+				badgeY = 10,
+				titleWidth = 260,
+				iconName = "errorMaint",
+			})
 
 			local pillDefs = {
 				{ key = "total", label = "Total", x = 14, width = 94, color = P.Silver },
@@ -12045,7 +12188,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 30_page_history.luau (239 lines)
+-- MODULE: 30_page_history.luau (236 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Update History
@@ -12083,12 +12226,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local tIcon = Theme.frame(timeline, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(tIcon, P.Line, 0.35, 1)
-			Theme.icon(tIcon, "history", 6, 6, 16, P.CobaltSoft, "Icon_timeline")
-			Theme.label(timeline, "Title", "Release Timeline", 50, 8, 260, 18, 12, P.Text, true)
-			local timelineSub = Theme.label(timeline, "Sub", "", 50, 25, 270, 14, 8, P.Muted, false)
-			timelineSub.TextTruncate = Enum.TextTruncate.AtEnd
+			local _, _, timelineSub = Ui.panelHead(timeline, "Release Timeline", "", "history", {
+				subWidth = 270,
+				iconName = "timeline",
+			})
 			local listScroll = Ui.scroll(timeline, "HistoryListScroll", 10, 48, 318, 510)
 			Theme.button(timeline, "Button_backOverview", 12, 566, 314, 30, "Back to Overview Dashboard", "secondary", function()
 				if not Core.destroyed then
@@ -12103,11 +12244,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local dIcon = Theme.frame(detailCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(dIcon, P.Line, 0.35, 1)
-			Theme.icon(dIcon, "history", 6, 6, 16, P.CobaltSoft, "Icon_releaseNotes")
-			Theme.label(detailCard, "Title", "Release Notes", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(detailCard, "Sub", "New features, improvements and bug fixes", 50, 25, 360, 14, 8, P.Muted, false)
+			Ui.panelHead(detailCard, "Release Notes", "New features, improvements and bug fixes", "history", {
+				subWidth = 360,
+				iconName = "releaseNotes",
+			})
 			local scroll = Ui.scroll(detailCard, "HistoryDetailScroll", 14, 48, 626, 546)
 			refs.detailScroll = scroll
 
@@ -12290,7 +12430,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 31_page_interface.luau (241 lines)
+-- MODULE: 31_page_interface.luau (240 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Interface
@@ -12327,11 +12467,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local pIcon = Theme.frame(prefs, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(pIcon, P.Line, 0.35, 1)
-			Theme.icon(pIcon, "interface", 6, 6, 16, P.CobaltSoft, "Icon_prefs")
-			Theme.label(prefs, "Title", "Interface Preferences", 50, 8, 280, 18, 12, P.Text, true)
-			Theme.label(prefs, "Sub", "Changes apply live and save to XTRAA_V3.cfg", 50, 25, 360, 14, 8, P.Muted, false)
+			Ui.panelHead(prefs, "Interface Preferences", "Changes apply live and save to XTRAA_V3.cfg", "interface", {
+				titleWidth = 280,
+				subWidth = 360,
+				iconName = "prefs",
+			})
 			local scroll = Ui.scroll(prefs, "InterfaceScroll", 12, 48, 616, 546)
 			local rx, rw = 2, 600
 			local function section(text, y)
@@ -12359,11 +12499,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local vIcon = Theme.frame(previewCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(vIcon, P.Line, 0.35, 1)
-			Theme.icon(vIcon, "overview", 6, 6, 16, P.CobaltSoft, "Icon_preview")
-			Theme.label(previewCard, "Title", "Live Preview", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(previewCard, "Sub", "How the window and sidebar look at this scale", 50, 25, 290, 14, 8, P.Muted, false)
+			Ui.panelHead(previewCard, "Live Preview", "How the window and sidebar look at this scale", "overview", {
+				subWidth = 290,
+				iconName = "preview",
+			})
 
 			local stage = Theme.frame(previewCard, "PreviewStage", 14, 48, 324, 250, P.MidnightDeep, 12, 0, 3)
 			Theme.stroke(stage, P.Line, 0.55, 1)
@@ -12436,11 +12575,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local aIcon = Theme.frame(actions, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(aIcon, P.Line, 0.35, 1)
-			Theme.icon(aIcon, "play", 6, 6, 16, P.CobaltSoft, "Icon_actionsInt")
-			Theme.label(actions, "Title", "Preview & Recovery", 50, 8, 270, 18, 12, P.Text, true)
-			Theme.label(actions, "Sub", "Try the experience without losing any settings", 50, 25, 280, 14, 8, P.Muted, false)
+			Ui.panelHead(actions, "Preview & Recovery", "Try the experience without losing any settings", "play", {
+				titleWidth = 270,
+				subWidth = 280,
+				iconName = "actionsInt",
+			})
 			Theme.button(actions, "Button_replayLoading", 14, 46, 324, 36, "Replay Loading Screen", "primary", function()
 				if Core.destroyed then
 					return
@@ -12537,7 +12676,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 32_page_settings.luau (423 lines)
+-- MODULE: 32_page_settings.luau (422 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Settings
@@ -12604,11 +12743,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local sIcon = Theme.frame(saveCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(sIcon, P.Line, 0.35, 1)
-			Theme.icon(sIcon, "configs", 6, 6, 16, P.CobaltSoft, "Icon_saveCard")
-			Theme.label(saveCard, "Title", "Saving & Files", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(saveCard, "Sub", "Settings persist between sessions", 50, 25, 300, 14, 8, P.Muted, false)
+			Ui.panelHead(saveCard, "Saving & Files", "Settings persist between sessions", "configs", {
+				subWidth = 300,
+				iconName = "saveCard",
+			})
 			local saveDot = Theme.frame(saveCard, "SaveDot", 16, 56, 8, 8, P.Green, 4, 0, 3)
 			local saveState = Theme.label(saveCard, "SaveState", "All changes saved", 30, 50, 300, 20, 10, P.Text, true)
 			local lastSaved = Theme.label(saveCard, "LastSaved", "No save yet this session", 30, 69, 420, 15, 8, P.Muted, false)
@@ -12660,11 +12798,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local rIcon = Theme.frame(resetCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(rIcon, P.Line, 0.35, 1)
-			Theme.icon(rIcon, "alert", 6, 6, 16, P.Amber, "Icon_resetZone")
-			Theme.label(resetCard, "Title", "Reset Zone", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(resetCard, "Sub", "Guarded actions: press twice to confirm a reset", 50, 25, 360, 14, 8, P.Muted, false)
+			Ui.panelHead(resetCard, "Reset Zone", "Guarded actions: press twice to confirm a reset", "alert", {
+				subWidth = 360,
+				iconColor = P.Amber,
+				iconName = "resetZone",
+			})
 
 			local function resetRow(name, y, title, desc, buttonText, onClick)
 				local row = Ui.rowShell(resetCard, name, 12, y, 468, 84, { transparency = 0.42, radius = 10 })
@@ -12754,11 +12892,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local bIcon = Theme.frame(buildCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(bIcon, P.Line, 0.35, 1)
-			Theme.icon(bIcon, "ninja", 6, 6, 16, P.CobaltSoft, "Icon_buildCard")
-			Theme.label(buildCard, "Title", "ESP-Only Build", 50, 8, 320, 18, 12, P.Text, true)
-			Theme.label(buildCard, "Sub", "Ninja Civilization ESP  \u{2022}  no server script needed", 50, 25, 360, 14, 8, P.Muted, false)
+			Ui.panelHead(buildCard, "ESP-Only Build", "Ninja Civilization ESP  \u{2022}  no server script needed", "ninja", {
+				titleWidth = 320,
+				subWidth = 360,
+				iconName = "buildCard",
+			})
 			local buildBanner = Theme.frame(buildCard, "BuildBanner", 14, 44, 472, 44, P.Tile, 10, 0.2, 3)
 			Theme.stroke(buildBanner, P.Cobalt, 0.5, 1)
 			Theme.frame(buildBanner, "BuildBar", 0, 8, 3, 28, P.CobaltBright, 1.5, 0, 4)
@@ -12800,11 +12938,11 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local hIcon = Theme.frame(v2Card, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(hIcon, P.Line, 0.35, 1)
-			Theme.icon(hIcon, "history", 6, 6, 16, P.CobaltSoft, "Icon_v2Card")
-			Theme.label(v2Card, "Title", "V2 Backup Files", 50, 8, 300, 18, 12, P.Text, true)
-			Theme.label(v2Card, "Sub", "Old V2 files stay untouched as a backup", 50, 25, 320, 14, 8, P.Muted, false)
+			Ui.panelHead(v2Card, "V2 Backup Files", "Old V2 files stay untouched as a backup", "history", {
+				titleWidth = 300,
+				subWidth = 320,
+				iconName = "v2Card",
+			})
 			local v2Rows = {
 				{ key = "current", label = "V2 current config (XTRAA.cfg)" },
 				{ key = "named", label = "V2 named configs (XTRAA_Configs.cfg)" },
@@ -12966,7 +13104,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 33_page_about.luau (166 lines)
+-- MODULE: 33_page_about.luau (164 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: About XTRAA
@@ -13048,11 +13186,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local uIcon = Theme.frame(useCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(uIcon, P.Line, 0.35, 1)
-			Theme.icon(uIcon, "shield", 6, 6, 16, P.CobaltSoft, "Icon_aboutUse")
-			Theme.label(useCard, "Title", "Use & Access", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(useCard, "Sub", "Ninja Civilization ESP on your own screen", 50, 25, 420, 14, 8, P.Muted, false)
+			Ui.panelHead(useCard, "Use & Access", "Ninja Civilization ESP on your own screen", "shield", {
+				subWidth = 420,
+				iconName = "aboutUse",
+			})
 			local rules = {
 				"The ESP draws ore rocks, players and bosses on your own screen only. It reads game objects and character attributes.",
 				"Player labels show Village. Players from your own village show a FRIENDLY tag and a green box; other villages show Different village.",
@@ -13080,11 +13217,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local mIcon = Theme.frame(mapCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(mIcon, P.Line, 0.35, 1)
-			Theme.icon(mIcon, "overview", 6, 6, 16, P.CobaltSoft, "Icon_aboutMap")
-			Theme.label(mapCard, "Title", "Feature Map", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(mapCard, "Sub", "Eleven pages, one ESP overlay, one profile per game", 50, 25, 360, 14, 8, P.Muted, false)
+			Ui.panelHead(mapCard, "Feature Map", "Eleven pages, one ESP overlay, one profile per game", "overview", {
+				subWidth = 360,
+				iconName = "aboutMap",
+			})
 			local features = {
 				"Overview dashboard", "Games Hub & profiles", "Ninja Civilization ESP", "Ore ESP & iron filter",
 				"Player ESP & village tags", "Boss ESP & spawn alerts", "Keybind Manager", "Configuration Manager",
@@ -13109,10 +13245,10 @@ do
 				bottom = P.PanelBottom,
 				strokeTransparency = 0.4,
 			})
-			local cIcon = Theme.frame(creditCard, "Icon", 14, 11, 28, 28, P.Tile, 8, 0, 3)
-			Theme.stroke(cIcon, P.Line, 0.35, 1)
-			Theme.icon(cIcon, "about", 6, 6, 16, P.CobaltSoft, "Icon_aboutCredits")
-			Theme.label(creditCard, "Title", "Credits & Build", 50, 8, 260, 18, 12, P.Text, true)
+			Ui.panelHead(creditCard, "Credits & Build", nil, "about", {
+				titleWidth = 260,
+				iconName = "aboutCredits",
+			})
 			local credits = {
 				{ "Design & development", "XTRAA Project" },
 				{ "Edition", "Midnight Elite  \u{2022}  v" .. Core.Info.Version },
@@ -13138,7 +13274,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 34_page_sound.luau (134 lines)
+-- MODULE: 34_page_sound.luau (137 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Sound Effects
@@ -13171,8 +13307,9 @@ do
 	end
 
 	local function infoLine(parent, name, y, color, text)
-		Theme.frame(parent, name .. "Dot", 16, y + 4, 5, 5, color, 2.5, 0, 3)
-		local label = Theme.label(parent, name .. "Text", text, 28, y, 304, 22, 8.5, P.Subtext, false)
+		local row = Ui.rowShell(parent, name .. "Row", 12, y, 336, 26, { radius = 7, transparency = 0.55, strokeTransparency = 0.7 })
+		Theme.frame(row, name .. "Dot", 10, 10, 6, 6, color, 3, 0, 3)
+		local label = Theme.label(row, name .. "Text", text, 24, 0, 302, 26, 8.5, P.Subtext, false)
 		label.TextTruncate = Enum.TextTruncate.AtEnd
 		return label
 	end
@@ -13208,13 +13345,12 @@ do
 			icon = "sound",
 			iconColor = P.CobaltSoft,
 			titleSize = 12,
-			badgeSize = 26,
 		})
 		Ui.toggleRow(card, "soundEnabled", 12, 60, 336, "Interface sounds", "Master switch for every sound", { height = 50 })
 		Ui.sliderRow(card, "soundVolume", 12, 116, 336, "Master volume", "Volume for all interface sounds", Ui.pct, { height = 56, controlWidth = 120 })
 		Theme.divider(card, "MasterLine", 14, 182, 332, 0.5)
-		sectionLabel(card, "BossSection", "BOSS SPAWN ALERT", 192)
-		local bossBox = Theme.panel(card, "SoundBossBox", 12, 208, 336, 92, {
+		sectionLabel(card, "BossSection", "BOSS SPAWN ALERT", 190)
+		local bossBox = Theme.panel(card, "SoundBossBox", 12, 206, 336, 92, {
 			radius = 10,
 			top = P.Tile,
 			bottom = P.Tile,
@@ -13224,13 +13360,17 @@ do
 		Theme.frame(bossBox, "BossAccent", 0, 10, 3, 72, P.Amber, 1.5, 0, 3)
 		Theme.label(bossBox, "BossTitle", defTitle("boss"), 14, 10, 308, 16, 10, P.Amber, true)
 		Theme.wrapLabel(bossBox, "BossText", "Boss spawn alerts play their own sound, separate from other notifications. Use the Boss Spawn Alert switch and Test button in Sound Channels.", 14, 30, 308, 52, 8.5, P.Subtext, false, Theme.LEFT)
-		Theme.divider(card, "MapLine", 14, 314, 332, 0.5)
-		sectionLabel(card, "MapSection", "ALERT SOUND MAP", 324)
-		infoLine(card, "MapBoss", 340, P.Amber, "Boss spawn alert  -  " .. defTitle("boss"))
-		infoLine(card, "MapNotify", 368, P.Cobalt, "Other notifications  -  " .. defTitle("notify"))
-		infoLine(card, "MapError", 396, P.Red, "Error alerts  -  " .. defTitle("error"))
-		infoLine(card, "MapSaved", 424, P.Green, "Saved alerts  -  " .. defTitle("save"))
-		Theme.wrapLabel(card, "MasterNote", "Every sound has its own switch in Sound Channels. Master volume scales all sounds together. These settings save to XTRAA_V3.cfg and apply to every game.", 14, 486, 332, 70, 8, P.Faint, false, Theme.LEFT)
+		Theme.divider(card, "MapLine", 14, 308, 332, 0.5)
+		sectionLabel(card, "MapSection", "ALERT SOUND MAP", 316)
+		infoLine(card, "MapBoss", 334, P.Amber, "Boss spawn alert  -  " .. defTitle("boss"))
+		infoLine(card, "MapNotify", 363, P.Cobalt, "Other notifications  -  " .. defTitle("notify"))
+		infoLine(card, "MapError", 392, P.Red, "Error alerts  -  " .. defTitle("error"))
+		infoLine(card, "MapSaved", 421, P.Green, "Saved alerts  -  " .. defTitle("save"))
+		Theme.divider(card, "NoteLine", 14, 462, 332, 0.5)
+		Theme.wrapLabel(card, "MasterNote", "Every sound has its own switch in Sound Channels. Master volume scales all sounds together. Changes apply right away.", 14, 472, 332, 56, 8, P.Faint, false, Theme.LEFT)
+		local saveRow = Ui.rowShell(card, "SoundSaveRow", 12, 548, 336, 34, { radius = 9, transparency = 0.55, strokeTransparency = 0.7 })
+		Theme.icon(saveRow, "shield", 10, 10, 14, P.CobaltSoft, "Icon_soundSave")
+		Theme.label(saveRow, "Text", "Saved in XTRAA_V3.cfg  \u{2022}  Global setting", 32, 0, 294, 34, 8, P.CobaltSoft, true)
 		return card
 	end
 
@@ -13243,7 +13383,6 @@ do
 			icon = "sound",
 			iconColor = P.CobaltSoft,
 			titleSize = 12,
-			badgeSize = 24,
 		})
 		local scroll = Ui.scroll(card, "SoundScroll", 12, 58, 608, 536)
 		local count = 0
@@ -13278,7 +13417,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (369 lines)
+-- MODULE: 35_page_ninja.luau (372 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization ESP
@@ -13308,7 +13447,6 @@ do
 			icon = iconKind or "dot",
 			iconColor = P.CobaltSoft,
 			titleSize = 12,
-			badgeSize = 24,
 		})
 	end
 
@@ -13437,7 +13575,7 @@ do
 		Ui.compactToggle(espGroup, "ncPlayerEsp", 310, 10, 136, 38, "Player ESP", { textSize = 9, tooltip = "Shows players with Village, Age, Clan and Eyes" })
 		Ui.compactToggle(espGroup, "ncBossEsp", 452, 10, 136, 38, "Boss ESP", { textSize = 9, tooltip = "Shows Madara, Kisame, Zabuza and One-Tail with health" })
 		Ui.compactToggle(espGroup, "ncBossAlert", 594, 10, 144, 38, "Boss alerts", { textSize = 9, tooltip = "Tells you when a boss spawns, with its name and distance. Its own sound is in Sound Effects." })
-		local rangeRow = Ui.sliderRow(espGroup, "ncEspRange", 744, 8, 234, "ESP range", nil, nil, { height = 42, controlWidth = 110 })
+		local rangeRow = Ui.sliderRow(espGroup, "ncEspRange", 744, 8, 234, "ESP range", nil, function(value) return tostring(value) .. " st" end, { height = 42, controlWidth = 110 })
 		Theme.attachTooltip(rangeRow.Row, "How far to show ores and players", false)
 		local status = Theme.label(espGroup, "EspStatus", "ESP: off", 14, 54, W - 48, 14, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
@@ -13505,20 +13643,24 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range with Village, Age, Clan and Eyes. Village names come from Workspace.SHC_World.Villages." },
+			{ "Players", "Player ESP draws players up to the ESP range with Village, Age, Clan and Eyes. Village names come from Workspace.SHC_World.Villages. Roblox streaming can hide far characters." },
 			{ "Bosses", "Boss ESP shows Madara, Kisame, Zabuza and One-Tail with health and distance. An out-of-view boss gets an edge tag. Spawn alerts give the name, distance and their own sound." },
 			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up to clear another, then shows one compact line or hides." },
 			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script." },
 		}
+		-- The line estimate stays low so every note body has room for its text and
+		-- the footer never overlaps the last note.
 		local y = 46
 		for _, note in ipairs(notes) do
 			Theme.frame(c, "NoteDot_" .. note[1], 14, y + 4, 5, 5, P.CobaltBright, 2.5, 0, 3)
 			Theme.label(c, "NoteTitle_" .. note[1], note[1], 26, y, 280, 14, 9, P.Text, true)
-			local lines = math.ceil(#note[2] / 46)
-			Theme.wrapLabel(c, "NoteBody_" .. note[1], note[2], 26, y + 16, 290, lines * 12 + 4, 8, P.Subtext, false, Theme.LEFT)
-			y += 16 + lines * 12 + 8
+			local lines = math.max(1, math.ceil(#note[2] / 52))
+			Theme.wrapLabel(c, "NoteBody_" .. note[1], note[2], 26, y + 14, 290, lines * 11 + 2, 8, P.Subtext, false, Theme.LEFT)
+			y += 14 + lines * 11 + 7
 		end
-		Theme.wrapLabel(c, "NotesFoot", "Lag tip: turn off the ESP you do not need (for example Ore ESP) to cut its work to zero.", 14, math.min(y + 2, 356), 302, 26, 8, P.Faint, false, Theme.LEFT)
+		local footerY = math.max(y + 6, 340)
+		Theme.divider(c, "NotesLine", 14, footerY, 302, 0.5)
+		Theme.wrapLabel(c, "NotesFoot", "Lag tip: turn off the ESP you do not need (for example Ore ESP) to cut its work to zero.", 14, footerY + 8, 302, 28, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
 
