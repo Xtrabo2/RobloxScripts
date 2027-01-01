@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1152 lines)
+-- MODULE: 00_core.luau (1193 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,11 +90,11 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.3",
+		Version = "3.13.6",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
-		BuildDate = "2026-12-31",
+		BuildDate = "2027-01-01",
 		ConfigFile = "XTRAA_V3.cfg",
 		GamesFile = "XTRAA_V3_Games.cfg",
 		ConfigsFile = "XTRAA_V3_Configs.cfg",
@@ -626,6 +626,7 @@ V3.Core = (function()
 		sound_tab = true,
 		sound_toggle = true,
 		sound_notify = true,
+		sound_boss = true,
 		sound_startup = true,
 		sound_complete = true,
 		sound_error = true,
@@ -638,11 +639,13 @@ V3.Core = (function()
 
 	-- ESP preferences (saved separately for every game profile) ------------------
 	-- Ninja Civilization is the only game with cheats in this build: an ESP for
-	-- ore rocks and players. No other cheat keys exist.
+	-- ore rocks, players and bosses. No other cheat keys exist.
 	Core.GAME_DEFAULTS = {
 		ncOreEsp = true,
 		ncOreIronOnly = true,
 		ncPlayerEsp = true,
+		ncBossEsp = true,
+		ncBossAlert = true,
 		ncEspRange = 1400,
 	}
 
@@ -759,6 +762,44 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.13.6",
+			date = "2027-01-01",
+			name = "Boss Alert Sound Update",
+			summary = "Boss spawn alerts now play their own sound, separate from other notifications. The new Sound Effects page holds the master switch, master volume and one switch for every sound, with a Test button for each.",
+			features = {
+				"Boss spawn alert sound: a distinct sword-draw tone for Boss spawn toasts, so you can tell it apart from other notifications.",
+				"New Sound Effects page in the sidebar: master sound switch, master volume and one switch for every sound channel, each with a Test button.",
+				"Boss Spawn Alert has its own sound channel and switch, separate from the Notifications sound. The Boss spawn toast still shows when the sound is off.",
+			},
+			fixes = {},
+		},
+		{
+			version = "3.13.5",
+			date = "2027-01-01",
+			name = "Boss Spawn Alert Update",
+			summary = "New Boss alerts tell you when Madara or another boss spawns, with the boss name and distance from you. XTRAA shows a toast card and plays a sound when a boss appears.",
+			features = {
+				"Boss spawn alert: when Madara, Kisame, Zabuza, One-Tail or another boss appears, XTRAA shows a Boss spawn toast with the boss name and distance from you.",
+				"New Boss alerts switch next to Boss ESP on the Ninja Civilization page (on by default). Alerts work with Boss ESP on or off.",
+				"Bosses already in the world at load say \"is up\"; a boss model seen later says \"spawned\". Each boss model alerts once, so a model that streams out and back in does not repeat the alert. A dead boss does not alert.",
+				"Live Readout, Games Hub snapshot, Settings build card, Configs, Recent Activity and Update History now include Boss alerts.",
+			},
+			fixes = {},
+		},
+		{
+			version = "3.13.4",
+			date = "2026-12-31",
+			name = "Boss ESP Update",
+			summary = "New Boss ESP shows Madara, Kisame, Zabuza and One-Tail anywhere in the world, with health, distance and a screen-edge tag when a boss is out of view.",
+			features = {
+				"Boss ESP switch on the Ninja Civilization page (on by default). Madara and the other bosses get a red box with name, health and distance.",
+				"Boss ESP finds Madara, Kisame, Zabuza and One-Tail by model name, and any humanoid model with Boss in its name or a Boss attribute.",
+				"A boss that is out of view gets a tag at the screen edge with its name and distance, so you know which way to turn.",
+				"Boss ESP shows every boss in the world and does not use the ESP range slider; the slider still sets the ore and player range.",
+			},
+			fixes = {},
+		},
 		{
 			version = "3.13.3",
 			date = "2026-12-31",
@@ -2872,12 +2913,13 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 02_sound.luau (129 lines)
+-- MODULE: 02_sound.luau (133 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Sound Effects
 -- Optional premium interface sounds built from Roblox sound files.
--- Master switch, master volume and one switch per channel.
+-- Master switch, master volume and one switch per channel. Boss spawn alerts
+-- play their own channel ("boss") so they sound different from other toasts.
 V3.Sound = (function()
 	local Core = V3.Core
 	local Sound = {}
@@ -2887,6 +2929,9 @@ V3.Sound = (function()
 		{ key = "tab", title = "Tab Transitions", desc = "Sidebar pages and studio tabs", stateKey = "sound_tab", id = "rbxasset://sounds/clickfast.wav", speed = 1.14, volume = 0.34 },
 		{ key = "toggle", title = "Toggles", desc = "Switches turning on and off", stateKey = "sound_toggle", id = "rbxasset://sounds/switch.wav", speed = 1.18, volume = 0.42 },
 		{ key = "notify", title = "Notifications", desc = "Toast cards and alerts", stateKey = "sound_notify", id = "rbxasset://sounds/electronicpingshort.wav", speed = 1.06, volume = 0.38 },
+		-- Boss Spawn Alert: a slow, loud sword-draw tone for Boss spawn toasts. A
+		-- burst of alerts inside the 0.055 s cue gap plays one tone, not a stack.
+		{ key = "boss", title = "Boss Spawn Alert", desc = "A boss spawns, with its name and distance", stateKey = "sound_boss", id = "rbxasset://sounds/unsheath.wav", speed = 0.78, volume = 0.56 },
 		{ key = "startup", title = "Startup Sound", desc = "Plays once as the loading sequence starts", stateKey = "sound_startup", id = "rbxasset://sounds/electronicpingshort.wav", speed = 0.82, volume = 0.36 },
 		{ key = "complete", title = "Completion Sound", desc = "Plays when loading reaches 100 percent", stateKey = "sound_complete", id = "rbxasset://sounds/electronicpingshort.wav", speed = 1.28, volume = 0.34 },
 		{ key = "error", title = "Error Tone", desc = "Refused actions and error alerts", stateKey = "sound_error", id = "rbxasset://sounds/hit.wav", speed = 0.82, volume = 0.36 },
@@ -3171,7 +3216,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 04_notifications.luau (354 lines)
+-- MODULE: 04_notifications.luau (357 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Notification Center
@@ -3351,6 +3396,9 @@ V3.Notifications = (function()
 		while #holders > MAX_VISIBLE do
 			local oldest = holders[#holders]
 			holders[#holders] = nil
+			-- Stop the delayed dismiss of a toast that leaves the stack early.
+			oldest.Token += 1
+			oldest.Leaving = true
 			if oldest.Card and oldest.Card.Parent ~= nil then
 				oldest.Card:Destroy()
 			end
@@ -3531,7 +3579,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 05_settings.luau (812 lines)
+-- MODULE: 05_settings.luau (823 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Settings and Game Profiles
@@ -4295,8 +4343,19 @@ V3.Settings = (function()
 	local globalText = Core.readFile(Core.Info.ConfigFile)
 	local savedVersion = type(globalText) == "string" and string.match(globalText, "xtraa_v3=([%w%.]+)") or nil
 	-- 3.13.3: the ESP range rose by 1000 studs. Add the same amount once to
-	-- range values saved by an older version, so the extra reach applies now.
-	local rangeBoost = savedVersion ~= nil and savedVersion ~= Core.Info.Version
+	-- range values saved by a version older than 3.13.3, so the extra reach
+	-- applies now. Later versions keep the saved range unchanged.
+	local function versionOlder(a, b)
+		local left, right = {}, {}
+		for part in string.gmatch(a, "%d+") do left[#left + 1] = tonumber(part) end
+		for part in string.gmatch(b, "%d+") do right[#right + 1] = tonumber(part) end
+		for i = 1, math.max(#left, #right) do
+			local x, y = left[i] or 0, right[i] or 0
+			if x ~= y then return x < y end
+		end
+		return false
+	end
+	local rangeBoost = savedVersion ~= nil and versionOlder(savedVersion, "3.13.3")
 	local loadedLibrary, headerCurrent = parseGames(Core.readFile(Core.Info.GamesFile), rangeBoost)
 	if not loadedLibrary then
 		seedLibrary()
@@ -5307,7 +5366,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 10_navigation.luau (587 lines)
+-- MODULE: 10_navigation.luau (590 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Navigation and Page Router
@@ -5360,6 +5419,9 @@ V3.Nav = (function()
 		},
 		{
 			id = "interface", label = "Interface", icon = "interface", group = "other",
+		},
+		{
+			id = "sound", label = "Sound Effects", icon = "sound", group = "other",
 		},
 		{
 			id = "settings", label = "Settings", icon = "settings", group = "other",
@@ -7697,17 +7759,27 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1242 lines)
+-- MODULE: 16_ninja_esp.luau (1699 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
--- The only cheat in this build: draws ore rocks and players on screen while
--- Ore ESP or Player ESP is on. It needs no Enable cheats switch and no server
--- script.
+-- The only cheat in this build: draws ore rocks, players and bosses on screen
+-- while Ore ESP, Player ESP or Boss ESP is on, and announces boss spawns while
+-- Boss alerts is on. It needs no Enable cheats switch and no server script.
 -- Game facts from public Ninja Civilization dumps (2026-12-22, 2026-12-26) and
 -- NinjaCivSpy captures:
 --   * Ore rocks are Models under Workspace.SHC_World.Resources with the
 --     attribute Ore (for example "IronOre"); their child parts carry no name.
+--   * Bosses: Madara, Kisame and Zabuza (roaming bosses) and the One-Tail
+--     (world boss) are Models with a Humanoid in Workspace. Boss ESP finds
+--     them by model name or a Boss attribute, shows health and distance, and
+--     puts a tag on the screen edge when a boss is out of view.
+--   * Boss alerts: when a boss is seen alive, a "Boss spawn" toast shows its
+--     name and distance from you. Bosses found in the first scan say "is up";
+--     a boss model seen later says "spawned". Alerts work with Boss ESP off.
+--     Each boss model alerts once, so a model that streams out and back in
+--     does not repeat the alert. The alert plays the Boss Spawn Alert sound
+--     from Sound Effects, separate from other notifications.
 --   * Character attributes: Age, Surname, Clan, Village, Eye ("None" when
 --     none), EyesOwned (comma list) and DisplayName.
 --   * Village is a village id number. Workspace.SHC_World.Villages holds one
@@ -7722,6 +7794,8 @@ do
 -- distance and village tag) with a smaller row height, and hides if that has no
 -- room either, so stats stay near the player's head and never cover another
 -- label. Ore labels are one line high and may move up to ORE_STACK_ROWS rows.
+-- Boss labels are one line high and may move up to BOSS_STACK_ROWS rows, so a
+-- boss label stays visible when the screen is crowded.
 -- The box top uses the character's Head part top when it exists, so the box and
 -- the label sit right above the head.
 -- Boxes stay clear of each other too: a box that overlaps a nearer box fades,
@@ -7752,6 +7826,7 @@ V3.NinjaEsp = (function()
 
 	local PLAYER_POOL = 24
 	local ORE_POOL = 40
+	local BOSS_POOL = 8
 	local INFO_REFRESH = 1.5
 	local VILLAGE_REFRESH = 5
 	local VILLAGE_RETRY = 1
@@ -7760,6 +7835,13 @@ V3.NinjaEsp = (function()
 	local ORE_SCAN_STEP = 0.1
 	local RES_LOOKUP = 0.5
 	local ROCK_HALF = 3.5
+	local BOSS_RESCAN = 3.0
+	local BOSS_SCAN_BATCH = 80
+	local BOSS_LABEL_W, BOSS_LABEL_H = 320, 16
+	local BOSS_STACK_ROWS = 8
+	local EDGE_LABEL_W, EDGE_LABEL_H = 260, 16
+	local EDGE_MARGIN = 26
+	local BOSS_COLOR = Color3.fromRGB(255, 86, 86)
 	local PLAYER_COLOR = Color3.fromRGB(255, 120, 160)
 	local FRIENDLY_COLOR = P.Green
 	local IRON_COLOR = Color3.fromRGB(225, 238, 255)
@@ -7778,18 +7860,21 @@ V3.NinjaEsp = (function()
 	local BOX_FADE_MAX = 0.9
 	local BOX_STROKE_BASE = 0.1
 	local BOX_Z_BASE = 2
-	local BOX_Z_SLOTS = ORE_POOL + PLAYER_POOL
+	local BOX_Z_SLOTS = ORE_POOL + PLAYER_POOL + BOSS_POOL
 	local LABEL_ZINDEX = BOX_Z_BASE + BOX_Z_SLOTS
 
 	local state = {
 		time = 0, gui = nil, layer = nil, layerShown = false,
-		orePool = {}, playerPool = {}, oreCand = {}, labelCand = {}, labelCount = 0,
+		orePool = {}, playerPool = {}, bossPool = {}, edgePool = {}, edgeRects = {}, edgeCount = 0,
+		oreCand = {}, labelCand = {}, labelCount = 0,
 		boxCand = {}, boxCount = 0,
 		rocks = {}, rockSet = {}, rockAt = -100, rockEventsOk = nil, connAdded = nil, rockRes = nil, resAt = -100,
 		oreCandCount = 0, oreCandAt = -100, oreCandIron = nil,
+		bosses = {}, bossSet = {}, bossQueue = {}, bossHead = 1, bossCycleAt = -100,
+		bossSeen = setmetatable({}, { __mode = "k" }), bossBaseline = false, bossCycleFound = false,
 		info = {}, pruneAt = 0, localVillage = nil, localVillageKey = nil, localVillageNamed = false, localVillageAt = -100,
 		villageNames = {}, villageColors = {}, villageAt = -100, teamsOn = false, localTeam = nil,
-		shownOres = 0, shownPlayers = 0,
+		shownOres = 0, shownPlayers = 0, shownBosses = 0, shownPointers = 0, localChar = nil,
 	}
 
 	-- Plain accessors keep pcall calls free of closures.
@@ -7804,11 +7889,16 @@ V3.NinjaEsp = (function()
 	local function readPos(part) return part.Position end
 	local function readSize(part) return part.Size end
 	local function readParent(inst) return inst.Parent end
+	local function readName(inst) return inst.Name end
 	local function readEnabled(inst) return inst.Enabled end
 	local function findRoot(char) return char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart end
 	local function findHead(char) return char:FindFirstChild("Head") end
 	local function findHumanoid(char) return char:FindFirstChildOfClass("Humanoid") end
 	local function readHealth(hum) return hum.Health end
+	local function readMaxHealth(hum) return hum.MaxHealth end
+	local function getAttrs(inst) return inst:GetAttributes() end
+	local function readBBox(model) return model:GetBoundingBox() end
+	local function playerFromChar(model) return Players:GetPlayerFromCharacter(model) end
 	local function playerChar(plr) return plr.Character end
 	local function playersNow() return Players:GetPlayers() end
 	local function readCamera() return Workspace.CurrentCamera end
@@ -8086,9 +8176,10 @@ V3.NinjaEsp = (function()
 	end
 
 	local function dropLayer()
-		state.orePool, state.playerPool, state.labelCand, state.boxCand = {}, {}, {}, {}
-		state.labelCount, state.boxCount = 0, 0
-		state.shownOres, state.shownPlayers = 0, 0
+		state.orePool, state.playerPool, state.bossPool, state.edgePool = {}, {}, {}, {}
+		state.labelCand, state.boxCand, state.edgeRects = {}, {}, {}
+		state.labelCount, state.boxCount, state.edgeCount = 0, 0, 0
+		state.shownOres, state.shownPlayers, state.shownBosses, state.shownPointers = 0, 0, 0, 0
 		state.layerShown = false
 		local layer = state.layer
 		state.layer = nil
@@ -8359,11 +8450,22 @@ V3.NinjaEsp = (function()
 		end
 	end
 
+	local function hideEdgeEntries(pool, from)
+		for index = from, #pool do
+			local entry = pool[index]
+			if entry.label.Visible then entry.label.Visible = false end
+		end
+	end
+
 	local function hideLayer()
 		hideEntries(state.orePool, 1)
 		hideEntries(state.playerPool, 1)
+		hideEntries(state.bossPool, 1)
+		hideEdgeEntries(state.edgePool, 1)
 		state.shownOres = 0
 		state.shownPlayers = 0
+		state.shownBosses = 0
+		state.shownPointers = 0
 		local layer = state.layer
 		if state.layerShown and layer ~= nil then
 			state.layerShown = false
@@ -8454,6 +8556,384 @@ V3.NinjaEsp = (function()
 		end
 		hideEntries(state.orePool, shown + 1)
 		state.shownOres = shown
+	end
+
+	-- Bosses --------------------------------------------------------------------------
+	-- Madara, Kisame and Zabuza (roaming bosses) and the One-Tail (world boss) are
+	-- Models with a Humanoid in Workspace. Boss ESP walks the Model and Folder
+	-- tree of Workspace in small batches through one repeated scan cycle, and
+	-- keeps each match by model name or a Boss attribute. A tracked boss reads
+	-- its position from its root part every frame, so its box follows it between
+	-- scans. Boss ESP shows every boss in the world, not only those inside the
+	-- ESP range, and adds a tag at the screen edge with the name and distance
+	-- when the boss is out of view.
+	local BOSS_WORDS = { "madara", "kisame", "zabuza", "onetai", "shukaku", "tailedbeast", "boss" }
+
+	local function normText(text)
+		return (string.gsub(string.lower(tostring(text or "")), "[^%w]", ""))
+	end
+
+	local function bossWord(norm)
+		for _, word in ipairs(BOSS_WORDS) do
+			if string.find(norm, word, 1, true) ~= nil then return word end
+		end
+		return nil
+	end
+
+	local function bossTitle(text)
+		local word = bossWord(normText(text))
+		if word == "madara" then return "Madara" end
+		if word == "kisame" then return "Kisame" end
+		if word == "zabuza" then return "Zabuza" end
+		if word == "onetai" or word == "shukaku" or word == "tailedbeast" then return "One-Tail" end
+		local name = string.gsub(tostring(text or ""), "^%s*(.-)%s*$", "%1")
+		if name == "" then return "Boss" end
+		if #name > 24 then name = string.sub(name, 1, 24) end
+		return name
+	end
+
+	-- A Boss attribute: true, or a string that names a boss. Returns "" for a
+	-- true flag, the string for a named boss, or nil when no attribute says boss.
+	local function bossAttr(model)
+		local ok, attrs = pcall(getAttrs, model)
+		if not ok or type(attrs) ~= "table" then return nil end
+		for key, value in pairs(attrs) do
+			local lowerKey = string.lower(tostring(key))
+			if type(value) == "boolean" then
+				if value == true and string.find(lowerKey, "boss", 1, true) ~= nil then return "" end
+			elseif type(value) == "string" then
+				local word = bossWord(normText(value))
+				if word ~= nil and word ~= "boss" then return value end
+				if string.find(lowerKey, "boss", 1, true) ~= nil and string.find(value, "%S") ~= nil then return value end
+			end
+		end
+		return nil
+	end
+
+	local function bossHumanoid(model)
+		local ok, hum = pcall(findHumanoid, model)
+		if ok and hum ~= nil then return hum end
+		local okList, list = pcall(getDesc, model)
+		if okList and type(list) == "table" then
+			for _, item in ipairs(list) do
+				if item.ClassName == "Humanoid" then return item end
+			end
+		end
+		return nil
+	end
+
+	local function hasParts(model)
+		local ok, list = pcall(getChildren, model)
+		if ok and type(list) == "table" then
+			for _, child in ipairs(list) do
+				local okP, part = pcall(isPart, child)
+				if okP and part == true then return true end
+			end
+		end
+		return false
+	end
+
+	local function addBoss(model, display, hum)
+		if state.bossSet[model] ~= nil then return end
+		local pos = objectPosition(model)
+		if pos == nil then return end
+		local half = 3.5
+		local okBox, _, boxSize = pcall(readBBox, model)
+		if okBox and typeof(boxSize) == "Vector3" and boxSize.Y > 1 then
+			half = math.clamp(boxSize.Y * 0.5, 2, 80)
+		end
+		local boss = {
+			model = model, name = display, hum = hum, half = half,
+			hp = nil, maxHp = nil, hpAt = -100, hpShown = nil, maxShown = nil,
+			dist = nil, labelText = nil, dead = false, first = state.bossBaseline ~= true,
+			alerted = state.bossSeen[model] == true, hadHum = hum ~= nil,
+		}
+		state.bossSet[model] = boss
+		state.bossCycleFound = true
+		state.bosses[#state.bosses + 1] = boss
+	end
+
+	local function parentIsBoss(model)
+		local ok, parent = pcall(readParent, model)
+		if not ok or parent == nil or parent == Workspace then return false end
+		local okName, name = pcall(readName, parent)
+		if not okName then return false end
+		return string.find(normText(name), "boss", 1, true) ~= nil
+	end
+
+	local function checkBossModel(model)
+		if state.bossSet[model] ~= nil then return end
+		if state.localChar ~= nil and model == state.localChar then return end
+		local okPlr, plr = pcall(playerFromChar, model)
+		if okPlr and plr ~= nil then return end
+		local word = bossWord(normText(model.Name))
+		if word == nil then
+			-- A Boss attribute or a parent folder named like Bosses is used only
+			-- for Models with a Humanoid, so rocks and props never read attributes.
+			local okHum, hum = pcall(findHumanoid, model)
+			if not okHum or hum == nil then return end
+			local attr = bossAttr(model)
+			if attr == nil and not parentIsBoss(model) then return end
+			local source = model.Name
+			if type(attr) == "string" and attr ~= "" then
+				source = attr
+			else
+				source = attrText(model, "BossName") or attrText(model, "DisplayName") or model.Name
+			end
+			addBoss(model, bossTitle(source), hum)
+			return
+		end
+		local hum = bossHumanoid(model)
+		local specific = word ~= "boss"
+		-- A generic "Boss" name is used only with a Humanoid. A named boss also
+		-- passes with parts but no Humanoid.
+		if hum == nil then
+			if not specific or not hasParts(model) then return end
+		end
+		local source = attrText(model, "BossName") or attrText(model, "DisplayName") or model.Name
+		addBoss(model, bossTitle(source), hum)
+	end
+
+	local function enqueueBossChildren(inst)
+		local ok, list = pcall(getChildren, inst)
+		if not ok or type(list) ~= "table" then return end
+		local queue = state.bossQueue
+		for _, child in ipairs(list) do
+			local cls = child.ClassName
+			if cls == "Model" or cls == "Folder" then
+				queue[#queue + 1] = child
+			end
+		end
+	end
+
+	local function startBossCycle()
+		state.bossQueue = {}
+		state.bossHead = 1
+		state.bossCycleAt = state.time
+		state.bossCycleFound = false
+		enqueueBossChildren(Workspace)
+	end
+
+	-- One scan cycle walks every Model and Folder under Workspace in batches of
+	-- BOSS_SCAN_BATCH items per frame, then waits BOSS_RESCAN seconds before the
+	-- next cycle. This keeps the work per frame small in a large world.
+	local function scanBosses(now)
+		local queue = state.bossQueue
+		local head = state.bossHead
+		if head > #queue then
+			if now - state.bossCycleAt < BOSS_RESCAN then return end
+			startBossCycle()
+			queue = state.bossQueue
+			head = state.bossHead
+		end
+		local stop = head + BOSS_SCAN_BATCH - 1
+		if stop > #queue then stop = #queue end
+		for index = head, stop do
+			local inst = queue[index]
+			if inst.Parent ~= nil then
+				if inst.ClassName == "Model" then checkBossModel(inst) end
+				if state.bossSet[inst] == nil then enqueueBossChildren(inst) end
+			end
+		end
+		state.bossHead = stop + 1
+		if state.bossHead > #queue then
+			-- Drop the queue between cycles so it holds no removed instances.
+			-- The first cycle that finds a boss is the baseline: those bosses say "is up".
+			if state.bossCycleFound then state.bossBaseline = true end
+			state.bossCycleAt = now
+			state.bossQueue = {}
+			state.bossHead = 1
+		end
+	end
+
+	local function rawProject(cam, pos)
+		local ok, screen = pcall(viewportPoint, cam, pos)
+		if ok and typeof(screen) == "Vector3" then return screen end
+		return nil
+	end
+
+	local function bossLabel(boss, dist)
+		local hp, maxHp = boss.hp, boss.maxHp
+		if boss.dist == dist and boss.hpShown == hp and boss.maxShown == maxHp and boss.labelText ~= nil then
+			return boss.labelText
+		end
+		boss.dist, boss.hpShown, boss.maxShown = dist, hp, maxHp
+		local text = boss.name .. "  |  " .. tostring(dist) .. " st"
+		if hp ~= nil then
+			text ..= "  |  " .. tostring(hp) .. (maxHp ~= nil and (" / " .. tostring(maxHp)) or "") .. " HP"
+		end
+		boss.labelText = text
+		return text
+	end
+
+	local function ensureEdge(pool, index)
+		local entry = pool[index]
+		if entry ~= nil then return entry end
+		local label = makeLabel(state.layer, "BossEdge" .. index, EDGE_LABEL_W, EDGE_LABEL_H, BOSS_COLOR, LABEL_ZINDEX)
+		entry = { label = label, lx = -1, ly = -1, lw = -1, lh = -1, text = "", labelColor = nil }
+		pool[index] = entry
+		return entry
+	end
+
+	-- Puts a boss tag on the screen edge in the boss direction. A tag that would
+	-- cover an edge tag placed earlier in the frame moves down until it is clear.
+	local function placeEdge(entry, px, py, text, vp)
+		local width, height = EDGE_LABEL_W, EDGE_LABEL_H
+		local maxLeft = math.max(4, vp.X - width - 4)
+		local maxTop = math.max(4, vp.Y - height - 4)
+		local left = math.clamp(math.floor(px - width * 0.5), 4, maxLeft)
+		local top = math.clamp(math.floor(py - height * 0.5), 4, maxTop)
+		local rects, count = state.edgeRects, state.edgeCount
+		for _ = 1, 4 do
+			local hit = nil
+			for j = 1, count do
+				local r = rects[j]
+				if left < r.l + r.w + 2 and r.l < left + width + 2 and top < r.t + r.h + 2 and r.t < top + height + 2 then
+					hit = r
+					break
+				end
+			end
+			if hit == nil then break end
+			local nextTop = hit.t + hit.h + 3
+			if nextTop == top or nextTop > maxTop then break end
+			top = nextTop
+		end
+		count += 1
+		local rect = rects[count]
+		if rect == nil then
+			rect = {}
+			rects[count] = rect
+		end
+		rect.l, rect.t, rect.w, rect.h = left, top, width, height
+		state.edgeCount = count
+		placeLabel(entry, left, top, width, height, text, BOSS_COLOR)
+	end
+
+	-- Screen point on the screen edge in the direction of a world position. A
+	-- point behind the camera uses the mirrored projection, so its tag sits on
+	-- the edge the player should turn toward.
+	local function edgePoint(cam, vp, pos)
+		local screen = rawProject(cam, pos)
+		if screen == nil then return nil end
+		local dx, dy = screen.X - vp.X * 0.5, screen.Y - vp.Y * 0.5
+		local behind = (screen.Z or 0) <= 0.001
+		if behind then dx, dy = -dx, -dy end
+		if math.abs(dx) < 0.001 and math.abs(dy) < 0.001 then
+			dx, dy = 0, behind and -1 or 1
+		end
+		local halfW = math.max(vp.X * 0.5 - EDGE_MARGIN, 1)
+		local halfH = math.max(vp.Y * 0.5 - EDGE_MARGIN, 1)
+		local ax, ay = math.abs(dx), math.abs(dy)
+		local t = math.min(ax > 0 and halfW / ax or math.huge, ay > 0 and halfH / ay or math.huge)
+		return vp.X * 0.5 + dx * t, vp.Y * 0.5 + dy * t
+	end
+
+	-- Boss spawn alert: one toast with the boss name and distance. Bosses found
+	-- in the first scan say "is up"; a model that appears later says "spawned".
+	local function announceBoss(boss, dist)
+		local text = boss.name .. (boss.first and " is up, " or " spawned, ") .. tostring(dist) .. " studs away."
+		local notifications = V3.Notifications
+		if notifications ~= nil and type(notifications.push) == "function" then
+			pcall(notifications.push, "warning", "Boss spawn", text, { sound = "boss", hold = 5 })
+		end
+		if type(Core.logActivity) == "function" then
+			pcall(Core.logActivity, "Boss spawn: " .. boss.name .. ", " .. tostring(dist) .. " studs away", "boss")
+		end
+	end
+
+	-- draw = false only tracks bosses and sends spawn alerts (Boss ESP off,
+	-- Boss alerts on). alertOn = false still marks new boss models as seen, so a
+	-- boss that is already in the world does not alert when the switch turns on.
+	-- bossSeen keeps every announced model, so the same model does not alert
+	-- twice when it leaves the world and comes back.
+	local function updateBosses(ctx, draw, alertOn)
+		local cam, vp, focus = ctx.cam, ctx.vp, ctx.focus
+		local bosses = state.bosses
+		local shown, pointers = 0, 0
+		state.edgeCount = 0
+		local index = #bosses
+		while index >= 1 do
+			local boss = bosses[index]
+			local model = boss.model
+			if model.Parent == nil then
+				state.bossSet[model] = nil
+				table.remove(bosses, index)
+			else
+				local root = findRoot(model)
+				local pos = root ~= nil and objectPosition(root) or objectPosition(model)
+				if pos ~= nil and focus ~= nil then
+					if state.time - boss.hpAt >= INFO_REFRESH then
+						boss.hpAt = state.time
+						local hum = boss.hum
+						if hum == nil or hum.Parent == nil then
+							hum = findHumanoid(model)
+							boss.hum = hum
+						end
+						if hum ~= nil then
+							boss.hadHum = true
+							local okH, hp = pcall(readHealth, hum)
+							local okM, maxHp = pcall(readMaxHealth, hum)
+							boss.hp = (okH and type(hp) == "number" and hp == hp) and math.max(0, math.floor(hp + 0.5)) or nil
+							boss.maxHp = (okM and type(maxHp) == "number" and maxHp == maxHp and maxHp > 0) and math.floor(maxHp + 0.5) or nil
+							boss.dead = boss.hp ~= nil and boss.hp <= 0
+						elseif boss.hadHum then
+							-- The Humanoid is gone after a kill: hide the corpse until the model leaves.
+							boss.dead = true
+						else
+							boss.hp, boss.maxHp = nil, nil
+						end
+					end
+					if boss.dead ~= true then
+						local dx, dy, dz = pos.X - focus.X, pos.Y - focus.Y, pos.Z - focus.Z
+						local distSq = dx * dx + dy * dy + dz * dz
+						local dist = math.floor(math.sqrt(distSq) + 0.5)
+						if boss.alerted ~= true then
+							boss.alerted = true
+							state.bossSeen[model] = true
+							if alertOn then announceBoss(boss, dist) end
+						end
+						if draw then
+							local text = bossLabel(boss, dist)
+							local hx, hy = project(cam, offsetPos(pos, boss.half))
+							local fx, fy = nil, nil
+							if hx ~= nil then fx, fy = project(cam, offsetPos(pos, -boss.half)) end
+							local cx, onScreen = nil, false
+							if hx ~= nil and fx ~= nil then
+								cx = (hx + fx) * 0.5
+								onScreen = cx > -80 and cx < vp.X + 80 and hy > -120 and hy < vp.Y + 140
+							end
+							if onScreen and shown < BOSS_POOL then
+								local y1, y2 = math.min(hy, fy), math.max(hy, fy)
+								local boxH = math.clamp(y2 - y1, 24, 560)
+								local boxW = math.clamp(boxH * 0.5, 18, 360)
+								local left = math.floor(cx - boxW * 0.5)
+								local top = math.floor(y1)
+								shown += 1
+								local entry = ensureEntry(state.bossPool, shown, "Boss", BOSS_LABEL_W, BOSS_LABEL_H)
+								local bw, bh = math.floor(boxW), math.floor(boxH)
+								placeBox(entry, left, top, bw, bh, BOSS_COLOR)
+								queueBox(entry, left, top, bw, bh, distSq)
+								queueLabel(entry, math.floor(cx - BOSS_LABEL_W * 0.5), top - BOSS_LABEL_H - 2, BOSS_LABEL_W, BOSS_LABEL_H, text, BOSS_COLOR, distSq, BOSS_STACK_ROWS)
+							elseif pointers < BOSS_POOL then
+								local ex, ey = edgePoint(cam, vp, pos)
+								if ex ~= nil then
+									pointers += 1
+									local entry = ensureEdge(state.edgePool, pointers)
+									placeEdge(entry, ex, ey, text, vp)
+								end
+							end
+						end
+					end
+				end
+			end
+			index -= 1
+		end
+		if draw then
+			hideEntries(state.bossPool, shown + 1)
+			hideEdgeEntries(state.edgePool, pointers + 1)
+		end
+		state.shownBosses = shown
+		state.shownPointers = pointers
 	end
 
 	-- Players --------------------------------------------------------------------------
@@ -8852,13 +9332,30 @@ V3.NinjaEsp = (function()
 		local s = Settings.state
 		local oreOn = s.ncOreEsp == true
 		local playerOn = s.ncPlayerEsp == true
-		if not oreOn and not playerOn then
+		local bossOn = s.ncBossEsp == true
+		local alertOn = s.ncBossAlert == true
+		local drawOn = oreOn or playerOn or bossOn
+		if not drawOn and not alertOn then
 			hideLayer()
 			return
 		end
 		state.time += math.clamp(tonumber(dt) or (1 / 60), 0, 0.25)
 		local ctx = frameContext()
-		if ctx == nil or ctx.focus == nil or ensureLayer() == nil then
+		if ctx == nil or ctx.focus == nil then
+			hideLayer()
+			return
+		end
+		state.localChar = localPlayer ~= nil and localPlayer.Character or nil
+		if not drawOn then
+			-- Boss alerts only: keep the overlay hidden and watch for boss spawns.
+			if state.layerShown or state.shownOres > 0 or state.shownPlayers > 0 or state.shownBosses > 0 or state.shownPointers > 0 then
+				hideLayer()
+			end
+			scanBosses(state.time)
+			updateBosses(ctx, false, true)
+			return
+		end
+		if ensureLayer() == nil then
 			hideLayer()
 			return
 		end
@@ -8881,6 +9378,17 @@ V3.NinjaEsp = (function()
 			state.shownPlayers = 0
 			hideEntries(state.playerPool, 1)
 		end
+		if bossOn or alertOn then
+			scanBosses(state.time)
+			updateBosses(ctx, bossOn, alertOn)
+		end
+		if not bossOn then
+			state.shownBosses = 0
+			state.shownPointers = 0
+			state.edgeCount = 0
+			hideEntries(state.bossPool, 1)
+			hideEdgeEntries(state.edgePool, 1)
+		end
 		layoutBoxes()
 		layoutLabels()
 		if state.time - state.pruneAt > 15 then
@@ -8889,7 +9397,7 @@ V3.NinjaEsp = (function()
 				if char.Parent == nil then state.info[char] = nil end
 			end
 		end
-		local want = (state.shownOres + state.shownPlayers) > 0
+		local want = (state.shownOres + state.shownPlayers + state.shownBosses + state.shownPointers) > 0
 		if state.layerShown ~= want then
 			state.layerShown = want
 			state.layer.Visible = want
@@ -8917,8 +9425,13 @@ V3.NinjaEsp = (function()
 			oreEsp = s.ncOreEsp == true,
 			ironOnly = s.ncOreIronOnly == true,
 			playerEsp = s.ncPlayerEsp == true,
+			bossEsp = s.ncBossEsp == true,
+			bossAlert = s.ncBossAlert == true,
 			ores = state.shownOres,
 			players = state.shownPlayers,
+			bosses = state.shownBosses,
+			bossPointers = state.shownPointers,
+			bossTracked = #state.bosses,
 			rocks = #state.rocks,
 			range = s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange,
 			myVillage = myVillage,
@@ -8934,6 +9447,12 @@ V3.NinjaEsp = (function()
 		state.labelCount, state.boxCount = 0, 0
 		state.rocks, state.rockSet, state.info = {}, {}, {}
 		state.rockRes, state.rockEventsOk = nil, nil
+		state.bossPool, state.edgePool, state.edgeRects = {}, {}, {}
+		state.bosses, state.bossSet, state.bossQueue = {}, {}, {}
+		state.bossHead, state.bossCycleAt = 1, -100
+		state.bossSeen = setmetatable({}, { __mode = "k" })
+		state.bossBaseline, state.bossCycleFound = false, false
+		state.shownBosses, state.shownPointers, state.edgeCount = 0, 0, 0
 		state.oreCandCount, state.oreCandAt = 0, -100
 		state.localVillage, state.localVillageKey, state.localVillageNamed, state.localVillageAt = nil, nil, false, -100
 		state.villageNames, state.villageColors, state.villageAt, state.teamsOn, state.localTeam = {}, {}, -100, false, nil
@@ -8945,7 +9464,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 20_page_overview.luau (604 lines)
+-- MODULE: 20_page_overview.luau (607 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Overview
@@ -9309,7 +9828,7 @@ do
 				{ title = "Games Hub", sub = "Profiles and game library", icon = "games", page = "games" },
 				{ title = "Keybind Manager", sub = "Shortcuts and hotkeys", icon = "keybinds", page = "keybinds" },
 				{ title = "Config Manager", sub = "Save, load and export", icon = "configs", page = "configs" },
-				{ title = "Interface", sub = "Scale, motion and sound", icon = "interface", page = "interface" },
+				{ title = "Interface", sub = "Scale, motion and layout", icon = "interface", page = "interface" },
 				{ title = "Settings", sub = "Profiles, files and resets", icon = "settings", page = "settings" },
 			}
 			local tileW, tileH, gap = 207, 86, 10
@@ -9384,7 +9903,7 @@ do
 					text.TextWrapped = true
 					return
 				end
-				local kindColors = { change = P.Cobalt, profile = P.CobaltSoft, ui = P.Silver, save = P.Green, info = P.Muted, players = P.CobaltSoft }
+				local kindColors = { change = P.Cobalt, profile = P.CobaltSoft, ui = P.Silver, save = P.Green, info = P.Muted, players = P.CobaltSoft, boss = P.Amber }
 				for index = 1, math.min(4, #entries) do
 					local entry = entries[index]
 					local baseY = 22 + (index - 1) * 34
@@ -9452,8 +9971,11 @@ do
 				local pid = tostring(Settings.currentGameId)
 				refs.placeValue.Text = pid == "local" and "Local profile" or ("Place " .. pid)
 				local st = Settings.state
-				if st.ncOreEsp == true or st.ncPlayerEsp == true then
-					refs.statusDetail.Text = "ESP ready  \u{2022}  ore and player overlay"
+				if st.ncOreEsp == true or st.ncPlayerEsp == true or st.ncBossEsp == true then
+					refs.statusDetail.Text = "ESP ready  \u{2022}  ore, player and boss overlay"
+					refs.statusDetail.TextColor3 = P.Green
+				elseif st.ncBossAlert == true then
+					refs.statusDetail.Text = "Boss alerts ready  \u{2022}  watching for boss spawns"
 					refs.statusDetail.TextColor3 = P.Green
 				else
 					refs.statusDetail.Text = "ESP off  \u{2022}  interface ready"
@@ -9521,7 +10043,7 @@ do
 				if key == "__profile" or key == "__games" then
 					refs.refreshStatus()
 					refs.refreshGames()
-				elseif key == "ncOreEsp" or key == "ncPlayerEsp" then
+				elseif key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncBossEsp" or key == "ncBossAlert" then
 					refs.refreshStatus()
 				end
 			end)
@@ -9555,7 +10077,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 21_page_games.luau (652 lines)
+-- MODULE: 21_page_games.luau (663 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Games Hub
@@ -9584,6 +10106,7 @@ do
 		local count = 0
 		if settings.ncOreEsp == true then count += 1 end
 		if settings.ncPlayerEsp == true then count += 1 end
+		if settings.ncBossEsp == true then count += 1 end
 		return count
 	end
 
@@ -9592,7 +10115,7 @@ do
 		{
 			id = "ninja", card = "NinjaCivilizationCard", button = "OpenNinjaCivilization", badge = "NcBadge", iconName = "Icon_ncEntry",
 			icon = "ninja", title = "Ninja Civilization", match = "ninja civilization",
-			sub = "ESP overlay  \u{2022}  Ore ESP, Player ESP & village tags",
+			sub = "ESP overlay  \u{2022}  Ores, players & bosses",
 		},
 	}
 
@@ -9802,7 +10325,7 @@ do
 					local place = Theme.label(card, "Place", profile.id == "local" and "Local profile" or ("Place " .. tostring(profile.id)), 10, 105, cardW - 20, 13, 8, P.Muted, false)
 					place.TextTruncate = Enum.TextTruncate.AtEnd
 					local s = profile.settings or Core.GAME_DEFAULTS
-					local summaryText = string.format("ESP %d/2 on  \u{2022}  Range %s st", espCount(s), tostring(s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange))
+					local summaryText = string.format("ESP %d/3 on  \u{2022}  Range %s st", espCount(s), tostring(s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange))
 					local stats = Theme.label(card, "Stats", summaryText, 10, 123, cardW - 20, 13, 8, P.CobaltSoft, false)
 					stats.TextTruncate = Enum.TextTruncate.AtEnd
 					local customLabel = Theme.label(card, "CardType", profile.custom and "Custom profile" or (profile.auto and "Server profile" or "Game profile"), 10, 145, 100, 14, 8, P.Muted, false)
@@ -9918,6 +10441,14 @@ do
 				if labels.player then
 					labels.player.Text = s.ncPlayerEsp and "Enabled" or "Off"
 					labels.player.TextColor3 = s.ncPlayerEsp and P.Green or P.Subtext
+				end
+				if labels.boss then
+					labels.boss.Text = s.ncBossEsp and "Enabled" or "Off"
+					labels.boss.TextColor3 = s.ncBossEsp and P.Green or P.Subtext
+				end
+				if labels.alert then
+					labels.alert.Text = s.ncBossAlert and "Enabled" or "Off"
+					labels.alert.TextColor3 = s.ncBossAlert and P.Green or P.Subtext
 				end
 				if labels.iron then
 					labels.iron.Text = s.ncOreIronOnly and "Iron only" or "All ores"
@@ -10035,11 +10566,13 @@ do
 
 				-- ESP snapshot.
 				Theme.label(inspectorBody, "SnapshotLabel", "ESP SNAPSHOT", 14, 300, 200, 13, 8, P.Muted, true)
-				local oreTile, oreValue = miniStat(inspectorBody, "SnapOre", 12, 316, 182, 46, "Ore ESP", "", P.Cobalt)
-				local playerTile, playerValue = miniStat(inspectorBody, "SnapPlayer", 202, 316, 182, 46, "Player ESP", "", P.CobaltSoft)
-				local ironTile, ironValue = miniStat(inspectorBody, "SnapIron", 12, 370, 182, 46, "Ore filter", "", P.Silver)
-				local rangeTile, rangeValue = miniStat(inspectorBody, "SnapRange", 202, 370, 182, 46, "ESP range", "", P.CobaltSoft)
-				refs.snapshotLabels = { ore = oreValue, player = playerValue, iron = ironValue, range = rangeValue }
+				local oreTile, oreValue = miniStat(inspectorBody, "SnapOre", 12, 316, 114, 46, "Ore ESP", "", P.Cobalt)
+				local playerTile, playerValue = miniStat(inspectorBody, "SnapPlayer", 134, 316, 114, 46, "Player ESP", "", P.CobaltSoft)
+				local bossTile, bossValue = miniStat(inspectorBody, "SnapBoss", 256, 316, 114, 46, "Boss ESP", "", P.Red)
+				local ironTile, ironValue = miniStat(inspectorBody, "SnapIron", 12, 370, 114, 46, "Ore filter", "", P.Silver)
+				local rangeTile, rangeValue = miniStat(inspectorBody, "SnapRange", 134, 370, 114, 46, "ESP range", "", P.CobaltSoft)
+				local alertTile, alertValue = miniStat(inspectorBody, "SnapAlert", 256, 370, 114, 46, "Boss alerts", "", P.Amber)
+				refs.snapshotLabels = { ore = oreValue, player = playerValue, boss = bossValue, iron = ironValue, range = rangeValue, alert = alertValue }
 				refs.updateSnapshot()
 
 				-- Quick preferences.
@@ -10181,7 +10714,7 @@ do
 					scheduleRefresh(true)
 				elseif key == "__profile" then
 					scheduleRefresh(true)
-				elseif key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncOreIronOnly" or key == "ncEspRange" then
+				elseif key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncBossEsp" or key == "ncBossAlert" or key == "ncOreIronOnly" or key == "ncEspRange" then
 					refs.updateSnapshot()
 				end
 			end)
@@ -10510,7 +11043,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 28_page_configs.luau (577 lines)
+-- MODULE: 28_page_configs.luau (579 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Configuration Manager
@@ -10639,9 +11172,11 @@ do
 			local keyLines = {
 				"Ore ESP and Iron ore only",
 				"Player ESP with village tags",
+				"Boss ESP with health and edge tags",
+				"Boss alerts with name and distance",
 				"ESP range: 100 to 3000 studs",
 			}
-			local y = 80
+			local y = 76
 			for index, text in ipairs(keyLines) do
 				Theme.frame(keysCard, "KeyDot" .. index, 18, y + 7, 5, 5, P.CobaltBright, 2.5, 0, 3)
 				local line = Theme.label(keysCard, "KeyLine" .. index, text, 32, y, 216, 22, 8, P.Subtext, false)
@@ -10649,8 +11184,8 @@ do
 				y += 24
 			end
 			Theme.divider(keysCard, "KeysLine", 14, y + 6, 232, 0.5)
-			Theme.wrapLabel(keysCard, "KeysNote", "Each config stores the four ESP settings for one game profile. Loading a config changes the current game profile only.", 14, y + 18, 232, 56, 8, P.Subtext, false, Theme.LEFT)
-			Theme.wrapLabel(keysCard, "KeysNote2", "V2 files (XTRAA.cfg, XTRAA_Configs.cfg) are not imported. Keep them as a backup if you want.", 14, y + 86, 232, 44, 7.5, P.Faint, false, Theme.LEFT)
+			Theme.wrapLabel(keysCard, "KeysNote", "Each config stores the six ESP settings for one game profile. Loading a config changes the current game profile only.", 14, y + 16, 232, 48, 8, P.Subtext, false, Theme.LEFT)
+			Theme.wrapLabel(keysCard, "KeysNote2", "V2 files (XTRAA.cfg, XTRAA_Configs.cfg) are not imported. Keep them as a backup if you want.", 14, y + 70, 232, 38, 7.5, P.Faint, false, Theme.LEFT)
 
 			-- Dialog overlay (new / rename / import)
 			local dialog = Theme.frame(page, "ConfigDialog", 0, 0, Ui.W, Ui.H, P.MidnightDeep, 0, 0.3, 50)
@@ -12002,7 +12537,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 32_page_settings.luau (415 lines)
+-- MODULE: 32_page_settings.luau (423 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Settings
@@ -12234,27 +12769,29 @@ do
 				{ key = "mode", label = "Mode" },
 				{ key = "player", label = "Player ESP" },
 				{ key = "ore", label = "Ore ESP" },
+				{ key = "boss", label = "Boss ESP" },
+				{ key = "alert", label = "Boss alerts" },
 				{ key = "range", label = "ESP range" },
 			}
 			refs.buildFields = {}
 			for index, row in ipairs(buildRows) do
-				local y = 98 + (index - 1) * 18
+				local y = 94 + (index - 1) * 16
 				Theme.label(buildCard, "L_" .. row.key, row.label, 16, y, 160, 16, 8.5, P.Muted, false)
 				local value = Theme.label(buildCard, "V_" .. row.key, "--", 180, y, 304, 16, 8.5, P.Text, true, Theme.RIGHT)
 				value.TextTruncate = Enum.TextTruncate.AtEnd
 				refs.buildFields[row.key] = value
 			end
-			Theme.button(buildCard, "Button_openEspPage", 14, 178, 214, 32, "Open Ninja Civilization ESP", "primary", function()
+			Theme.button(buildCard, "Button_openEspPage", 14, 194, 214, 32, "Open Ninja Civilization ESP", "primary", function()
 				if not Core.destroyed then
 					Nav.select("ninja")
 				end
 			end, { textSize = 8.5, radius = 8, sound = "tab", icon = "ninja", iconSize = 12 })
-			Theme.button(buildCard, "Button_openGames", 240, 178, 246, 32, "Open Games Hub", "secondary", function()
+			Theme.button(buildCard, "Button_openGames", 240, 194, 246, 32, "Open Games Hub", "secondary", function()
 				if not Core.destroyed then
 					Nav.select("games")
 				end
 			end, { textSize = 8.5, radius = 8, sound = "tab" })
-			Theme.wrapLabel(buildCard, "BuildHint", "Cheats for other games and the XTRAA_V3 server script were removed, so no server authorization is needed. The ESP works in any place while its switches are on.", 14, 220, 472, 44, 8, P.Faint, false, Theme.LEFT)
+			Theme.wrapLabel(buildCard, "BuildHint", "Cheats for other games and the XTRAA_V3 server script were removed, so no server authorization is needed. The ESP works in any place while its switches are on.", 14, 230, 472, 44, 8, P.Faint, false, Theme.LEFT)
 
 			-- Right bottom: V2 backup & data
 			local v2Card = Theme.panel(page, "SettingsV2Card", 504, 356, 500, 312, {
@@ -12352,12 +12889,18 @@ do
 				local st = Settings.state
 				local playerOn = st.ncPlayerEsp == true
 				local oreOn = st.ncOreEsp == true
+				local bossOn = st.ncBossEsp == true
+				local alertOn = st.ncBossAlert == true
 				refs.buildFields.mode.Text = "ESP only"
 				refs.buildFields.mode.TextColor3 = P.CobaltSoft
 				refs.buildFields.player.Text = playerOn and "On" or "Off"
 				refs.buildFields.player.TextColor3 = playerOn and P.Green or P.Muted
 				refs.buildFields.ore.Text = oreOn and "On" or "Off"
 				refs.buildFields.ore.TextColor3 = oreOn and P.Green or P.Muted
+				refs.buildFields.boss.Text = bossOn and "On" or "Off"
+				refs.buildFields.boss.TextColor3 = bossOn and P.Green or P.Muted
+				refs.buildFields.alert.Text = alertOn and "On" or "Off"
+				refs.buildFields.alert.TextColor3 = alertOn and P.Green or P.Muted
 				refs.buildFields.range.Text = tostring(st.ncEspRange or Core.GAME_DEFAULTS.ncEspRange) .. " st"
 			end
 
@@ -12383,7 +12926,7 @@ do
 					refs.refreshSave()
 					refs.refreshV2()
 				end
-				if key == "__profile" or key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncEspRange" then
+				if key == "__profile" or key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncBossEsp" or key == "ncBossAlert" or key == "ncEspRange" then
 					refs.refreshBuild()
 				end
 			end)
@@ -12423,7 +12966,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 33_page_about.luau (165 lines)
+-- MODULE: 33_page_about.luau (166 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: About XTRAA
@@ -12493,7 +13036,7 @@ do
 				label.ZIndex = 7
 				pillX += def.width + 10
 			end
-			Theme.wrapLabel(hero, "AboutSummary", "A lean Roblox interface for Ninja Civilization with one focus: a client-side ESP for ore rocks and players, with Village and friendly tags. All other cheats and the server script were removed.", 220, 198, 500, 40, 9, P.Subtext, false, Theme.LEFT)
+			Theme.wrapLabel(hero, "AboutSummary", "A lean Roblox interface for Ninja Civilization with one focus: a client-side ESP for ore rocks, players and bosses, with Village and friendly tags. All other cheats and the server script were removed.", 220, 198, 500, 40, 9, P.Subtext, false, Theme.LEFT)
 			Theme.label(hero, "HeroRightTop", "MIDNIGHT ELITE  //  V3", 744, 26, 236, 18, 8.5, P.Muted, true, Theme.RIGHT)
 			Theme.label(hero, "HeroRightFoot", "ESP ONLY  //", 744, 210, 236, 18, 9, P.CobaltSoft, true, Theme.RIGHT)
 			Theme.frame(hero, "HeroRightLine", 840, 46, 140, 1, P.Line, 0, 0.4, 4)
@@ -12511,9 +13054,10 @@ do
 			Theme.label(useCard, "Title", "Use & Access", 50, 8, 260, 18, 12, P.Text, true)
 			Theme.label(useCard, "Sub", "Ninja Civilization ESP on your own screen", 50, 25, 420, 14, 8, P.Muted, false)
 			local rules = {
-				"The ESP draws ore rocks and players on your own screen only. It reads game objects and character attributes.",
+				"The ESP draws ore rocks, players and bosses on your own screen only. It reads game objects and character attributes.",
 				"Player labels show Village. Players from your own village show a FRIENDLY tag and a green box; other villages show Different village.",
 				"Ore ESP reads ore rocks from Workspace.SHC_World.Resources. Iron ore only is on by default.",
+				"Boss ESP finds Madara, Kisame, Zabuza and One-Tail in Workspace and marks each one, even far away or off screen. Boss alerts show the name, distance and their own sound.",
 				"No server script is needed. XTRAA_V3.server.luau was removed with the other cheats.",
 				"Use the ESP only in places where the owner allows it.",
 			}
@@ -12540,11 +13084,11 @@ do
 			Theme.stroke(mIcon, P.Line, 0.35, 1)
 			Theme.icon(mIcon, "overview", 6, 6, 16, P.CobaltSoft, "Icon_aboutMap")
 			Theme.label(mapCard, "Title", "Feature Map", 50, 8, 260, 18, 12, P.Text, true)
-			Theme.label(mapCard, "Sub", "Ten pages, one ESP overlay, one profile per game", 50, 25, 360, 14, 8, P.Muted, false)
+			Theme.label(mapCard, "Sub", "Eleven pages, one ESP overlay, one profile per game", 50, 25, 360, 14, 8, P.Muted, false)
 			local features = {
 				"Overview dashboard", "Games Hub & profiles", "Ninja Civilization ESP", "Ore ESP & iron filter",
-				"Player ESP & village tags", "Keybind Manager", "Configuration Manager", "Error Logs",
-				"Update History", "Interface & Settings", "About XTRAA", "ESP-only build",
+				"Player ESP & village tags", "Boss ESP & spawn alerts", "Keybind Manager", "Configuration Manager",
+				"Error Logs", "Update History", "Interface, Sound & Settings", "About XTRAA",
 			}
 			for index, text in ipairs(features) do
 				local col = (index - 1) % 2
@@ -12594,13 +13138,153 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (349 lines)
+-- MODULE: 34_page_sound.luau (134 lines)
+-- ============================================================================
+do
+-- XTRAA V3 / Page: Sound Effects
+-- Master sound switch, master volume and one switch per sound channel, with a
+-- Test button for each sound. Boss spawn alerts have their own channel
+-- (sound_boss), so they sound different from other notifications.
+(function()
+	local Core = V3.Core
+	local Theme = V3.Theme
+	local Ui = V3.Ui
+	local Sound = V3.Sound
+	local P = Core.P
+
+	local function preview(key)
+		if Core.destroyed then
+			return
+		end
+		if Sound ~= nil and type(Sound.test) == "function" then
+			Sound.test(key)
+		end
+	end
+
+	local function defTitle(key)
+		local def = Sound ~= nil and Sound.byKey ~= nil and Sound.byKey[key] or nil
+		return def ~= nil and tostring(def.title) or tostring(key)
+	end
+
+	local function sectionLabel(parent, name, text, y)
+		return Theme.label(parent, name, text, 14, y, 320, 12, 8, P.CobaltSoft, true)
+	end
+
+	local function infoLine(parent, name, y, color, text)
+		Theme.frame(parent, name .. "Dot", 16, y + 4, 5, 5, color, 2.5, 0, 3)
+		local label = Theme.label(parent, name .. "Text", text, 28, y, 304, 22, 8.5, P.Subtext, false)
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		return label
+	end
+
+	local function channelRow(card, def, index)
+		local isBoss = def.key == "boss"
+		local row = Ui.rowShell(card, "SoundRow_" .. def.key, 2, 2 + (index - 1) * 46, 596, 42, {
+			radius = 8,
+			transparency = 0.45,
+			strokeColor = isBoss and P.Amber or P.Line,
+			strokeTransparency = isBoss and 0.35 or 0.55,
+		})
+		if isBoss then
+			Theme.frame(row, "Accent", 0, 8, 3, 26, P.Amber, 1.5, 0, 3)
+		end
+		Theme.label(row, "Title", def.title, 14, 5, 444, 15, 9.5, isBoss and P.Amber or P.Text, true)
+		local desc = Theme.label(row, "Desc", def.desc, 14, 22, 444, 13, 8, P.Muted, false)
+		desc.TextTruncate = Enum.TextTruncate.AtEnd
+		local testButton = Theme.button(row, "Button_test_" .. def.key, 468, 8, 64, 26, "Test", "secondary", function()
+			preview(def.key)
+		end, { textSize = 8.5, radius = 7, sound = false })
+		Theme.attachTooltip(testButton, "Play this sound once, even when it is off", false)
+		Ui.bindToggle(row, def.stateKey, 540, 5, nil, {})
+		return row
+	end
+
+	local function buildMaster(page)
+		local card = Theme.card(page, "SoundMasterCard", 0, 62, 360, 606, "Master Control", "Volume, master switch and alert sounds", {
+			radius = 16,
+			top = P.PanelTop,
+			bottom = P.PanelBottom,
+			strokeTransparency = 0.4,
+			icon = "sound",
+			iconColor = P.CobaltSoft,
+			titleSize = 12,
+			badgeSize = 26,
+		})
+		Ui.toggleRow(card, "soundEnabled", 12, 60, 336, "Interface sounds", "Master switch for every sound", { height = 50 })
+		Ui.sliderRow(card, "soundVolume", 12, 116, 336, "Master volume", "Volume for all interface sounds", Ui.pct, { height = 56, controlWidth = 120 })
+		Theme.divider(card, "MasterLine", 14, 182, 332, 0.5)
+		sectionLabel(card, "BossSection", "BOSS SPAWN ALERT", 192)
+		local bossBox = Theme.panel(card, "SoundBossBox", 12, 208, 336, 92, {
+			radius = 10,
+			top = P.Tile,
+			bottom = P.Tile,
+			strokeColor = P.Amber,
+			strokeTransparency = 0.45,
+		})
+		Theme.frame(bossBox, "BossAccent", 0, 10, 3, 72, P.Amber, 1.5, 0, 3)
+		Theme.label(bossBox, "BossTitle", defTitle("boss"), 14, 10, 308, 16, 10, P.Amber, true)
+		Theme.wrapLabel(bossBox, "BossText", "Boss spawn alerts play their own sound, separate from other notifications. Use the Boss Spawn Alert switch and Test button in Sound Channels.", 14, 30, 308, 52, 8.5, P.Subtext, false, Theme.LEFT)
+		Theme.divider(card, "MapLine", 14, 314, 332, 0.5)
+		sectionLabel(card, "MapSection", "ALERT SOUND MAP", 324)
+		infoLine(card, "MapBoss", 340, P.Amber, "Boss spawn alert  -  " .. defTitle("boss"))
+		infoLine(card, "MapNotify", 368, P.Cobalt, "Other notifications  -  " .. defTitle("notify"))
+		infoLine(card, "MapError", 396, P.Red, "Error alerts  -  " .. defTitle("error"))
+		infoLine(card, "MapSaved", 424, P.Green, "Saved alerts  -  " .. defTitle("save"))
+		Theme.wrapLabel(card, "MasterNote", "Every sound has its own switch in Sound Channels. Master volume scales all sounds together. These settings save to XTRAA_V3.cfg and apply to every game.", 14, 486, 332, 70, 8, P.Faint, false, Theme.LEFT)
+		return card
+	end
+
+	local function buildChannels(page)
+		local card = Theme.card(page, "SoundChannelsCard", 372, 62, 632, 606, "Sound Channels", "Turn a sound on or off, or press Test to hear it", {
+			radius = 16,
+			top = P.PanelTop,
+			bottom = P.PanelBottom,
+			strokeTransparency = 0.4,
+			icon = "sound",
+			iconColor = P.CobaltSoft,
+			titleSize = 12,
+			badgeSize = 24,
+		})
+		local scroll = Ui.scroll(card, "SoundScroll", 12, 58, 608, 536)
+		local count = 0
+		if Sound ~= nil and type(Sound.defs) == "table" then
+			for _, def in ipairs(Sound.defs) do
+				count += 1
+				channelRow(scroll, def, count)
+			end
+		end
+		scroll.CanvasSize = UDim2.fromOffset(0, 2 + count * 46)
+		return card, count
+	end
+
+	V3.Nav.registerPage("sound", {
+		build = function(host)
+			local page = Theme.frame(host, "Page_sound", 0, 0, Ui.W, Ui.H, P.Black, 0, 1)
+			local pillText = "SOUND CHANNELS"
+			if Sound ~= nil and type(Sound.defs) == "table" then
+				pillText = tostring(#Sound.defs) .. " SOUND CHANNELS"
+			end
+			Ui.header(page, "Sound Effects", "Interface sounds, master volume and one switch for every sound", {
+				icon = "sound",
+				pill = { text = pillText, color = P.CobaltSoft, width = 152 },
+			})
+			buildMaster(page)
+			buildChannels(page)
+			return page
+		end,
+		show = function() end,
+	})
+end)()
+end
+
+-- ============================================================================
+-- MODULE: 35_page_ninja.luau (369 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization ESP
--- The only cheat page in this build. It holds the ESP switches (ore and players),
--- the ESP range, a Player Labels guide with your village, a Live Readout and ESP
--- notes. Every switch saves to the current game profile.
+-- The only cheat page in this build. It holds the ESP switches (ore, players,
+-- bosses and boss spawn alerts), the ESP range, a Player Labels guide with your
+-- village, a Live Readout and ESP notes. Every switch saves to the game profile.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -12733,13 +13417,13 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "ninja", 8, 8, 22, P.CobaltSoft, "Icon_controlNinja")
 		Theme.label(control, "Title", "Ninja Civilization ESP", 62, 8, 460, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Ore rocks and players with village and friendly tags. Only your own client changes.", 62, 30, 600, 16, 9, P.Muted, false)
+		local sub = Theme.label(control, "Sub", "Ore rocks, players, bosses and spawn alerts. Only your own client changes.", 62, 30, 600, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		local summary = Theme.label(control, "ControlSummary", "", 600, 12, 390, 18, 8.5, P.Muted, true, Theme.RIGHT)
 		summary.TextTruncate = Enum.TextTruncate.AtEnd
 		refs.summary = summary
 
-		-- Ore ESP and Player ESP live in this Ninja Civilization card.
+		-- ESP switches, Boss alerts and the ESP range live in this Ninja Civilization card.
 		local espGroup = Theme.panel(control, "NinjaEspGroup", 8, 62, W - 16, 74, {
 			radius = 10,
 			top = P.Tile,
@@ -12748,10 +13432,12 @@ do
 			strokeTransparency = 0.5,
 			strokeThickness = 1,
 		})
-		Ui.compactToggle(espGroup, "ncOreEsp", 10, 10, 190, 38, "Ore ESP", { textSize = 9, tooltip = "Shows ore rocks and their names" })
-		Ui.compactToggle(espGroup, "ncOreIronOnly", 208, 10, 200, 38, "Iron ore only", { textSize = 9, tooltip = "Only show iron ore rocks" })
-		Ui.compactToggle(espGroup, "ncPlayerEsp", 416, 10, 190, 38, "Player ESP", { textSize = 9, tooltip = "Shows players with Village, Age, Clan and Eyes" })
-		local rangeRow = Ui.sliderRow(espGroup, "ncEspRange", 614, 8, 364, "ESP range", nil, nil, { height = 42, controlWidth = 140 })
+		Ui.compactToggle(espGroup, "ncOreEsp", 10, 10, 136, 38, "Ore ESP", { textSize = 9, tooltip = "Shows ore rocks and their names" })
+		Ui.compactToggle(espGroup, "ncOreIronOnly", 152, 10, 152, 38, "Iron ore only", { textSize = 9, tooltip = "Only show iron ore rocks" })
+		Ui.compactToggle(espGroup, "ncPlayerEsp", 310, 10, 136, 38, "Player ESP", { textSize = 9, tooltip = "Shows players with Village, Age, Clan and Eyes" })
+		Ui.compactToggle(espGroup, "ncBossEsp", 452, 10, 136, 38, "Boss ESP", { textSize = 9, tooltip = "Shows Madara, Kisame, Zabuza and One-Tail with health" })
+		Ui.compactToggle(espGroup, "ncBossAlert", 594, 10, 144, 38, "Boss alerts", { textSize = 9, tooltip = "Tells you when a boss spawns, with its name and distance. Its own sound is in Sound Effects." })
+		local rangeRow = Ui.sliderRow(espGroup, "ncEspRange", 744, 8, 234, "ESP range", nil, nil, { height = 42, controlWidth = 110 })
 		Theme.attachTooltip(rangeRow.Row, "How far to show ores and players", false)
 		local status = Theme.label(espGroup, "EspStatus", "ESP: off", 14, 54, W - 48, 14, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
@@ -12789,25 +13475,28 @@ do
 
 	local function buildReadoutCard(page, refs)
 		local c = card(page, "NinjaReadoutCard", 337, 270, 330, 390, "Live Readout", "stats")
-		local _, gameValue = infoRow(c, "ReadGameRow", 10, 44, 310, "Game", "--")
-		local _, oreValue = infoRow(c, "ReadOreRow", 10, 72, 310, "Ore ESP", "Off")
-		local _, playerValue = infoRow(c, "ReadPlayerRow", 10, 100, 310, "Player ESP", "Off")
-		local _, rangeValue = infoRow(c, "ReadRangeRow", 10, 128, 310, "ESP range", "--")
-		local _, oresValue = infoRow(c, "ReadOresRow", 10, 156, 310, "Ores shown", "0")
-		local _, rocksValue = infoRow(c, "ReadRocksRow", 10, 184, 310, "Rocks tracked", "0")
-		local _, playersValue = infoRow(c, "ReadPlayersRow", 10, 212, 310, "Players shown", "0")
-		local resetButton = Theme.button(c, "Button_resetEsp", 10, 250, 190, 30, "Reset ESP Settings", "secondary", function()
+		local _, gameValue = infoRow(c, "ReadGameRow", 10, 42, 310, "Game", "--")
+		local _, oreValue = infoRow(c, "ReadOreRow", 10, 69, 310, "Ore ESP", "Off")
+		local _, playerValue = infoRow(c, "ReadPlayerRow", 10, 96, 310, "Player ESP", "Off")
+		local _, bossValue = infoRow(c, "ReadBossRow", 10, 123, 310, "Boss ESP", "Off")
+		local _, alertValue = infoRow(c, "ReadAlertRow", 10, 150, 310, "Boss alerts", "Off")
+		local _, rangeValue = infoRow(c, "ReadRangeRow", 10, 177, 310, "ESP range", "--")
+		local _, oresValue = infoRow(c, "ReadOresRow", 10, 204, 310, "Ores shown", "0")
+		local _, rocksValue = infoRow(c, "ReadRocksRow", 10, 231, 310, "Rocks tracked", "0")
+		local _, playersValue = infoRow(c, "ReadPlayersRow", 10, 258, 310, "Players shown", "0")
+		local _, bossesValue = infoRow(c, "ReadBossesRow", 10, 285, 310, "Bosses shown", "0")
+		local resetButton = Theme.button(c, "Button_resetEsp", 10, 315, 190, 26, "Reset ESP Settings", "secondary", function()
 			if not Core.destroyed and Esp ~= nil and Esp.resetAll then
 				Esp.resetAll()
 				refs.lastLive = -10
 				refreshLive(refs, os.clock(), true)
 			end
 		end, { textSize = 8, radius = 8 })
-		Theme.attachTooltip(resetButton, "Resets Ore ESP, Iron ore only, Player ESP and ESP range in this profile", false)
-		Theme.wrapLabel(c, "ReadoutNote", "The ESP draws in its own layer under the game's menus and HUD. It adds no work while both ESP switches are off.", 14, 294, 302, 40, 8, P.Faint, false)
+		Theme.attachTooltip(resetButton, "Resets Ore ESP, Iron ore only, Player ESP, Boss ESP, Boss alerts and ESP range in this profile", false)
+		Theme.wrapLabel(c, "ReadoutNote", "The ESP draws in its own layer under the game's menus and HUD. Boss alerts work with Boss ESP on or off.", 14, 345, 302, 40, 8, P.Faint, false)
 		refs.readout = {
-			game = gameValue, ore = oreValue, player = playerValue, range = rangeValue,
-			ores = oresValue, rocks = rocksValue, players = playersValue,
+			game = gameValue, ore = oreValue, player = playerValue, boss = bossValue, alert = alertValue, range = rangeValue,
+			ores = oresValue, rocks = rocksValue, players = playersValue, bosses = bossesValue,
 		}
 		return c
 	end
@@ -12816,9 +13505,10 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range. Village comes from the character attribute, the player's attributes, then the player's Team; names come from Workspace.SHC_World.Villages. It also reads Age, Clan, Eye, EyesOwned." },
-			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up at most two rows to clear another label, then falls back to one compact line or hides, so stats stay near the player's head." },
-			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script is needed." },
+			{ "Players", "Player ESP draws players up to the ESP range with Village, Age, Clan and Eyes. Village names come from Workspace.SHC_World.Villages." },
+			{ "Bosses", "Boss ESP shows Madara, Kisame, Zabuza and One-Tail with health and distance. An out-of-view boss gets an edge tag. Spawn alerts give the name, distance and their own sound." },
+			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up to clear another, then shows one compact line or hides." },
+			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script." },
 		}
 		local y = 46
 		for _, note in ipairs(notes) do
@@ -12826,9 +13516,9 @@ do
 			Theme.label(c, "NoteTitle_" .. note[1], note[1], 26, y, 280, 14, 9, P.Text, true)
 			local lines = math.ceil(#note[2] / 46)
 			Theme.wrapLabel(c, "NoteBody_" .. note[1], note[2], 26, y + 16, 290, lines * 12 + 4, 8, P.Subtext, false, Theme.LEFT)
-			y += 16 + lines * 12 + 12
+			y += 16 + lines * 12 + 8
 		end
-		Theme.wrapLabel(c, "NotesFoot", "Lag tip: turn off the ESP you do not need (for example Ore ESP) to cut its work to zero.", 14, math.min(y + 4, 352), 302, 26, 8, P.Faint, false, Theme.LEFT)
+		Theme.wrapLabel(c, "NotesFoot", "Lag tip: turn off the ESP you do not need (for example Ore ESP) to cut its work to zero.", 14, math.min(y + 2, 356), 302, 26, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
 
@@ -12847,7 +13537,9 @@ do
 		local st = (Esp ~= nil and Esp.getState ~= nil) and Esp.getState() or {}
 		local oreOn = s.ncOreEsp == true
 		local playerOn = s.ncPlayerEsp == true
-		local anyOn = oreOn or playerOn
+		local bossOn = s.ncBossEsp == true
+		local alertOn = s.ncBossAlert == true
+		local anyOn = oreOn or playerOn or bossOn or alertOn
 		local inGame = inNinjaGame()
 
 		local pillColor = inGame and P.Green or P.CobaltSoft
@@ -12861,10 +13553,10 @@ do
 		end
 
 		if not anyOn then
-			setText(refs.summary, "ESP OFF  |  Turn on Ore ESP or Player ESP")
+			setText(refs.summary, "ESP OFF  |  Turn on Ore ESP, Player ESP, Boss ESP or Boss alerts")
 			setColor(refs.summary, P.Muted)
 		else
-			setText(refs.summary, string.format("ESP ON  |  Ores %s  |  Players %s", oreOn and "on" or "off", playerOn and "on" or "off"))
+			setText(refs.summary, string.format("ESP ON  |  Ores %s  |  Players %s  |  Bosses %s  |  Alerts %s", oreOn and "on" or "off", playerOn and "on" or "off", bossOn and "on" or "off", alertOn and "on" or "off"))
 			setColor(refs.summary, P.CobaltSoft)
 		end
 
@@ -12881,7 +13573,14 @@ do
 				if playerOn then
 					table.insert(parts, tostring(st.players or 0) .. " players")
 				end
-				setText(es.status, "ESP: ON  |  " .. table.concat(parts, "  |  ") .. " on screen")
+				if bossOn then
+					table.insert(parts, tostring((st.bosses or 0) + (st.bossPointers or 0)) .. " bosses")
+				end
+				if #parts == 0 then
+					setText(es.status, "ESP: ON  |  boss alerts on")
+				else
+					setText(es.status, "ESP: ON  |  " .. table.concat(parts, "  |  ") .. " on screen")
+				end
 				setColor(es.status, P.Green)
 			end
 		end
@@ -12900,10 +13599,15 @@ do
 			setColor(r.ore, oreOn and P.Green or P.Muted)
 			setText(r.player, playerOn and "On" or "Off")
 			setColor(r.player, playerOn and P.Green or P.Muted)
+			setText(r.boss, bossOn and "On" or "Off")
+			setColor(r.boss, bossOn and P.Green or P.Muted)
+			setText(r.alert, alertOn and "On" or "Off")
+			setColor(r.alert, alertOn and P.Green or P.Muted)
 			setText(r.range, tostring(st.range or Core.GAME_DEFAULTS.ncEspRange) .. " st")
 			setText(r.ores, tostring(st.ores or 0))
 			setText(r.rocks, oreOn and tostring(st.rocks or 0) or "--")
 			setText(r.players, tostring(st.players or 0))
+			setText(r.bosses, bossOn and tostring((st.bosses or 0) + (st.bossPointers or 0)) or "--")
 		end
 	end
 
@@ -12926,7 +13630,7 @@ do
 			if page.Parent == nil then
 				return
 			end
-			if key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncOreIronOnly" or key == "ncEspRange" then
+			if key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncBossEsp" or key == "ncBossAlert" or key == "ncOreIronOnly" or key == "ncEspRange" then
 				refreshLive(refs, os.clock(), false)
 			end
 		end)
