@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1225 lines)
+-- MODULE: 00_core.luau (1238 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.13.8",
+		Version = "3.13.9",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -762,6 +762,19 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.13.9",
+			date = "2027-01-01",
+			name = "Exact Eye ESP Update",
+			summary = "Player ESP now names the exact eye: 1-3 Tomoe Sharingan from Stage, Mangekyo owners, and Rinnegan types like Madara Rinnegan (Limbo).",
+			features = {
+				"Eyes field: a Sharingan shows 1 Tomoe, 2 Tomoe or 3 Tomoe from the character's Stage value (1-3) or from the eye name itself.",
+				"Mangekyo shows Itachi, Sasuke, Shisui, Obito or Eternal, and Rinnegan shows the type and power: Madara Rinnegan (Limbo), Sasuke Rinnegan (Amenotejikara) or Pain Rinnegan (Six Paths). Owner and power words come from Eye, EyesOwned and other eye attributes; unknown names stay as written.",
+			},
+			fixes = {
+				"Player labels no longer stop at the base eye name like Sharingan; the exact eye shows in the Eyes field.",
+			},
+		},
 		{
 			version = "3.13.8",
 			date = "2027-01-01",
@@ -7903,7 +7916,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (1699 lines)
+-- MODULE: 16_ninja_esp.luau (1862 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -7925,7 +7938,10 @@ do
 --     does not repeat the alert. The alert plays the Boss Spawn Alert sound
 --     from Sound Effects, separate from other notifications.
 --   * Character attributes: Age, Surname, Clan, Village, Eye ("None" when
---     none), EyesOwned (comma list) and DisplayName.
+--     none), EyesOwned (comma list) and DisplayName. Player dumps also show a
+--     Stage value: Stage 0 with no eye and Stage 1 with a Sharingan. Stage 1,
+--     2 or 3 on a Sharingan is read as the tomoe level. Any other eye variant
+--     attribute the game sets on the character is read too.
 --   * Village is a village id number. Workspace.SHC_World.Villages holds one
 --     model per village with a VillageId attribute; the model name is the
 --     village name (for example Leaf).
@@ -7950,6 +7966,14 @@ do
 -- A player in the local player's village gets a FRIENDLY tag and a green box; a
 -- known other village shows "Different village"; no village data shows Village ?
 -- and no tag.
+-- Eye names: the Eyes field names the exact eye. A Sharingan shows "1 Tomoe
+-- Sharingan", "2 Tomoe Sharingan" or "3 Tomoe Sharingan" from the Stage
+-- attribute (or from the eye name itself). Mangekyo shows the owner (Itachi,
+-- Sasuke, Shisui, Obito) or Eternal Mangekyo. Rinnegan shows the type and its
+-- power: Madara Rinnegan (Limbo), Sasuke Rinnegan (Amenotejikara) or Pain
+-- Rinnegan (Six Paths). Owner and power words come from the Eye value, the
+-- EyesOwned list and any other eye attribute on the character. A name that
+-- matches no known eye stays as the game writes it.
 -- Speed: player label text is cached per character and rebuilt only when the
 -- distance or the character info changes. Ore candidates (distance filter and
 -- sort) refresh 10 times a second; each frame only projects the sorted list.
@@ -9299,21 +9323,169 @@ V3.NinjaEsp = (function()
 		return key, text, named
 	end
 
-	local function eyeLabel(info)
-		local eye = info.eye
-		if eye == nil and info.owned == nil then return "?" end
-		local equipped = (eye ~= nil and eye ~= "None") and eye or nil
-		local extra = nil
-		if info.owned ~= nil then
-			for item in string.gmatch(info.owned, "[^,]+") do
-				local name = string.match(item, "^%s*(.-)%s*$")
-				if name ~= "" and name ~= "None" and name ~= equipped then
-					extra = extra == nil and name or (extra .. ", " .. name)
+	-- Eye names ----------------------------------------------------------------------
+	-- Attribute names that can hold the Sharingan tomoe level. Player dumps show
+	-- Stage 0 with no eye and Stage 1 with a Sharingan, so Stage 1-3 is read as
+	-- the tomoe count when the eye name does not give one.
+	local STAGE_KEYS = {
+		stage = true, tomoe = true, tomoecount = true, eyestage = true, eyesstage = true,
+		eyetomoe = true, eyestomoes = true, sharinganstage = true, sharingantomoe = true, sharingantomoes = true,
+	}
+	-- Power words that only the Mangekyo or Rinnegan eyes have.
+	local MANGEKYO_WORDS = { "mangekyo", "kamui", "kagutsuchi", "tsukuyomi", "kotoamatsukami" }
+	local RINNEGAN_WORDS = { "rinnegan", "limbo", "amenotejikara", "six path", "sixpath", "almighty push", "universal pull" }
+
+	local function eyeClean(text)
+		if type(text) ~= "string" then return nil end
+		local clean = string.gsub(text, "^%s*(.-)%s*$", "%1")
+		if clean == "" or clean == "???" or string.lower(clean) == "none" then return nil end
+		return clean
+	end
+
+	local function eyeHas(text, words)
+		for i = 1, #words do
+			if string.find(text, words[i], 1, true) ~= nil then return true end
+		end
+		return false
+	end
+
+	local function tomoeCount(search, stage)
+		local found = string.match(search, "(%d)%s*tomoe")
+		if found == nil then found = string.match(search, "tomoe%s*(%d)") end
+		if found == nil then found = string.match(search, "sharingan%s*(%d)") end
+		local n = tonumber(found) or tonumber(stage)
+		if n ~= nil and n >= 1 and n <= 3 then return math.floor(n) end
+		return nil
+	end
+
+	local function mangekyoName(search)
+		if eyeHas(search, { "itachi", "tsukuyomi" }) then return "Itachi Mangekyo" end
+		if eyeHas(search, { "sasuke", "kagutsuchi" }) then return "Sasuke Mangekyo" end
+		if eyeHas(search, { "shisui", "kotoamatsukami" }) then return "Shisui Mangekyo" end
+		if eyeHas(search, { "obito", "kamui" }) then return "Obito Mangekyo" end
+		return nil
+	end
+
+	local function rinneganName(search)
+		if eyeHas(search, { "madara", "limbo", "shattered heaven" }) then return "Madara Rinnegan (Limbo)" end
+		if eyeHas(search, { "sasuke", "amenotejikara" }) then return "Sasuke Rinnegan (Amenotejikara)" end
+		if eyeHas(search, { "pain", "six path", "sixpath" }) then return "Pain Rinnegan (Six Paths)" end
+		return nil
+	end
+
+	local function eyeSearch(base, one, two)
+		if one ~= nil then base = base .. " " .. one end
+		if two ~= nil then base = base .. " " .. two end
+		return base
+	end
+
+	-- Turns one eye name into the shown text. Returns the name, the eye family
+	-- and whether the name is exact (has more than the family name). h holds the
+	-- character's eye stage and hint text: h.g for any eye attribute, h.m for
+	-- Mangekyo or Sharingan attributes, h.r for Rinnegan attributes.
+	local function parseEye(raw, h)
+		local clean = eyeClean(raw)
+		if clean == nil then return nil end
+		local l = string.lower(clean)
+		local g = h ~= nil and h.g or nil
+		local m = h ~= nil and h.m or nil
+		local r = h ~= nil and h.r or nil
+		local stage = h ~= nil and h.stage or nil
+		if string.find(l, "eternal", 1, true) ~= nil or l == "ems" then
+			return "Eternal Mangekyo", "mangekyo", true
+		end
+		if string.find(l, "byakugan", 1, true) ~= nil then
+			return "Byakugan", "byakugan", true
+		end
+		if string.find(l, "mangekyo", 1, true) ~= nil or l == "ms" or eyeHas(l, MANGEKYO_WORDS) or l == "itachi" or l == "sasuke" or l == "shisui" or l == "obito" then
+			local name = mangekyoName(eyeSearch(l, g, m))
+			if name ~= nil then return name, "mangekyo", true end
+			return "Mangekyo", "mangekyo", false
+		end
+		if eyeHas(l, RINNEGAN_WORDS) or l == "madara" or l == "pain" then
+			local name = rinneganName(eyeSearch(l, g, r))
+			if name ~= nil then return name, "rinnegan", true end
+			return "Rinnegan", "rinnegan", false
+		end
+		if string.find(l, "sharingan", 1, true) ~= nil or string.find(l, "tomoe", 1, true) ~= nil then
+			local n = tomoeCount(eyeSearch(l, g, m), stage)
+			if n ~= nil then return tostring(n) .. " Tomoe Sharingan", "sharingan", true end
+			return "Sharingan", "sharingan", false
+		end
+		return clean, nil, true
+	end
+
+	-- Reads the eye stage and eye variant text from all character attributes.
+	-- Hint text is kept apart by key so a Mangekyo key never names a Rinnegan
+	-- (and the other way round): h.m = Mangekyo or Sharingan keys, h.r = Rinnegan
+	-- keys, h.g = any other eye key.
+	local function eyeHints(char)
+		local h = nil
+		local ok, attrs = pcall(getAttrs, char)
+		if ok and type(attrs) == "table" then
+			for key, value in pairs(attrs) do
+				local name = string.lower(tostring(key))
+				local stageKey = STAGE_KEYS[name] == true
+				local bucket = nil
+				if stageKey then
+					bucket = "g"
+				elseif string.find(name, "mangekyo", 1, true) ~= nil or string.find(name, "sharingan", 1, true) ~= nil or string.find(name, "tomoe", 1, true) ~= nil then
+					bucket = "m"
+				elseif string.find(name, "rinnegan", 1, true) ~= nil then
+					bucket = "r"
+				elseif string.find(name, "eye", 1, true) ~= nil or string.find(name, "dojutsu", 1, true) ~= nil or string.find(name, "variant", 1, true) ~= nil
+					or string.find(name, "ocular", 1, true) ~= nil or string.find(name, "kekkei", 1, true) ~= nil then
+					bucket = "g"
+				end
+				if bucket ~= nil then
+					local num = tonumber(value)
+					if num ~= nil then
+						if stageKey then
+							h = h or {}
+							h.stage = num
+						end
+					elseif type(value) == "string" and name ~= "eye" and name ~= "eyesowned" then
+						local text = string.lower(string.gsub(value, "^%s*(.-)%s*$", "%1"))
+						if text ~= "" and #text <= 40 then
+							h = h or {}
+							h[bucket] = h[bucket] ~= nil and (h[bucket] .. " " .. text) or text
+						end
+					end
 				end
 			end
 		end
-		if equipped == nil then return extra or "none" end
-		if extra ~= nil then return equipped .. " +" .. extra end
+		return h
+	end
+
+	local function eyeLabel(info)
+		local eye = info.eye
+		if eye == nil and info.owned == nil then return "?" end
+		local h = info.eyeHints
+		local equipped, eqFamily, eqExact = parseEye(eye, h)
+		local extras = {}
+		if info.owned ~= nil then
+			for item in string.gmatch(info.owned, "[^,]+") do
+				local name, family, exact = parseEye(item, h)
+				if name ~= nil then
+					if equipped == nil then
+						equipped, eqFamily, eqExact = name, family, exact
+					elseif family ~= nil and family == eqFamily and not exact then
+						-- The family name of an eye that is already shown: skip it.
+					elseif family ~= nil and family == eqFamily and not eqExact then
+						-- The equipped eye is only the family name; this entry names the exact eye.
+						equipped, eqExact = name, true
+					elseif name ~= equipped then
+						local dup = false
+						for i = 1, #extras do
+							if extras[i] == name then dup = true break end
+						end
+						if not dup then extras[#extras + 1] = name end
+					end
+				end
+			end
+		end
+		if equipped == nil then return #extras > 0 and table.concat(extras, ", ") or "none" end
+		if #extras > 0 then return equipped .. " +" .. table.concat(extras, ", ") end
 		return equipped
 	end
 
@@ -9340,6 +9512,7 @@ V3.NinjaEsp = (function()
 		info.village = vtext
 		info.eye = attrText(char, "Eye")
 		info.owned = attrText(char, "EyesOwned")
+		info.eyeHints = eyeHints(char)
 		if sameTeam and vkey ~= nil and vkey ~= "i0" then
 			info.friendly = true
 		else
@@ -9467,6 +9640,9 @@ V3.NinjaEsp = (function()
 	end
 
 	-- Public API -----------------------------------------------------------------------
+	-- Exact text the Ninja page sample label shows for a 1 Tomoe Sharingan.
+	Esp.sampleEye = eyeLabel({ eye = "Sharingan", eyeHints = { stage = 1 } })
+
 	function Esp.start()
 		state.localVillageAt = -100
 	end
@@ -13417,7 +13593,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (372 lines)
+-- MODULE: 35_page_ninja.luau (374 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization ESP
@@ -13592,7 +13768,9 @@ do
 		local sample = Theme.frame(c, "LabelSample", 10, 96, 310, 46, P.MidnightDeep, 8, 0.15, 3)
 		Theme.stroke(sample, P.LineSoft, 0.4, 1)
 		Theme.label(sample, "SampleLine1", "Player  |  24 st  |  FRIENDLY", 6, 4, 298, 18, 9, P.Green, true, Theme.CENTER, 4)
-		local sampleLine2 = Theme.label(sample, "SampleLine2", "Village (same as you)  |  Age 27  |  Clan Uchiha  |  Eyes Sharingan", 6, 23, 298, 18, 8, P.Subtext, false, Theme.CENTER, 4)
+		-- Same eye text the ESP draws for a 1 Tomoe Sharingan.
+		local sampleEye = (Esp ~= nil and Esp.sampleEye) or "Sharingan"
+		local sampleLine2 = Theme.label(sample, "SampleLine2", "Village Leaf  |  Age 27  |  Clan Uchiha  |  Eyes " .. tostring(sampleEye), 6, 23, 298, 18, 8, P.Subtext, false, Theme.CENTER, 4)
 		sampleLine2.TextTruncate = Enum.TextTruncate.AtEnd
 
 		local notes = {
@@ -13643,7 +13821,7 @@ do
 		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
 		local notes = {
 			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP draws players up to the ESP range with Village, Age, Clan and Eyes. Village names come from Workspace.SHC_World.Villages. Roblox streaming can hide far characters." },
+			{ "Players", "Player ESP draws players up to the ESP range with Village, Age, Clan and Eyes. Eyes show the exact eye, like 1 Tomoe Sharingan, Itachi Mangekyo or Madara Rinnegan (Limbo). Streaming can hide far players." },
 			{ "Bosses", "Boss ESP shows Madara, Kisame, Zabuza and One-Tail with health and distance. An out-of-view boss gets an edge tag. Spawn alerts give the name, distance and their own sound." },
 			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up to clear another, then shows one compact line or hides." },
 			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script." },
