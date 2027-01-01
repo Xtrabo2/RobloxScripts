@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1279 lines)
+-- MODULE: 00_core.luau (1307 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.15.0",
+		Version = "3.16.0",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -647,6 +647,14 @@ V3.Core = (function()
 		ncBossEsp = true,
 		ncBossAlert = true,
 		ncEspRange = 3000,
+		ncTracers = false,
+		ncHealthBars = true,
+		ncHideFriendly = false,
+		ncVillageColors = true,
+		ncRareEyes = true,
+		ncRareAlert = true,
+		ncRareOnly = false,
+		ncCompactLabels = false,
 	}
 
 	Core.GLOBAL_KEYS = {}
@@ -762,6 +770,26 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.16.0",
+			date = "2027-01-01",
+			name = "ESP Pro Update",
+			summary = "New ESP tools: tracers, health bars, village colors, rare eye highlight, alert and filter, hide friendly, compact labels, an ore finder, copy buttons and ESP shortcuts.",
+			features = {
+				"Tracers (off by default): a line from the bottom center of the screen to each player and boss box, in the box color.",
+				"Health bars (on by default): a bar on the left of each player and boss box. It is green above half health, amber above a quarter and red below that.",
+				"Hide friendly (off by default): Player ESP skips players in your own village.",
+				"Village colors (on by default): other players use their village color from Workspace.SHC_World.Villages when the world list has one. Friendly players stay green.",
+				"Rare eye gold (on by default): a player with Rinnegan or Mangekyo eyes gets a gold box and gold label.",
+				"Rare eye alert (on by default): a toast with the player name, eye and distance and a notification sound when a rare-eye player first shows in range, once per character. It needs Player ESP on.",
+				"Rare eyes only (off by default): Player ESP shows only players with Rinnegan or Mangekyo eyes.",
+				"Compact labels (off by default): a player label shows one line with name, distance and tag.",
+				"Ore finder: Live Readout now shows the nearest ore with its distance and the ore types in range. Rocks tracked moved to the ESP status line.",
+				"Copy Stats and Copy ESP Report buttons under Your Stats. The report has your stats, ESP switches, on-screen counts, the nearest ore and session totals: players seen, rare eyes seen, bosses seen and peak counts.",
+				"ESP shortcuts in Keybind Manager: Toggle Ore ESP, Toggle Player ESP, Toggle Boss ESP and Toggle All ESP.",
+			},
+			fixes = {},
+		},
 		{
 			version = "3.15.0",
 			date = "2027-01-01",
@@ -5066,7 +5094,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 07_keybinds.luau (308 lines)
+-- MODULE: 07_keybinds.luau (327 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Keybind Manager
@@ -5080,6 +5108,12 @@ V3.Keybinds = (function()
 		{ id = "close", title = "Close GUI", desc = "Hide the window; XTRAA keeps running" },
 		{ id = "minimize", title = "Minimize GUI", desc = "Collapse into the floating widget" },
 		{ id = "restore", title = "Restore GUI", desc = "Bring the full window back" },
+	}
+	local ESP_DEFS = {
+		{ id = "esp_ores", title = "Toggle Ore ESP", desc = "Switch Ore ESP on or off in this game profile" },
+		{ id = "esp_players", title = "Toggle Player ESP", desc = "Switch Player ESP on or off in this game profile" },
+		{ id = "esp_bosses", title = "Toggle Boss ESP", desc = "Switch Boss ESP on or off in this game profile" },
+		{ id = "esp_all", title = "Toggle All ESP", desc = "Switch Ore ESP, Player ESP, Boss ESP and Boss alerts on or off together" },
 	}
 	local DEFAULT_BINDS = { open = "RightShift" }
 	local DIGITS = { One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0" }
@@ -5106,6 +5140,11 @@ V3.Keybinds = (function()
 			return false
 		end
 		for _, def in ipairs(WINDOW_DEFS) do
+			if def.id == actionId then
+				return true
+			end
+		end
+		for _, def in ipairs(ESP_DEFS) do
 			if def.id == actionId then
 				return true
 			end
@@ -5168,6 +5207,9 @@ V3.Keybinds = (function()
 		for _, def in ipairs(WINDOW_DEFS) do
 			table.insert(list, { id = def.id, title = def.title, desc = def.desc, group = "window" })
 		end
+		for _, def in ipairs(ESP_DEFS) do
+			table.insert(list, { id = def.id, title = def.title, desc = def.desc, group = "esp" })
+		end
 		if V3.Nav and V3.Nav.list then
 			for _, def in ipairs(V3.Nav.list()) do
 				table.insert(list, {
@@ -5184,6 +5226,11 @@ V3.Keybinds = (function()
 
 	function kb.titleFor(actionId)
 		for _, def in ipairs(WINDOW_DEFS) do
+			if def.id == actionId then
+				return def.title
+			end
+		end
+		for _, def in ipairs(ESP_DEFS) do
 			if def.id == actionId then
 				return def.title
 			end
@@ -7957,7 +8004,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (2704 lines)
+-- MODULE: 16_ninja_esp.luau (3045 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -8039,6 +8086,16 @@ do
 -- "???" and your stats show Hidden until 15.
 -- Your own stats (village, age, clan, eyes, traits) show on the Ninja page and
 -- refresh live, with the ESP on or off.
+-- ESP options (3.16.0): tracers draw a line from the bottom center of the screen
+-- to each player and boss box. Health bars sit on the left of player and boss
+-- boxes and change color with health (green, amber, red). Village colors use the
+-- VillageColor of the player's village when the world list has one; friendly
+-- players stay green. Rare eyes (Rinnegan or Mangekyo) get a gold box and label,
+-- an optional toast and sound once per character, and an optional filter that
+-- hides other players. Hide friendly skips players in your own village. Compact
+-- labels show one line. The Live Readout gains the nearest ore and the ore
+-- types in range from the sorted ore list; the page can copy your stats or a
+-- full session report.
 -- Speed: player label text is cached per character and rebuilt only when the
 -- distance or the character info changes. Ore candidates (distance filter and
 -- sort) refresh 10 times a second; each frame only projects the sorted list.
@@ -8098,7 +8155,9 @@ V3.NinjaEsp = (function()
 	local BOX_STROKE_BASE = 0.1
 	local BOX_Z_BASE = 2
 	local BOX_Z_SLOTS = ORE_POOL + PLAYER_POOL + BOSS_POOL
-	local LABEL_ZINDEX = BOX_Z_BASE + BOX_Z_SLOTS
+	local TRACER_ZINDEX = 1
+	local HEALTH_ZINDEX = BOX_Z_BASE + BOX_Z_SLOTS + 1
+	local LABEL_ZINDEX = BOX_Z_BASE + BOX_Z_SLOTS + 3
 
 	local state = {
 		__xtraa = true,
@@ -8113,6 +8172,9 @@ V3.NinjaEsp = (function()
 		info = {}, pruneAt = 0, localVillage = nil, localVillageKey = nil, localVillageNamed = false, localVillageAt = -100,
 		villageNames = {}, villageColors = {}, villageAt = -100, teamsOn = false, localTeam = nil,
 		shownOres = 0, shownPlayers = 0, shownBosses = 0, shownPointers = 0, localChar = nil,
+		rareSeen = setmetatable({}, { __mode = "k" }), sessionSeen = setmetatable({}, { __mode = "k" }),
+		session = { players = 0, rare = 0, bosses = 0, peakPlayers = 0, peakOres = 0 },
+		oreTypes = {}, oreTypeText = nil,
 	}
 
 	-- Plain accessors keep pcall calls free of closures.
@@ -8642,10 +8704,24 @@ V3.NinjaEsp = (function()
 		-- Player labels can still cut a rare over-long line with an ellipsis, so text
 		-- never draws outside the label.
 		if prefix == "Player" then label.TextTruncate = Enum.TextTruncate.AtEnd end
+		-- Players and bosses get a tracer line and a health bar. Ore entries keep
+		-- only their box and label.
+		local line, hpBg, hpFill = nil, nil, nil
+		if prefix ~= "Ore" then
+			line = Theme.frame(layer, prefix .. "Tracer" .. index, 0, 0, 1, 2, IRON_COLOR, 0, 0.2, TRACER_ZINDEX)
+			line.AnchorPoint = Vector2.new(0.5, 0.5)
+			line.Visible = false
+			hpBg = Theme.frame(layer, prefix .. "HpBg" .. index, 0, 0, 6, 10, P.MidnightDeep, 2, 0.25, HEALTH_ZINDEX)
+			hpBg.Visible = false
+			hpFill = Theme.frame(hpBg, "Fill", 1, 1, 4, 8, P.Green, 1, 0)
+		end
 		entry = {
 			box = box, boxStroke = boxStroke, label = label,
+			line = line, hpBg = hpBg, hpFill = hpFill,
 			x = -1, y = -1, w = -1, h = -1, lx = -1, ly = -1, lw = -1, lh = -1, text = "", color = nil,
 			bz = 0, bfade = 0,
+			lnx = -1, lny = -1, lnlen = -1, lnrot = nil, lcol = nil, lnvis = false,
+			hpx = -1, hpy = -1, hph = -1, hpfh = -1, hpfillpos = -1, hpcol = nil, hpvis = false,
 		}
 		pool[index] = entry
 		return entry
@@ -8692,6 +8768,92 @@ V3.NinjaEsp = (function()
 			entry.label.TextColor3 = color
 		end
 		if entry.label.Visible ~= true then entry.label.Visible = true end
+	end
+
+	-- Tracers: a thin line from the bottom center of the screen to the bottom
+	-- center of a box. The frame sits at the line midpoint with AnchorPoint 0.5,
+	-- so Rotation turns it around its middle.
+	local function placeTracer(entry, sx, sy, ex, ey, color, show)
+		local line = entry.line
+		if line == nil then return end
+		local visible = show == true
+		local px, py, len, rot = 0, 0, 0, 0
+		if visible then
+			local dx, dy = ex - sx, ey - sy
+			len = math.sqrt(dx * dx + dy * dy)
+			if len < 8 then
+				visible = false
+			else
+				px = math.floor((sx + ex) * 0.5 + 0.5)
+				py = math.floor((sy + ey) * 0.5 + 0.5)
+				rot = math.deg(math.atan2(dy, dx))
+				if rot > 180 then rot -= 360 elseif rot < -180 then rot += 360 end
+				rot = math.floor(rot * 10 + 0.5) / 10
+				len = math.ceil(len)
+			end
+		end
+		if entry.lnvis ~= visible then
+			entry.lnvis = visible
+			line.Visible = visible
+		end
+		if not visible then return end
+		if entry.lnx ~= px or entry.lny ~= py then
+			entry.lnx, entry.lny = px, py
+			line.Position = UDim2.fromOffset(px, py)
+		end
+		if entry.lnlen ~= len then
+			entry.lnlen = len
+			line.Size = UDim2.fromOffset(len, 2)
+		end
+		if entry.lnrot ~= rot then
+			entry.lnrot = rot
+			line.Rotation = rot
+		end
+		if entry.lcol ~= color then
+			entry.lcol = color
+			line.BackgroundColor3 = color
+		end
+	end
+
+	-- Health bars: a 6 px bar on the left of a box. The fill height follows the
+	-- health ratio; the color is green above 50%, amber above 25% and red below.
+	local function placeHealth(entry, left, top, height, ratio, show)
+		local bg, fill = entry.hpBg, entry.hpFill
+		if bg == nil then return end
+		local visible = show == true and ratio ~= nil
+		if visible then
+			ratio = math.clamp(ratio, 0, 1)
+			if ratio <= 0 then visible = false end
+		end
+		if entry.hpvis ~= visible then
+			entry.hpvis = visible
+			bg.Visible = visible
+		end
+		if not visible then return end
+		local bx = left - 9
+		local bh = math.max(12, math.floor(height))
+		if entry.hpx ~= bx or entry.hpy ~= top then
+			entry.hpx, entry.hpy = bx, top
+			bg.Position = UDim2.fromOffset(bx, top)
+		end
+		if entry.hph ~= bh then
+			entry.hph = bh
+			bg.Size = UDim2.fromOffset(6, bh)
+		end
+		local inner = bh - 2
+		local fillH = math.floor(inner * ratio + 0.5)
+		if fillH < 1 then fillH = 1 end
+		local fillY = 1 + inner - fillH
+		if entry.hpfh ~= fillH or entry.hpfillpos ~= fillY then
+			entry.hpfh, entry.hpfillpos = fillH, fillY
+			fill.Size = UDim2.fromOffset(4, fillH)
+			fill.Position = UDim2.fromOffset(1, fillY)
+		end
+		local color = ratio > 0.5 and P.Green or (ratio > 0.25 and P.Amber or P.Red)
+		if entry.hpcol ~= color then
+			entry.hpcol = color
+			fill.BackgroundColor3 = color
+		end
 	end
 
 	-- Label layout -------------------------------------------------------------------
@@ -8859,6 +9021,14 @@ V3.NinjaEsp = (function()
 			local entry = pool[index]
 			if entry.box.Visible then entry.box.Visible = false end
 			if entry.label.Visible then entry.label.Visible = false end
+			if entry.line ~= nil and entry.line.Visible then
+				entry.line.Visible = false
+				entry.lnvis = false
+			end
+			if entry.hpBg ~= nil and entry.hpBg.Visible then
+				entry.hpBg.Visible = false
+				entry.hpvis = false
+			end
 		end
 	end
 
@@ -8897,6 +9067,8 @@ V3.NinjaEsp = (function()
 		local rocks = state.rocks
 		local cand = state.oreCand
 		local count = 0
+		local types = state.oreTypes
+		local typeCount = 0
 		local index = #rocks
 		while index >= 1 do
 			local rock = rocks[index]
@@ -8915,12 +9087,48 @@ V3.NinjaEsp = (function()
 					end
 					item.rock = rock
 					item.d = distSq
+					-- Ore finder: count the ores of each type in range.
+					local found = nil
+					for t = 1, typeCount do
+						if types[t].name == rock.pretty then found = types[t] break end
+					end
+					if found ~= nil then
+						found.n += 1
+					elseif typeCount < 12 then
+						typeCount += 1
+						found = types[typeCount]
+						if found == nil then
+							found = {}
+							types[typeCount] = found
+						end
+						found.name, found.n = rock.pretty, 1
+					end
 				end
 			end
 			index -= 1
 		end
 		for extra = count + 1, #cand do cand[extra] = nil end
 		if count > 1 then table.sort(cand, byDistance) end
+		if typeCount == 0 then
+			state.oreTypeText = nil
+		else
+			-- Most common type first, top three, then +N more.
+			for a = 1, typeCount - 1 do
+				for b = a + 1, typeCount do
+					if types[b].n > types[a].n then types[a], types[b] = types[b], types[a] end
+				end
+			end
+			local top = math.min(typeCount, 3)
+			local parts = {}
+			for t = 1, top do
+				parts[t] = types[t].name .. " " .. tostring(types[t].n)
+			end
+			local text = table.concat(parts, ", ")
+			if typeCount > top then
+				text ..= " +" .. tostring(typeCount - top) .. " more"
+			end
+			state.oreTypeText = text
+		end
 		state.oreCandCount = count
 		state.oreCandAt = now
 		state.oreCandIron = ironOnly
@@ -8968,6 +9176,7 @@ V3.NinjaEsp = (function()
 		end
 		hideEntries(state.orePool, shown + 1)
 		state.shownOres = shown
+		if shown > state.session.peakOres then state.session.peakOres = shown end
 	end
 
 	-- Bosses --------------------------------------------------------------------------
@@ -9253,6 +9462,22 @@ V3.NinjaEsp = (function()
 		end
 	end
 
+	-- Rare eye alert: one toast and sound when a player with Rinnegan or
+	-- Mangekyo eyes first shows in Player ESP range, once per character.
+	local function announceRare(info, dist)
+		local name = info.title or "A player"
+		local eye = info.rareEye or info.rare
+		if type(eye) == "string" and #eye > 80 then eye = string.sub(eye, 1, 77) .. "..." end
+		local text = name .. " has " .. tostring(eye) .. ", " .. tostring(dist) .. " studs away."
+		local notifications = V3.Notifications
+		if notifications ~= nil and type(notifications.push) == "function" then
+			pcall(notifications.push, "warning", "Rare eye spotted", text, { sound = "notify", hold = 5 })
+		end
+		if type(Core.logActivity) == "function" then
+			pcall(Core.logActivity, "Rare eye: " .. name .. ", " .. tostring(eye), "esp")
+		end
+	end
+
 	-- draw = false only tracks bosses and sends spawn alerts (Boss ESP off,
 	-- Boss alerts on). alertOn = false still marks new boss models as seen, so a
 	-- boss that is already in the world does not alert when the switch turns on.
@@ -9261,6 +9486,9 @@ V3.NinjaEsp = (function()
 	local function updateBosses(ctx, draw, alertOn)
 		local cam, vp, focus = ctx.cam, ctx.vp, ctx.focus
 		local bosses = state.bosses
+		local st = Settings.state
+		local tracersOn = st.ncTracers == true
+		local healthOn = st.ncHealthBars == true
 		local shown, pointers = 0, 0
 		state.edgeCount = 0
 		local index = #bosses
@@ -9302,6 +9530,7 @@ V3.NinjaEsp = (function()
 						if boss.alerted ~= true then
 							boss.alerted = true
 							state.bossSeen[model] = true
+							state.session.bosses += 1
 							if alertOn then announceBoss(boss, dist) end
 						end
 						if draw then
@@ -9325,6 +9554,9 @@ V3.NinjaEsp = (function()
 								local bw, bh = math.floor(boxW), math.floor(boxH)
 								placeBox(entry, left, top, bw, bh, BOSS_COLOR)
 								queueBox(entry, left, top, bw, bh, distSq)
+								local ratio = (boss.hp ~= nil and boss.maxHp ~= nil and boss.maxHp > 0) and math.clamp(boss.hp / boss.maxHp, 0, 1) or nil
+								placeHealth(entry, left, top, bh, ratio, healthOn)
+								placeTracer(entry, vp.X * 0.5, vp.Y, left + bw * 0.5, top + bh, BOSS_COLOR, tracersOn)
 								queueLabel(entry, math.floor(cx - BOSS_LABEL_W * 0.5), top - BOSS_LABEL_H - 2, BOSS_LABEL_W, BOSS_LABEL_H, text, BOSS_COLOR, distSq, BOSS_STACK_ROWS)
 							elseif pointers < BOSS_POOL then
 								local ex, ey = edgePoint(cam, vp, pos)
@@ -10288,6 +10520,11 @@ V3.NinjaEsp = (function()
 		end
 		if vkey == "i0" and not state.teamsOn then vkey, vtext, vnamed = nil, nil, false end
 		info.village = vtext
+		info.villageColor = nil
+		if type(vkey) == "string" and string.sub(vkey, 1, 1) == "i" then
+			local vid = tonumber(string.sub(vkey, 2))
+			if vid ~= nil and vid ~= 0 then info.villageColor = state.villageColors[vid] end
+		end
 		info.eye = attrText(char, "Eye")
 		info.owned = attrText(char, "EyesOwned")
 		info.eyeHints = eyeHints(char)
@@ -10315,6 +10552,17 @@ V3.NinjaEsp = (function()
 		local maxUsable = PLAYER_LABEL_MAX_W - LABEL_TEXT_PAD
 		local primaryFull, primaryShort, extrasFull, extrasShort = eyeParts(info)
 		local count = #extrasFull
+		-- Rare eyes are Rinnegan and Mangekyo (any owner or Eternal). The flag is
+		-- kept per character and rebuilt with the rest of the info.
+		local eyeFull = eyeText(primaryFull, extrasFull, count)
+		info.rare, info.rareEye = nil, nil
+		local eyeLower = string.lower(eyeFull)
+		if string.find(eyeLower, "rinnegan", 1, true) ~= nil then
+			info.rare = "Rinnegan"
+		elseif string.find(eyeLower, "mangekyo", 1, true) ~= nil then
+			info.rare = "Mangekyo"
+		end
+		if info.rare ~= nil then info.rareEye = eyeFull end
 		local primary, extras = primaryFull, extrasFull
 		local line = eyePrefix .. eyeText(primary, extras, count)
 		local width = lineWidth(line)
@@ -10374,6 +10622,15 @@ V3.NinjaEsp = (function()
 
 	local function updatePlayers(s, ctx, rangeSq)
 		local cam, vp, focus = ctx.cam, ctx.vp, ctx.focus
+		local tracersOn = s.ncTracers == true
+		local healthOn = s.ncHealthBars == true
+		local hideFriendly = s.ncHideFriendly == true
+		local rareOnly = s.ncRareOnly == true
+		local rareGold = s.ncRareEyes == true
+		local rareAlert = s.ncRareAlert == true
+		local villageColors = s.ncVillageColors == true
+		local compact = s.ncCompactLabels == true
+		local session = state.session
 		local shown = 0
 		local okList, players = pcall(playersNow)
 		if okList and type(players) == "table" then
@@ -10389,15 +10646,49 @@ V3.NinjaEsp = (function()
 							local distSq = dx * dx + dy * dy + dz * dz
 							if distSq <= rangeSq then
 								local alive = true
+								local hp, maxHp = nil, nil
 								local okHum, hum = pcall(findHumanoid, char)
 								if okHum and hum ~= nil then
-									local okH, hp = pcall(readHealth, hum)
-									if okH and type(hp) == "number" and hp <= 0 then alive = false end
+									local okH, hpRaw = pcall(readHealth, hum)
+									if okH and type(hpRaw) == "number" then
+										hp = hpRaw
+										if hpRaw <= 0 then alive = false end
+									end
+									local okM, maxRaw = pcall(readMaxHealth, hum)
+									if okM and type(maxRaw) == "number" and maxRaw > 0 and maxRaw == maxRaw then
+										maxHp = maxRaw
+									end
 								end
 								local hx, hy = nil, nil
+								local dist = nil
 								local info = nil
 								if alive then
 									info = infoFor(plr, char)
+									if info ~= nil then
+										if info.title == nil then
+											local shownName = plr.DisplayName
+											info.title = (type(shownName) == "string" and shownName ~= "") and shownName or tostring(plr.Name or char.Name or "Player")
+										end
+										dist = math.floor(math.sqrt(distSq) + 0.5)
+										-- Session counts cover every player in range, even one a
+										-- filter hides from the screen.
+										if state.sessionSeen[char] ~= true then
+											state.sessionSeen[char] = true
+											session.players += 1
+										end
+										-- Rare eye alert: once per character while it is in range.
+										if info.rare ~= nil and state.rareSeen[char] ~= true then
+											state.rareSeen[char] = true
+											session.rare += 1
+											if rareAlert then announceRare(info, dist) end
+										end
+										-- Filters hide a player before any draw work.
+										if (hideFriendly and info.friendly == true) or (rareOnly and info.rare == nil) then
+											info = nil
+										end
+									end
+								end
+								if info ~= nil then
 									local topY = pos.Y + TOP_FALLBACK
 									local head = info.head
 									if head ~= nil and head.Parent ~= nil then
@@ -10421,16 +10712,31 @@ V3.NinjaEsp = (function()
 											shown += 1
 											local entry = ensureEntry(state.playerPool, shown, "Player", PLAYER_LABEL_W, PLAYER_LABEL_H)
 											local bw, bh = math.floor(boxW), math.floor(boxH)
-											if info.title == nil then
-												local shownName = plr.DisplayName
-												info.title = (type(shownName) == "string" and shownName ~= "") and shownName or tostring(plr.Name or char.Name or "Player")
+											-- Box color: FRIENDLY green, then rare eye gold, then the
+											-- village color when the world list has one.
+											local boxColor = info.color
+											local labelColor = info.color
+											if boxColor == nil and rareGold and info.rare ~= nil then
+												boxColor, labelColor = P.Amber, P.Amber
 											end
-											placeBox(entry, left, top, bw, bh, info.color or PLAYER_COLOR)
+											if boxColor == nil and villageColors and info.villageColor ~= nil then
+												boxColor = info.villageColor
+											end
+											if boxColor == nil then boxColor = PLAYER_COLOR end
+											if labelColor == nil then labelColor = P.SoftWhite end
+											placeBox(entry, left, top, bw, bh, boxColor)
 											queueBox(entry, left, top, bw, bh, distSq)
-											local dist = math.floor(math.sqrt(distSq) + 0.5)
+											local ratio = (hp ~= nil and maxHp ~= nil and hp > 0) and math.clamp(hp / maxHp, 0, 1) or nil
+											placeHealth(entry, left, top, bh, ratio, healthOn)
+											placeTracer(entry, vp.X * 0.5, vp.Y, left + bw * 0.5, top + bh, boxColor, tracersOn)
 											local labelText = labelFor(info, dist)
 											local labelW = info.labelW or PLAYER_LABEL_W
-											queueLabel(entry, math.floor(cx - labelW * 0.5), top - PLAYER_LABEL_H - 2, labelW, PLAYER_LABEL_H, labelText, info.color or P.SoftWhite, distSq, STACK_ROWS, info.line1, info.compactW, cx)
+											if compact then
+												local cw = info.compactW or PLAYER_LABEL_W
+												queueLabel(entry, math.floor(cx - cw * 0.5), top - COMPACT_H - 2, cw, COMPACT_H, info.line1, labelColor, distSq, COMPACT_ROWS)
+											else
+												queueLabel(entry, math.floor(cx - labelW * 0.5), top - PLAYER_LABEL_H - 2, labelW, PLAYER_LABEL_H, labelText, labelColor, distSq, STACK_ROWS, info.line1, info.compactW, cx)
+											end
 										end
 									end
 								end
@@ -10442,12 +10748,10 @@ V3.NinjaEsp = (function()
 		end
 		hideEntries(state.playerPool, shown + 1)
 		state.shownPlayers = shown
+		if shown > session.peakPlayers then session.peakPlayers = shown end
 	end
 
 	-- Public API -----------------------------------------------------------------------
-	-- Exact text the Ninja page sample label shows for a 1 Tomoe Sharingan.
-	Esp.sampleEye = eyeLabel({ eye = "Sharingan", eyeHints = { stage = 1 } })
-
 	function Esp.start()
 		state.localVillageAt = -100
 	end
@@ -10461,6 +10765,11 @@ V3.NinjaEsp = (function()
 		local bossOn = s.ncBossEsp == true
 		local alertOn = s.ncBossAlert == true
 		local drawOn = oreOn or playerOn or bossOn
+		if not oreOn then
+			state.oreCandCount = 0
+			state.oreCandAt = -100
+			state.oreTypeText = nil
+		end
 		if not drawOn and not alertOn then
 			hideLayer()
 			return
@@ -10493,8 +10802,6 @@ V3.NinjaEsp = (function()
 			updateOres(s, ctx, rangeSq)
 		else
 			state.shownOres = 0
-			state.oreCandCount = 0
-			state.oreCandAt = -100
 			hideEntries(state.orePool, 1)
 		end
 		if playerOn then
@@ -10623,6 +10930,16 @@ V3.NinjaEsp = (function()
 		local s = Settings.state
 		local _, myVillage, named = localVillageNow()
 		if named ~= true then myVillage = nil end
+		-- Ore finder: the ore list is sorted nearest first, so item 1 is the
+		-- nearest ore in range that passes the iron filter.
+		local oreOn = s.ncOreEsp == true
+		local nearest = nil
+		if oreOn and state.oreCandCount > 0 then
+			local item = state.oreCand[1]
+			if item ~= nil and item.rock ~= nil then
+				nearest = tostring(item.rock.pretty) .. ", " .. tostring(math.floor(math.sqrt(item.d) + 0.5)) .. " st"
+			end
+		end
 		return {
 			oreEsp = s.ncOreEsp == true,
 			ironOnly = s.ncOreIronOnly == true,
@@ -10637,8 +10954,75 @@ V3.NinjaEsp = (function()
 			rocks = #state.rocks,
 			range = s.ncEspRange or Core.GAME_DEFAULTS.ncEspRange,
 			myVillage = myVillage,
+			nearestOre = nearest,
+			oreTypes = oreOn and state.oreTypeText or nil,
+			session = {
+				time = state.time,
+				players = state.session.players,
+				rare = state.session.rare,
+				bosses = state.session.bosses,
+				peakPlayers = state.session.peakPlayers,
+				peakOres = state.session.peakOres,
+			},
 			own = Esp.ownStats(),
 		}
+	end
+
+	-- One-line copy of your stats for the Copy Stats button. It mirrors the
+	-- Your Stats rows: Hidden until 15 while the game masks a value.
+	function Esp.statsText()
+		local own = Esp.ownStats()
+		local _, myVillage, villageNamed = localVillageNow()
+		if villageNamed ~= true then myVillage = nil end
+		local reveal = tonumber(own.revealAge) or REVEAL_AGE
+		local young = type(own.age) == "number" and own.age < reveal
+		local hidden = "Hidden until " .. tostring(reveal)
+		local clan = own.clan
+		if clan == nil then
+			if young then
+				clan = hidden
+			elseif own.clanMasked == true then
+				clan = "Hidden"
+			else
+				clan = "?"
+			end
+		end
+		local eyes = own.eyes
+		if eyes == nil then
+			if own.hiddenTrait == true then
+				eyes = "Maybe Rinnegan (trait ???)"
+			elseif young then
+				eyes = hidden
+			elseif own.eyesNone == true then
+				eyes = "none"
+			else
+				eyes = "?"
+			end
+		end
+		return "Village " .. tostring(myVillage or "Not found")
+			.. "  |  Age " .. (type(own.age) == "number" and tostring(own.age) or "?")
+			.. "  |  Clan " .. tostring(clan)
+			.. "  |  Eyes " .. tostring(eyes)
+			.. "  |  Traits " .. tostring(own.traits or "?")
+	end
+
+	-- Full ESP report for the Copy Report button: your stats, switches, what is
+	-- on screen now and the session totals.
+	function Esp.report()
+		local s = Settings.state
+		local st = Esp.getState()
+		local function onOff(v) return v == true and "on" or "off" end
+		local lines = {}
+		lines[#lines + 1] = "XTRAA V3 ESP Report  " .. Core.dateStamp("%Y-%m-%d %H:%M")
+		lines[#lines + 1] = "Your stats: " .. Esp.statsText()
+		lines[#lines + 1] = "ESP: Ore " .. onOff(s.ncOreEsp) .. ", Player " .. onOff(s.ncPlayerEsp) .. ", Boss " .. onOff(s.ncBossEsp) .. ", Boss alerts " .. onOff(s.ncBossAlert) .. ", Range " .. tostring(st.range) .. " st"
+		lines[#lines + 1] = "Options: Tracers " .. onOff(s.ncTracers) .. ", Health bars " .. onOff(s.ncHealthBars) .. ", Hide friendly " .. onOff(s.ncHideFriendly) .. ", Village colors " .. onOff(s.ncVillageColors)
+		lines[#lines + 1] = "Options: Rare eye gold " .. onOff(s.ncRareEyes) .. ", Rare eye alert " .. onOff(s.ncRareAlert) .. ", Rare eyes only " .. onOff(s.ncRareOnly) .. ", Compact labels " .. onOff(s.ncCompactLabels)
+		lines[#lines + 1] = "On screen: " .. tostring(st.ores) .. " ores, " .. tostring(st.players) .. " players, " .. tostring((st.bosses or 0) + (st.bossPointers or 0)) .. " bosses"
+		lines[#lines + 1] = "Ore finder: nearest " .. tostring(st.nearestOre or "--") .. ", types " .. tostring(st.oreTypes or "--")
+		local ses = st.session or {}
+		lines[#lines + 1] = "Session " .. Core.formatUptime(ses.time or 0) .. ": players seen " .. tostring(ses.players or 0) .. ", rare eyes " .. tostring(ses.rare or 0) .. ", bosses seen " .. tostring(ses.bosses or 0) .. ", peak " .. tostring(ses.peakPlayers or 0) .. " players, " .. tostring(ses.peakOres or 0) .. " ores"
+		return table.concat(lines, "\n")
 	end
 
 	function Esp.destroy()
@@ -10647,6 +11031,10 @@ V3.NinjaEsp = (function()
 		pcall(disconnectOne, state.connAdded)
 		state.connAdded = nil
 		state.oreCand, state.labelCand, state.boxCand = {}, {}, {}
+		state.oreTypes, state.oreTypeText = {}, nil
+		state.rareSeen = setmetatable({}, { __mode = "k" })
+		state.sessionSeen = setmetatable({}, { __mode = "k" })
+		state.session = { players = 0, rare = 0, bosses = 0, peakPlayers = 0, peakOres = 0 }
 		state.labelCount, state.boxCount = 0, 0
 		state.rocks, state.rockSet, state.info = {}, {}, {}
 		state.rockRes, state.rockEventsOk = nil, nil
@@ -11952,7 +12340,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 27_page_keybinds.luau (288 lines)
+-- MODULE: 27_page_keybinds.luau (296 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Keybind Manager
@@ -11972,7 +12360,7 @@ do
 		build = function(host)
 			local page = Theme.frame(host, "Page_keybinds", 0, 0, Ui.W, Ui.H, P.Black, 0, 1)
 			local refs = { resetArmed = false, activeCapture = nil }
-			local header = Ui.header(page, "Keybind Manager", "Window shortcuts and quick page jumps, saved in XTRAA_V3.cfg", {
+			local header = Ui.header(page, "Keybind Manager", "Window, ESP and page shortcuts, saved in XTRAA_V3.cfg", {
 				icon = "keybinds",
 				pill = { text = "0 BOUND", color = P.CobaltSoft, width = 110 },
 			})
@@ -12014,9 +12402,14 @@ do
 				end
 				clearChildren(scroll)
 				local actions = Keybinds.actions()
-				local byGroup = { window = {}, nav = {} }
+				local byGroup = { window = {}, esp = {}, nav = {} }
 				for _, action in ipairs(actions) do
-					local group = action.group == "window" and "window" or "nav"
+					local group = "nav"
+					if action.group == "window" then
+						group = "window"
+					elseif action.group == "esp" then
+						group = "esp"
+					end
 					table.insert(byGroup[group], action)
 				end
 				local boundCount = 0
@@ -12072,6 +12465,9 @@ do
 				end
 				addSection("WINDOW SHORTCUTS", "Open, close, minimize and restore")
 				addRows(byGroup.window)
+				y += 8
+				addSection("ESP SHORTCUTS", "Toggle ESP from the keyboard")
+				addRows(byGroup.esp)
 				y += 8
 				addSection("PAGE SHORTCUTS", "Jump to any page from the keyboard")
 				addRows(byGroup.nav)
@@ -14476,15 +14872,17 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 35_page_ninja.luau (437 lines)
+-- MODULE: 35_page_ninja.luau (495 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Page: Ninja Civilization ESP
--- The only cheat page in this build. It holds the ESP switches (ore, players,
--- bosses and boss spawn alerts), the ESP range, your own stats (village, age,
--- clan, eyes, traits; clan and eyes also from early clues when masked), a Player
--- Labels guide, a Live Readout and ESP notes. Every switch saves to the game
--- profile.
+-- The only cheat page in this build. It holds the core ESP switches (ore,
+-- players, bosses and boss spawn alerts), the ESP options (tracers, health
+-- bars, hide friendly, village colors, rare eye gold, alert, filter and
+-- compact labels), the ESP range, your own stats (village, age, clan, eyes,
+-- traits; clan and eyes also from early clues when masked) with Copy Stats and
+-- Copy Report buttons, a label guide, a Live Readout (with the ore finder) and
+-- ESP notes. Every switch saves to the game profile.
 (function()
 	local Core = V3.Core
 	local Theme = V3.Theme
@@ -14512,9 +14910,9 @@ do
 	end
 
 	local function infoRow(parent, name, x, y, width, label, initial)
-		local row = Ui.rowShell(parent, name, x, y, width, 26, { radius = 7, transparency = 0.6, strokeTransparency = 0.7 })
-		Theme.label(row, "Label", string.upper(label), 10, 0, 104, 26, 7, P.Muted, true)
-		local value = Theme.label(row, "Value", initial or "--", 110, 0, width - 120, 26, 9, P.Text, true, Theme.RIGHT)
+		local row = Ui.rowShell(parent, name, x, y, width, 20, { radius = 5, transparency = 0.6, strokeTransparency = 0.7 })
+		Theme.label(row, "Label", string.upper(label), 10, 0, 104, 20, 7, P.Muted, true)
+		local value = Theme.label(row, "Value", initial or "--", 110, 0, width - 120, 20, 9, P.Text, true, Theme.RIGHT)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		return row, value
 	end
@@ -14522,9 +14920,9 @@ do
 	-- Own-stat row: a narrower label column leaves more room for eye names
 	-- like Madara Rinnegan (Limbo) +Byakugan.
 	local function statRow(parent, name, x, y, width, label, initial)
-		local row = Ui.rowShell(parent, name, x, y, width, 26, { radius = 7, transparency = 0.6, strokeTransparency = 0.7 })
-		Theme.label(row, "Label", string.upper(label), 10, 0, 80, 26, 7, P.Muted, true)
-		local value = Theme.label(row, "Value", initial or "--", 88, 0, width - 98, 26, 9, P.Text, true, Theme.RIGHT)
+		local row = Ui.rowShell(parent, name, x, y, width, 24, { radius = 7, transparency = 0.6, strokeTransparency = 0.7 })
+		Theme.label(row, "Label", string.upper(label), 10, 0, 80, 24, 7, P.Muted, true)
+		local value = Theme.label(row, "Value", initial or "--", 88, 0, width - 98, 24, 9, P.Text, true, Theme.RIGHT)
 		value.TextTruncate = Enum.TextTruncate.AtEnd
 		return row, value
 	end
@@ -14615,7 +15013,7 @@ do
 	end
 
 	local function buildControl(page, refs)
-		local control = Theme.panel(page, "NC_Control", 0, 118, W, 146, {
+		local control = Theme.panel(page, "NC_Control", 0, 118, W, 224, {
 			radius = 14,
 			top = Color3.fromRGB(26, 19, 48),
 			bottom = Color3.fromRGB(12, 9, 24),
@@ -14626,14 +15024,15 @@ do
 		Theme.stroke(badge, P.CobaltBright, 0.4, 1)
 		Theme.icon(badge, "ninja", 8, 8, 22, P.CobaltSoft, "Icon_controlNinja")
 		Theme.label(control, "Title", "Ninja Civilization ESP", 62, 8, 460, 22, 14, P.Text, true)
-		local sub = Theme.label(control, "Sub", "Ore rocks, players, bosses and spawn alerts. Only your own client changes.", 62, 30, 600, 16, 9, P.Muted, false)
+		local sub = Theme.label(control, "Sub", "Ore rocks, players, bosses, spawn alerts and ESP options. Only your own client changes.", 62, 30, 640, 16, 9, P.Muted, false)
 		sub.TextTruncate = Enum.TextTruncate.AtEnd
 		local summary = Theme.label(control, "ControlSummary", "", 600, 12, 390, 18, 8.5, P.Muted, true, Theme.RIGHT)
 		summary.TextTruncate = Enum.TextTruncate.AtEnd
 		refs.summary = summary
 
-		-- ESP switches, Boss alerts and the ESP range live in this Ninja Civilization card.
-		local espGroup = Theme.panel(control, "NinjaEspGroup", 8, 62, W - 16, 74, {
+		-- Core ESP switches and the range sit in row 1. Row 2 and row 3 hold the
+		-- eight ESP options. Tooltips keep every cell short and clear.
+		local espGroup = Theme.panel(control, "NinjaEspGroup", 8, 56, W - 16, 160, {
 			radius = 10,
 			top = P.Tile,
 			bottom = P.Tile,
@@ -14645,92 +15044,133 @@ do
 		Ui.compactToggle(espGroup, "ncOreIronOnly", 152, 10, 152, 38, "Iron ore only", { textSize = 9, tooltip = "Only show iron ore rocks" })
 		Ui.compactToggle(espGroup, "ncPlayerEsp", 310, 10, 136, 38, "Player ESP", { textSize = 9, tooltip = "Shows players with Village, Age, Clan and Eyes" })
 		Ui.compactToggle(espGroup, "ncBossEsp", 452, 10, 136, 38, "Boss ESP", { textSize = 9, tooltip = "Shows Madara, Kisame, Zabuza and One-Tail with health" })
-		Ui.compactToggle(espGroup, "ncBossAlert", 594, 10, 144, 38, "Boss alerts", { textSize = 9, tooltip = "Tells you when a boss spawns, with its name and distance. Its own sound is in Sound Effects." })
+		Ui.compactToggle(espGroup, "ncBossAlert", 594, 10, 144, 38, "Boss alerts", { textSize = 9, tooltip = "Tells you when a boss spawns, with its name and distance" })
 		local rangeRow = Ui.sliderRow(espGroup, "ncEspRange", 744, 8, 234, "ESP range", nil, function(value) return tostring(value) .. " st" end, { height = 42, controlWidth = 110 })
 		Theme.attachTooltip(rangeRow.Row, "How far to show ores and players", false)
-		local status = Theme.label(espGroup, "EspStatus", "ESP: off", 14, 54, W - 48, 14, 8, P.CobaltSoft, true)
+
+		local optX = { 10, 254, 498, 742 }
+		local optW = 236
+		Ui.compactToggle(espGroup, "ncTracers", optX[1], 54, optW, 38, "Tracers", { textSize = 9, tooltip = "Line from bottom center of screen to each box" })
+		Ui.compactToggle(espGroup, "ncHealthBars", optX[2], 54, optW, 38, "Health bars", { textSize = 9, tooltip = "Health bar left of each player and boss box" })
+		Ui.compactToggle(espGroup, "ncHideFriendly", optX[3], 54, optW, 38, "Hide friendly", { textSize = 9, tooltip = "Hide players in your own village" })
+		Ui.compactToggle(espGroup, "ncVillageColors", optX[4], 54, optW, 38, "Village colors", { textSize = 9, tooltip = "Other players use their village color" })
+		Ui.compactToggle(espGroup, "ncRareEyes", optX[1], 96, optW, 38, "Rare eye gold", { textSize = 9, tooltip = "Gold box for Rinnegan or Mangekyo eyes" })
+		Ui.compactToggle(espGroup, "ncRareAlert", optX[2], 96, optW, 38, "Rare eye alert", { textSize = 9, tooltip = "Toast and sound for a rare eye in range" })
+		Ui.compactToggle(espGroup, "ncRareOnly", optX[3], 96, optW, 38, "Rare eyes only", { textSize = 9, tooltip = "Only players with Rinnegan or Mangekyo" })
+		Ui.compactToggle(espGroup, "ncCompactLabels", optX[4], 96, optW, 38, "Compact labels", { textSize = 9, tooltip = "One line: name, distance and tag" })
+
+		local status = Theme.label(espGroup, "EspStatus", "ESP: off", 14, 140, W - 48, 14, 8, P.CobaltSoft, true)
 		status.TextTruncate = Enum.TextTruncate.AtEnd
 		refs.esp = { status = status }
 	end
 
 	local function buildLabelsCard(page, refs)
-		local c = card(page, "NinjaLabelsCard", 0, 270, 330, 390, "Your Stats and Labels", "players")
+		local c = card(page, "NinjaLabelsCard", 0, 350, 330, 310, "Your Stats and Labels", "players")
 		-- Your own stats: the game masks clan and eyes until age 15, so these rows
 		-- show the real value when the character carries it and Hidden until 15
 		-- while the game sends nothing.
 		local _, myVillage = statRow(c, "YourVillageRow", 10, 44, 310, "Your village", "?")
-		local _, myAge = statRow(c, "YourAgeRow", 10, 72, 310, "Your age", "?")
-		local _, myClan = statRow(c, "YourClanRow", 10, 100, 310, "Your clan", "?")
-		local _, myEyes = statRow(c, "YourEyesRow", 10, 128, 310, "Your eyes", "?")
-		local _, myTraits = statRow(c, "YourTraitsRow", 10, 156, 310, "Your traits", "?")
+		local _, myAge = statRow(c, "YourAgeRow", 10, 68, 310, "Your age", "?")
+		local _, myClan = statRow(c, "YourClanRow", 10, 92, 310, "Your clan", "?")
+		local _, myEyes = statRow(c, "YourEyesRow", 10, 116, 310, "Your eyes", "?")
+		local _, myTraits = statRow(c, "YourTraitsRow", 10, 140, 310, "Your traits", "?")
 		refs.myVillage, refs.myAge, refs.myClan, refs.myEyes, refs.myTraits = myVillage, myAge, myClan, myEyes, myTraits
 
-		-- Sample label, same two lines the ESP draws above a player box.
-		Theme.label(c, "SampleTitle", "SAMPLE LABEL", 14, 190, 200, 12, 7, P.Muted, true)
-		local sample = Theme.frame(c, "LabelSample", 10, 204, 310, 46, P.MidnightDeep, 8, 0.15, 3)
-		Theme.stroke(sample, P.LineSoft, 0.4, 1)
-		Theme.label(sample, "SampleLine1", "Player  |  24 st  |  FRIENDLY", 6, 4, 298, 18, 9, P.Green, true, Theme.CENTER, 4)
-		-- Same eye text the ESP draws for a 1 Tomoe Sharingan.
-		local sampleEye = (Esp ~= nil and Esp.sampleEye) or "Sharingan"
-		local sampleLine2 = Theme.label(sample, "SampleLine2", "Village Leaf  |  Age 27  |  Clan Uchiha  |  Eyes " .. tostring(sampleEye), 6, 23, 298, 18, 8, P.Subtext, false, Theme.CENTER, 4)
-		sampleLine2.TextTruncate = Enum.TextTruncate.AtEnd
+		-- Copy buttons: your five rows, or a full report with the ESP switches
+		-- and the session totals.
+		local function copyOwnStats(kind)
+			if Core.destroyed or Esp == nil then
+				return
+			end
+			local text = nil
+			if kind == "report" then
+				if Esp.report then text = Esp.report() end
+			elseif Esp.statsText then
+				text = Esp.statsText()
+			end
+			if type(text) ~= "string" or text == "" then
+				return
+			end
+			local what = kind == "report" and "ESP report" or "Your stats"
+			if Core.copyText(text, what) and V3.Notifications then
+				local message = kind == "report" and "The ESP report is on the clipboard." or "Your stats are on the clipboard."
+				V3.Notifications.push("success", "Copied", message)
+			end
+		end
 
-		Theme.wrapLabel(c, "LabelsTags", "FRIENDLY: same Village, green box. Different village: other Village, pink box. Village ?: no village data.", 14, 258, 302, 26, 8, P.Subtext, false, Theme.LEFT)
-		Theme.divider(c, "LabelsLine", 14, 290, 302, 0.5)
-		Theme.wrapLabel(c, "LabelsFoot", "Clan and Eyes show from any source the game gives: attributes, the Person window (V) and client data. The game hides them in its menus until age 15; a ??? trait before 15 can be a hidden Rinnegan. Labels also show distance and Age.", 14, 298, 302, 50, 8, P.Faint, false, Theme.LEFT)
+		local copyStats = Theme.button(c, "Button_copyStats", 10, 168, 152, 24, "Copy Stats", "secondary", function()
+			copyOwnStats("stats")
+		end, { textSize = 8, radius = 8 })
+		Theme.attachTooltip(copyStats, "Copy your five stat rows to the clipboard", false)
+		local copyReport = Theme.button(c, "Button_copyReport", 168, 168, 152, 24, "Copy Report", "secondary", function()
+			copyOwnStats("report")
+		end, { textSize = 8, radius = 8 })
+		Theme.attachTooltip(copyReport, "Copy your stats, ESP options and session totals", false)
+
+		Theme.divider(c, "LabelsLine", 14, 196, 302, 0.5)
+		Theme.wrapLabel(c, "LabelsTags", "FRIENDLY: same Village, green box. Other Village: pink box, or its village color when Village colors is on. Village ?: no village data.", 14, 202, 302, 34, 8, P.Subtext, false, Theme.LEFT)
+		Theme.wrapLabel(c, "LabelsFoot", "Clan and Eyes show from any source the game gives: attributes, the Person window (V) and client data. The game hides them in its menus until age 15; a ??? trait before 15 can be a hidden Rinnegan. Labels also show distance and Age.", 14, 240, 302, 52, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
 
 	local function buildReadoutCard(page, refs)
-		local c = card(page, "NinjaReadoutCard", 337, 270, 330, 390, "Live Readout", "stats")
-		local _, gameValue = infoRow(c, "ReadGameRow", 10, 42, 310, "Game", "--")
-		local _, oreValue = infoRow(c, "ReadOreRow", 10, 69, 310, "Ore ESP", "Off")
-		local _, playerValue = infoRow(c, "ReadPlayerRow", 10, 96, 310, "Player ESP", "Off")
-		local _, bossValue = infoRow(c, "ReadBossRow", 10, 123, 310, "Boss ESP", "Off")
-		local _, alertValue = infoRow(c, "ReadAlertRow", 10, 150, 310, "Boss alerts", "Off")
-		local _, rangeValue = infoRow(c, "ReadRangeRow", 10, 177, 310, "ESP range", "--")
-		local _, oresValue = infoRow(c, "ReadOresRow", 10, 204, 310, "Ores shown", "0")
-		local _, rocksValue = infoRow(c, "ReadRocksRow", 10, 231, 310, "Rocks tracked", "0")
-		local _, playersValue = infoRow(c, "ReadPlayersRow", 10, 258, 310, "Players shown", "0")
-		local _, bossesValue = infoRow(c, "ReadBossesRow", 10, 285, 310, "Bosses shown", "0")
-		local resetButton = Theme.button(c, "Button_resetEsp", 10, 315, 190, 26, "Reset ESP Settings", "secondary", function()
+		local c = card(page, "NinjaReadoutCard", 337, 350, 330, 310, "Live Readout", "stats")
+		local rows = {}
+		local defs = {
+			{ "ReadGameRow", "Game", "--" },
+			{ "ReadOreRow", "Ore ESP", "Off" },
+			{ "ReadPlayerRow", "Player ESP", "Off" },
+			{ "ReadBossRow", "Boss ESP", "Off" },
+			{ "ReadAlertRow", "Boss alerts", "Off" },
+			{ "ReadRangeRow", "ESP range", "--" },
+			{ "ReadOresRow", "Ores shown", "0" },
+			{ "ReadPlayersRow", "Players shown", "0" },
+			{ "ReadBossesRow", "Bosses shown", "0" },
+			{ "ReadNearestRow", "Nearest ore", "--" },
+			{ "ReadTypesRow", "Ore types", "--" },
+		}
+		for i = 1, #defs do
+			local def = defs[i]
+			local _, value = infoRow(c, def[1], 10, 42 + (i - 1) * 21, 310, def[2], def[3])
+			rows[i] = value
+		end
+		local resetButton = Theme.button(c, "Button_resetEsp", 10, 278, 190, 24, "Reset ESP Settings", "secondary", function()
 			if not Core.destroyed and Esp ~= nil and Esp.resetAll then
 				Esp.resetAll()
 				refs.lastLive = -10
 				refreshLive(refs, os.clock(), true)
 			end
 		end, { textSize = 8, radius = 8 })
-		Theme.attachTooltip(resetButton, "Resets Ore ESP, Iron ore only, Player ESP, Boss ESP, Boss alerts and ESP range in this profile", false)
-		Theme.wrapLabel(c, "ReadoutNote", "The ESP draws in its own layer under the game's menus and HUD. Boss alerts work with Boss ESP on or off.", 14, 345, 302, 40, 8, P.Faint, false)
+		Theme.attachTooltip(resetButton, "Reset every ESP switch, the range and the options", false)
 		refs.readout = {
-			game = gameValue, ore = oreValue, player = playerValue, boss = bossValue, alert = alertValue, range = rangeValue,
-			ores = oresValue, rocks = rocksValue, players = playersValue, bosses = bossesValue,
+			game = rows[1], ore = rows[2], player = rows[3], boss = rows[4], alert = rows[5], range = rows[6],
+			ores = rows[7], players = rows[8], bosses = rows[9], nearest = rows[10], types = rows[11],
 		}
 		return c
 	end
 
 	local function buildNotesCard(page, refs)
-		local c = card(page, "NinjaNotesCard", 674, 270, 330, 390, "ESP Notes", "shield")
+		local c = card(page, "NinjaNotesCard", 674, 350, 330, 310, "ESP Notes", "shield")
 		local notes = {
-			{ "Ores", "Ore ESP draws rocks from Workspace.SHC_World.Resources that have an Ore attribute. Iron ore only is on by default." },
-			{ "Players", "Player ESP shows Village, Age, Clan and Eyes up to the ESP range. Eyes show the exact eye, like 1 Tomoe Sharingan, Madara Rinnegan (Limbo); long lines drop the power in brackets. Streaming hides far players." },
-			{ "Bosses", "Boss ESP shows Madara, Kisame, Zabuza and One-Tail with health and distance. An out-of-view boss gets an edge tag. Spawn alerts give the name, distance and their own sound." },
-			{ "Crowds", "A box that overlaps a nearer box fades. A label moves up to clear another, then shows one compact line or hides." },
-			{ "This build", "Only the ESP is included. There are no dashes, stamina, chakra, interact, football or training cheats, and no server script." },
+			{ "Ores", "Ore ESP draws ore rocks in range. Live Readout names the nearest ore and the ore types in range." },
+			{ "Players", "Player ESP shows Village, Age, Clan and exact Eyes. Tracers, health bars, village colors, rare eye options and compact labels are in the options rows above." },
+			{ "Bosses", "Boss ESP shows every boss with health and an edge tag. Tracers and health bars also apply to bosses." },
+			{ "Rare eyes", "Rare eyes are Rinnegan and Mangekyo. Gold marks them, Rare eyes only filters to them, and Rare eye alert gives one toast per player (Player ESP on)." },
+			{ "This build", "Crowded boxes fade and labels stack or hide. Only the ESP is included; there is no server script." },
 		}
 		-- The line estimate stays low so every note body has room for its text and
 		-- the footer never overlaps the last note.
-		local y = 46
+		local y = 44
 		for _, note in ipairs(notes) do
 			Theme.frame(c, "NoteDot_" .. note[1], 14, y + 4, 5, 5, P.CobaltBright, 2.5, 0, 3)
 			Theme.label(c, "NoteTitle_" .. note[1], note[1], 26, y, 280, 14, 9, P.Text, true)
 			local lines = math.max(1, math.ceil(#note[2] / 52))
 			Theme.wrapLabel(c, "NoteBody_" .. note[1], note[2], 26, y + 14, 290, lines * 11 + 2, 8, P.Subtext, false, Theme.LEFT)
-			y += 14 + lines * 11 + 7
+			y += 14 + lines * 11 + 5
 		end
-		local footerY = math.max(y + 6, 340)
+		local footerY = math.min(y + 2, 284)
 		Theme.divider(c, "NotesLine", 14, footerY, 302, 0.5)
-		Theme.wrapLabel(c, "NotesFoot", "Lag tip: turn off the ESP you do not need (for example Ore ESP) to cut its work to zero.", 14, footerY + 8, 302, 28, 8, P.Faint, false, Theme.LEFT)
+		Theme.wrapLabel(c, "NotesFoot", "Lag tip: turn off an ESP you do not need to cut its work.", 14, footerY + 7, 302, 16, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
 
@@ -14871,9 +15311,21 @@ do
 			setColor(r.alert, alertOn and P.Green or P.Muted)
 			setText(r.range, tostring(st.range or Core.GAME_DEFAULTS.ncEspRange) .. " st")
 			setText(r.ores, tostring(st.ores or 0))
-			setText(r.rocks, oreOn and tostring(st.rocks or 0) or "--")
 			setText(r.players, tostring(st.players or 0))
 			setText(r.bosses, bossOn and tostring((st.bosses or 0) + (st.bossPointers or 0)) or "--")
+			if oreOn then
+				local nearest = type(st.nearestOre) == "string" and st.nearestOre or nil
+				local types = type(st.oreTypes) == "string" and st.oreTypes or nil
+				setText(r.nearest, nearest or "No ore in range")
+				setColor(r.nearest, nearest ~= nil and P.Text or P.Muted)
+				setText(r.types, types or "No ore in range")
+				setColor(r.types, types ~= nil and P.Text or P.Muted)
+			else
+				setText(r.nearest, "--")
+				setColor(r.nearest, P.Muted)
+				setText(r.types, "--")
+				setColor(r.types, P.Muted)
+			end
 		end
 	end
 
@@ -14896,7 +15348,9 @@ do
 			if page.Parent == nil then
 				return
 			end
-			if key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncBossEsp" or key == "ncBossAlert" or key == "ncOreIronOnly" or key == "ncEspRange" then
+			if key == "ncOreEsp" or key == "ncPlayerEsp" or key == "ncBossEsp" or key == "ncBossAlert" or key == "ncOreIronOnly" or key == "ncEspRange"
+				or key == "ncTracers" or key == "ncHealthBars" or key == "ncHideFriendly" or key == "ncVillageColors"
+				or key == "ncRareEyes" or key == "ncRareAlert" or key == "ncRareOnly" or key == "ncCompactLabels" then
 				refreshLive(refs, os.clock(), false)
 			end
 		end)
@@ -14919,7 +15373,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 40_boot.luau (243 lines)
+-- MODULE: 40_boot.luau (268 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Boot
@@ -15079,6 +15533,31 @@ Keybinds.perform = function(actionId)
 		Shell.minimize()
 	elseif actionId == "restore" then
 		Shell.showWindow()
+	elseif actionId == "esp_ores" or actionId == "esp_players" or actionId == "esp_bosses" or actionId == "esp_all" then
+		local state = Settings.state
+		if actionId == "esp_all" then
+			local on = not (state.ncOreEsp == true or state.ncPlayerEsp == true or state.ncBossEsp == true or state.ncBossAlert == true)
+			Settings.set("ncOreEsp", on, { source = "user", sound = false })
+			Settings.set("ncPlayerEsp", on, { source = "user", sound = false })
+			Settings.set("ncBossEsp", on, { source = "user", sound = false })
+			Settings.set("ncBossAlert", on, { source = "user", sound = false })
+			if V3.Sound then V3.Sound.play("toggle") end
+			if Notifications and type(Notifications.push) == "function" then
+				pcall(Notifications.push, "info", "ESP shortcut", "All ESP is now " .. (on and "on" or "off") .. ".")
+			end
+		else
+			local key, label = "ncOreEsp", "Ore ESP"
+			if actionId == "esp_players" then
+				key, label = "ncPlayerEsp", "Player ESP"
+			elseif actionId == "esp_bosses" then
+				key, label = "ncBossEsp", "Boss ESP"
+			end
+			local on = state[key] ~= true
+			Settings.set(key, on, { source = "user" })
+			if Notifications and type(Notifications.push) == "function" then
+				pcall(Notifications.push, "info", "ESP shortcut", label .. " is now " .. (on and "on" or "off") .. ".")
+			end
+		end
 	elseif string.sub(actionId, 1, 4) == "nav_" then
 		local pageId = string.sub(actionId, 5)
 		if Nav.hasPage(pageId) then
