@@ -79,7 +79,7 @@ local xtraaV3Ok, xtraaV3Result = xpcall(function()
 local V3 = {}
 
 -- ============================================================================
--- MODULE: 00_core.luau (1307 lines)
+-- MODULE: 00_core.luau (1330 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Core
@@ -90,7 +90,7 @@ V3.Core = (function()
 	Core.Info = {
 		Name = "XTRAA",
 		Tag = "V3",
-		Version = "3.16.0",
+		Version = "3.16.2",
 		Edition = "Midnight Elite",
 		Tagline = "PLAY  \u{2022}  CUSTOMIZE  \u{2022}  DOMINATE",
 		Subtitle = "Play. Customize. Dominate.",
@@ -770,6 +770,29 @@ V3.Core = (function()
 
 	-- Update history ------------------------------------------------------------
 	Core.Updates = {
+		{
+			version = "3.16.2",
+			date = "2027-01-02",
+			name = "Short Eye Names Update",
+			summary = "Tomoe eye names are short now: 1, 2 and 3 Tomoe Sharingan show as T1, T2 and T3. Player labels also fit their text, so short names and eyes take less room on screen.",
+			features = {
+				"Tomoe eyes show as T1, T2 or T3 on player labels, in Your eyes, in Copy Stats and in the ESP report. An eye value like 1 Tomoe Sharingan still reads as T1.",
+				"Player labels are narrower when their text is short: the label starts at 300 pixels instead of 440 and still widens up to 620 for long names or eye lines.",
+			},
+			fixes = {},
+		},
+		{
+			version = "3.16.1",
+			date = "2027-01-01",
+			name = "Name Label Fix",
+			summary = "Player and boss names no longer disappear when labels are crowded or near the top of the screen. Labels still stack without covering each other when there is room.",
+			features = {},
+			fixes = {
+				"Player and boss names stay visible while their box is on screen. A label with no free spot close to its box takes a free spot higher up the screen, then the first free row lower down the screen; when the screen is full it stays at its box top clamped on screen instead of hiding.",
+				"A player name near the top of the screen, or a group of players at the top edge, now shows in a free row on screen instead of hiding or covering other names.",
+				"An ore name above a rock that touches the top edge of the screen now starts at the screen top when that spot is free.",
+			},
+		},
 		{
 			version = "3.16.0",
 			date = "2027-01-01",
@@ -8004,7 +8027,7 @@ end)()
 end
 
 -- ============================================================================
--- MODULE: 16_ninja_esp.luau (3045 lines)
+-- MODULE: 16_ninja_esp.luau (3115 lines)
 -- ============================================================================
 do
 -- XTRAA V3 / Ninja Civilization ESP
@@ -8039,11 +8062,13 @@ do
 -- Labels stay close to their box: the nearest label takes the free spot above
 -- its box, and another label moves up at most STACK_ROWS rows to clear it.
 -- A player label with no room that close falls back to one compact line (name,
--- distance and village tag) with a smaller row height, and hides if that has no
--- room either, so stats stay near the player's head and never cover another
--- label. Ore labels are one line high and may move up to ORE_STACK_ROWS rows.
--- Boss labels are one line high and may move up to BOSS_STACK_ROWS rows, so a
--- boss label stays visible when the screen is crowded.
+-- distance and village tag) with a smaller row height. A player or boss label
+-- with no free spot close to its box takes the nearest free spot higher up the
+-- screen, then the first free row lower down the screen; when no spot is free,
+-- it stays at its box top clamped on screen and may cover another label, so a
+-- shown box always keeps its name. Ore labels are
+-- one line high and may move up to ORE_STACK_ROWS rows. Boss labels are one
+-- line high and may move up to BOSS_STACK_ROWS rows.
 -- The box top uses the character's Head part top when it exists, so the box and
 -- the label sit right above the head.
 -- Boxes stay clear of each other too: a box that overlaps a nearer box fades,
@@ -8054,27 +8079,27 @@ do
 -- A player in the local player's village gets a FRIENDLY tag and a green box; a
 -- known other village shows "Different village"; no village data shows Village ?
 -- and no tag.
--- Eye names: the Eyes field names the exact eye. A Sharingan shows "1 Tomoe
--- Sharingan", "2 Tomoe Sharingan" or "3 Tomoe Sharingan" from the Stage
--- attribute (or from the eye name itself). Mangekyo shows the owner (Itachi,
--- Sasuke, Shisui, Obito) or Eternal Mangekyo. Rinnegan shows the type and its
--- power: Madara Rinnegan (Limbo), Sasuke Rinnegan (Amenotejikara) or Pain
--- Rinnegan (Six Paths). Owner and power words come from the Eye value, the
--- EyesOwned list and any other eye attribute on the character. A name that
--- matches no known eye stays as the game writes it.
--- A player label keeps the Eyes line inside its width: when the full line is
--- too long, the power in brackets is dropped, so Sasuke Rinnegan
--- (Amenotejikara) shows as Sasuke Rinnegan. If the line still needs room, the
--- label widens a little, up to 620 pixels, and owned eyes drop from the end
--- when even that is not enough. TextService gives the line width; a rough
--- width estimate covers a client without it. Overflow text is cut with an
--- ellipsis, so text never draws outside the label.
+-- Eye names: the Eyes field names the exact eye. A Sharingan shows T1, T2 or T3
+-- (short for 1, 2 or 3 Tomoe Sharingan) from the Stage attribute (or from the
+-- eye name itself). Mangekyo shows the owner (Itachi, Sasuke, Shisui, Obito) or
+-- Eternal Mangekyo. Rinnegan shows the type and its power: Madara Rinnegan
+-- (Limbo), Sasuke Rinnegan (Amenotejikara) or Pain Rinnegan (Six Paths). Owner
+-- and power words come from the Eye value, the EyesOwned list and any other eye
+-- attribute on the character. A name that matches no known eye stays as the
+-- game writes it.
+-- A player label fits its text: it is as wide as the text needs, from 300 px
+-- up to 620 px. When the Eyes line is wider than the 440 px base (or the wider
+-- base of a long name), the power in brackets is dropped first, so Sasuke
+-- Rinnegan (Amenotejikara) shows as Sasuke Rinnegan; owned eyes drop from the
+-- end when the line still needs more than 620 px. TextService gives the line
+-- width; a rough width estimate covers a client without it. Overflow text is
+-- cut with an ellipsis, so text never draws outside the label.
 -- Early clan and eyes: the game hides Clan and Eyes in its own menus until age
 -- 15 (Surname reads "???", the Person window says Clan: Shows at 15). The
 -- character can still carry the rolled clan in the Clan attribute (the game's
 -- reroll check reads it), other clan attributes or the Traits text, and the eye
 -- in Eye, EyesOwned and Stage. Player ESP reads all of them. Before age 15 (or
--- when the age is unknown), Stage 1-3 shows 1-3 Tomoe Sharingan even when Eye
+-- when the age is unknown), Stage 1-3 shows T1-T3 even when Eye
 -- reads None (an assumption from player dumps, not confirmed in game). A masked
 -- eye reads as unknown, never as none.
 -- Early clues: when those are all masked or missing, your stats also look for the
@@ -8140,7 +8165,8 @@ V3.NinjaEsp = (function()
 	local GUI_NAME = "XTRAA_V3_NinjaESP"
 	local GUI_ORDER = -1
 	local ORE_LABEL_W, ORE_LABEL_H = 180, 14
-	local PLAYER_LABEL_W, PLAYER_LABEL_H = 440, 30
+	local PLAYER_LABEL_MIN_W = 300
+	local PLAYER_LABEL_BASE_W, PLAYER_LABEL_H = 440, 30
 	local PLAYER_LABEL_MAX_W = 620
 	local LABEL_TEXT_PAD = 16
 	local LABEL_TEXT_SIZE = 10
@@ -8860,13 +8886,15 @@ V3.NinjaEsp = (function()
 	-- Each shown box queues its label. The layout pass places labels nearest first:
 	-- a label starts right above its box and moves above every label it would cover.
 	-- A label that needs more than its row limit above its box, or would leave the
-	-- screen top, does not fit. A player label that does not fit then tries one
-	-- compact line (name, distance and tag) with the smaller COMPACT_H row, up to
-	-- COMPACT_ROWS rows; if that has no room either, the label hides. So a visible
-	-- player label stays near its box instead of floating far above the player's
-	-- head, and no label covers another label. Ore labels are one line high and use
-	-- ORE_STACK_ROWS.
-	local function queueLabel(entry, left, top, width, height, text, color, distSq, maxRows, compactText, compactW, centerX)
+	-- screen top, does not fit in pass 1. A player label that does not fit then
+	-- tries one compact line (name, distance and tag) with the smaller COMPACT_H
+	-- row, up to COMPACT_ROWS rows. A player or boss label (always = true) that
+	-- still has no room never hides: pass 3 gives it a free spot anywhere above
+	-- its box on screen, else the first free row lower down the screen, else its
+	-- box top clamped on screen when the screen is full. Ore labels are one line
+	-- high, use ORE_STACK_ROWS and can still hide when the screen leaves no room
+	-- for them.
+	local function queueLabel(entry, left, top, width, height, text, color, distSq, maxRows, compactText, compactW, centerX, always)
 		local count = state.labelCount + 1
 		state.labelCount = count
 		local list = state.labelCand
@@ -8881,6 +8909,7 @@ V3.NinjaEsp = (function()
 		item.compactText, item.compactW, item.cx = compactText, compactW, centerX
 		item.seq = count
 		item.maxRows = maxRows or STACK_ROWS
+		item.always = always == true
 		item.show = false
 		item.outText = nil
 	end
@@ -8915,7 +8944,34 @@ V3.NinjaEsp = (function()
 		return y
 	end
 
-	local function layoutLabels()
+	-- Finds the first spot at or below startY where a label of this size fits
+	-- without covering a placed label, down to maxY. Returns nil when no row is
+	-- free or the screen ends first. Used by pass 3 when the room above a box is
+	-- gone (for example a crowd at the top edge of the screen).
+	local function labelFitsDown(list, count, lx, lw, lh, startY, maxY)
+		local y = startY
+		if y > maxY then return nil end
+		for _ = 1, count + 1 do
+			local nextY = y
+			for j = 1, count do
+				local other = list[j]
+				if other.show then
+					local ox, oy, ow, oh = other.outX, other.outY, other.outW, other.outH
+					if lx < ox + ow and ox < lx + lw and y < oy + oh and oy < y + lh then
+						local below = oy + oh + LABEL_GAP
+						if below > nextY then nextY = below end
+					end
+				end
+			end
+			if nextY == y then break end
+			y = nextY
+			if y > maxY then break end
+		end
+		if y > maxY then return nil end
+		return y
+	end
+
+	local function layoutLabels(vp)
 		local list = state.labelCand
 		local count = state.labelCount
 		for extra = count + 1, #list do list[extra] = nil end
@@ -8947,6 +9003,37 @@ V3.NinjaEsp = (function()
 					item.outX, item.outY, item.outW, item.outH = cLeft, y, cw, COMPACT_H
 					item.outText = item.compactText
 				end
+			end
+		end
+		-- Pass 3: player and boss labels never hide while their box shows. A label
+		-- with no free spot close to its box tries the nearest free spot higher up
+		-- the screen, then the first free row lower down the screen (for example a
+		-- crowd at the screen top). When the screen has no free row at all, it stays
+		-- at its box top clamped on screen and may cover another label.
+		local screenH = (vp ~= nil and vp.Y > 0) and vp.Y or 720
+		for i = 1, count do
+			local item = list[i]
+			if not item.show and item.always == true then
+				local compact = item.compactText ~= nil
+				local w = compact and (item.compactW or item.w) or item.w
+				local h = compact and COMPACT_H or item.h
+				local text = compact and item.compactText or item.text
+				local cx = item.cx or (item.lx + item.w * 0.5)
+				local left = math.floor(cx - w * 0.5)
+				local startY = compact and (item.ly + item.h - COMPACT_H) or item.ly
+				local limit = math.max(0, screenH - h)
+				local startClamped = math.clamp(startY, 0, limit)
+				local y = nil
+				if startY >= 0 then
+					y = labelFits(list, count, left, w, h, startY, startY)
+				end
+				if y == nil then
+					y = labelFitsDown(list, count, left, w, h, startClamped, limit)
+				end
+				if y == nil then y = startClamped end
+				item.show = true
+				item.outX, item.outY, item.outW, item.outH = left, y, w, h
+				item.outText = text
 			end
 		end
 		for i = 1, count do
@@ -9169,7 +9256,9 @@ V3.NinjaEsp = (function()
 							rock.dist = dist
 							rock.labelText = rock.pretty .. "  " .. tostring(dist) .. " st"
 						end
-						queueLabel(entry, math.floor(cx - ORE_LABEL_W * 0.5), top - ORE_LABEL_H - 1, ORE_LABEL_W, ORE_LABEL_H, rock.labelText, color, item.d, ORE_STACK_ROWS)
+						local labelTop = top - ORE_LABEL_H - 1
+						if labelTop < 0 then labelTop = 0 end
+						queueLabel(entry, math.floor(cx - ORE_LABEL_W * 0.5), labelTop, ORE_LABEL_W, ORE_LABEL_H, rock.labelText, color, item.d, ORE_STACK_ROWS)
 					end
 				end
 			end
@@ -9557,7 +9646,7 @@ V3.NinjaEsp = (function()
 								local ratio = (boss.hp ~= nil and boss.maxHp ~= nil and boss.maxHp > 0) and math.clamp(boss.hp / boss.maxHp, 0, 1) or nil
 								placeHealth(entry, left, top, bh, ratio, healthOn)
 								placeTracer(entry, vp.X * 0.5, vp.Y, left + bw * 0.5, top + bh, BOSS_COLOR, tracersOn)
-								queueLabel(entry, math.floor(cx - BOSS_LABEL_W * 0.5), top - BOSS_LABEL_H - 2, BOSS_LABEL_W, BOSS_LABEL_H, text, BOSS_COLOR, distSq, BOSS_STACK_ROWS)
+								queueLabel(entry, math.floor(cx - BOSS_LABEL_W * 0.5), top - BOSS_LABEL_H - 2, BOSS_LABEL_W, BOSS_LABEL_H, text, BOSS_COLOR, distSq, BOSS_STACK_ROWS, nil, nil, nil, true)
 							elseif pointers < BOSS_POOL then
 								local ex, ey = edgePoint(cam, vp, pos)
 								if ex ~= nil then
@@ -9939,8 +10028,9 @@ V3.NinjaEsp = (function()
 			return "Rinnegan", "rinnegan", false, "Rinnegan"
 		end
 		if string.find(l, "sharingan", 1, true) ~= nil or string.find(l, "tomoe", 1, true) ~= nil then
+			-- Short tomoe names keep the label small: T1, T2 or T3.
 			local n = tomoeCount(eyeSearch(l, g, m), stage)
-			if n ~= nil then return tostring(n) .. " Tomoe Sharingan", "sharingan", true end
+			if n ~= nil then return "T" .. tostring(n), "sharingan", true end
 			return "Sharingan", "sharingan", false
 		end
 		return clean, nil, true
@@ -9995,7 +10085,7 @@ V3.NinjaEsp = (function()
 	local function stageEye(h)
 		local stage = h ~= nil and tonumber(h.stage) or nil
 		if stage ~= nil and stage >= 1 and stage <= 3 then
-			local name = tostring(math.floor(stage)) .. " Tomoe Sharingan"
+			local name = "T" .. tostring(math.floor(stage))
 			return name, "sharingan", true
 		end
 		return nil
@@ -10544,11 +10634,14 @@ V3.NinjaEsp = (function()
 			info.tag = nil
 			info.color = nil
 		end
-		-- The label starts at 440 px and widens for a long display name, up to 620.
+		-- The label starts at 300 px and widens for a long display name or eye
+		-- line, up to 620.
 		local titleW = lineWidth((info.name or "") .. "  |  3000 st  |  Different village")
-		local baseW = math.clamp(math.ceil(titleW) + LABEL_TEXT_PAD, PLAYER_LABEL_W, PLAYER_LABEL_MAX_W)
+		local baseW = math.clamp(math.ceil(titleW) + LABEL_TEXT_PAD, PLAYER_LABEL_MIN_W, PLAYER_LABEL_MAX_W)
 		local eyePrefix = "Village " .. (info.village or "?") .. "  |  Age " .. (info.age ~= nil and tostring(info.age) or "?") .. "  |  Clan " .. (info.clan or "?") .. "  |  Eyes "
-		local usable = baseW - LABEL_TEXT_PAD
+		-- A line that fits in the 440 px base (or the wider base of a long name)
+		-- keeps the power in brackets; a longer line drops the power first.
+		local usable = math.max(baseW, PLAYER_LABEL_BASE_W) - LABEL_TEXT_PAD
 		local maxUsable = PLAYER_LABEL_MAX_W - LABEL_TEXT_PAD
 		local primaryFull, primaryShort, extrasFull, extrasShort = eyeParts(info)
 		local count = #extrasFull
@@ -10580,7 +10673,7 @@ V3.NinjaEsp = (function()
 		end
 		info.line2 = line
 		local needW = math.max(baseW, math.ceil(width) + LABEL_TEXT_PAD)
-		info.labelW = math.clamp(needW, PLAYER_LABEL_W, PLAYER_LABEL_MAX_W)
+		info.labelW = math.clamp(needW, PLAYER_LABEL_MIN_W, PLAYER_LABEL_MAX_W)
 		local head = findHead(char)
 		if head ~= nil then
 			local okSize, size = pcall(readSize, head)
@@ -10615,7 +10708,7 @@ V3.NinjaEsp = (function()
 		if info.tag ~= nil then line1 ..= "  |  " .. info.tag end
 		if info.line2 == nil then info.line2 = "" end
 		info.line1 = line1
-		info.compactW = math.clamp(#line1 * 7 + 24, 120, PLAYER_LABEL_W)
+		info.compactW = math.clamp(#line1 * 7 + 24, 120, PLAYER_LABEL_BASE_W)
 		info.labelText = line1 .. "\n" .. info.line2
 		return info.labelText
 	end
@@ -10710,7 +10803,7 @@ V3.NinjaEsp = (function()
 											local left = math.floor(cx - boxW * 0.5)
 											local top = math.floor(y1)
 											shown += 1
-											local entry = ensureEntry(state.playerPool, shown, "Player", PLAYER_LABEL_W, PLAYER_LABEL_H)
+											local entry = ensureEntry(state.playerPool, shown, "Player", PLAYER_LABEL_BASE_W, PLAYER_LABEL_H)
 											local bw, bh = math.floor(boxW), math.floor(boxH)
 											-- Box color: FRIENDLY green, then rare eye gold, then the
 											-- village color when the world list has one.
@@ -10730,12 +10823,12 @@ V3.NinjaEsp = (function()
 											placeHealth(entry, left, top, bh, ratio, healthOn)
 											placeTracer(entry, vp.X * 0.5, vp.Y, left + bw * 0.5, top + bh, boxColor, tracersOn)
 											local labelText = labelFor(info, dist)
-											local labelW = info.labelW or PLAYER_LABEL_W
+											local labelW = info.labelW or PLAYER_LABEL_BASE_W
 											if compact then
-												local cw = info.compactW or PLAYER_LABEL_W
-												queueLabel(entry, math.floor(cx - cw * 0.5), top - COMPACT_H - 2, cw, COMPACT_H, info.line1, labelColor, distSq, COMPACT_ROWS)
+												local cw = info.compactW or PLAYER_LABEL_BASE_W
+												queueLabel(entry, math.floor(cx - cw * 0.5), top - COMPACT_H - 2, cw, COMPACT_H, info.line1, labelColor, distSq, COMPACT_ROWS, nil, nil, nil, true)
 											else
-												queueLabel(entry, math.floor(cx - labelW * 0.5), top - PLAYER_LABEL_H - 2, labelW, PLAYER_LABEL_H, labelText, labelColor, distSq, STACK_ROWS, info.line1, info.compactW, cx)
+												queueLabel(entry, math.floor(cx - labelW * 0.5), top - PLAYER_LABEL_H - 2, labelW, PLAYER_LABEL_H, labelText, labelColor, distSq, STACK_ROWS, info.line1, info.compactW, cx, true)
 											end
 										end
 									end
@@ -10822,7 +10915,7 @@ V3.NinjaEsp = (function()
 			hideEdgeEntries(state.edgePool, 1)
 		end
 		layoutBoxes()
-		layoutLabels()
+		layoutLabels(ctx.vp)
 		if state.time - state.pruneAt > 15 then
 			state.pruneAt = state.time
 			for char in pairs(state.info) do
@@ -15108,7 +15201,7 @@ do
 		Theme.attachTooltip(copyReport, "Copy your stats, ESP options and session totals", false)
 
 		Theme.divider(c, "LabelsLine", 14, 196, 302, 0.5)
-		Theme.wrapLabel(c, "LabelsTags", "FRIENDLY: same Village, green box. Other Village: pink box, or its village color when Village colors is on. Village ?: no village data.", 14, 202, 302, 34, 8, P.Subtext, false, Theme.LEFT)
+		Theme.wrapLabel(c, "LabelsTags", "FRIENDLY: same Village, green box. Other Village: pink box, or its village color when Village colors is on. Village ?: no village data. Tomoe eyes show as T1, T2, T3.", 14, 202, 302, 34, 8, P.Subtext, false, Theme.LEFT)
 		Theme.wrapLabel(c, "LabelsFoot", "Clan and Eyes show from any source the game gives: attributes, the Person window (V) and client data. The game hides them in its menus until age 15; a ??? trait before 15 can be a hidden Rinnegan. Labels also show distance and Age.", 14, 240, 302, 52, 8, P.Faint, false, Theme.LEFT)
 		return c
 	end
@@ -15156,7 +15249,7 @@ do
 			{ "Players", "Player ESP shows Village, Age, Clan and exact Eyes. Tracers, health bars, village colors, rare eye options and compact labels are in the options rows above." },
 			{ "Bosses", "Boss ESP shows every boss with health and an edge tag. Tracers and health bars also apply to bosses." },
 			{ "Rare eyes", "Rare eyes are Rinnegan and Mangekyo. Gold marks them, Rare eyes only filters to them, and Rare eye alert gives one toast per player (Player ESP on)." },
-			{ "This build", "Crowded boxes fade and labels stack or hide. Only the ESP is included; there is no server script." },
+			{ "This build", "Crowded boxes fade; labels stack and names stay on screen. Only the ESP is included; no server script." },
 		}
 		-- The line estimate stays low so every note body has room for its text and
 		-- the footer never overlaps the last note.
